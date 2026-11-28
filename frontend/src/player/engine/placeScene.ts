@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import type { SceneKit } from '../../three/sceneKit.ts';
 import type { EpisodeModel, PPlace, PPole } from '../episode.ts';
 import { lightRig, type LightRig } from './lights.ts';
-import { kitScene } from './mapScene.ts';
 import { MeshKit, nameTag, pillSprite } from './textures.ts';
 
 export interface PoleView {
@@ -28,7 +27,15 @@ export interface PlaceScene {
   pl: PPlace;
   home: { pos: THREE.Vector3; target: THREE.Vector3 };
   big: number;
-  texReady?: boolean;
+  /** the poles' photos: loading started; resolves when every one has loaded (or failed) */
+  texReady?: Promise<void>;
+}
+
+/** A place built with the scene kit. */
+export function kitScene(kit: SceneKit, M: EpisodeModel, L: PPlace['layout'], opts: { tags?: boolean; table?: boolean; tag?: (name: string, color: string | undefined) => THREE.Object3D } = {}) {
+  const s = kit.buildScene(L, { markers: false, table: opts.table ?? true,
+    tag: opts.tags === false || !opts.tag ? false : (name, p) => opts.tag!(name, (M.P[p.id ?? ''] || {}).color) });
+  return { group: s.group, floorAt: s.floorAt, W: s.W, D: s.D, big: s.big, labels: s.tags };
 }
 
 // a pole's frame: width, height, border (m); the photo fills the inside, cropped to its aspect (coverFrame)
@@ -76,17 +83,24 @@ export function coverFrame(t: THREE.Texture, aspect: number): void {
   else { t.repeat.set(1, a / aspect); t.offset.set(0, (1 - a / aspect) * 0.6); }
 }
 
-/** Loads the poles' photos the first time a place opens: small thumbnails, and a photo only shows once it has loaded. */
-export function ensurePoleTextures(S: PlaceScene, loader: THREE.TextureLoader): void {
-  if (S.texReady) return; S.texReady = true;
+/** Loads the poles' photos (small copies, see episode.ts) once; resolves when all have loaded or failed. A photo
+ *  shows on its pole once it has loaded. The engine calls it ahead of time (PlayerEngine.preparePlace). */
+export function ensurePoleTextures(S: PlaceScene, loader: THREE.TextureLoader): Promise<void> {
+  if (S.texReady) return S.texReady;
+  const loads: Promise<void>[] = [];
   S.poles.forEach((p) => {
     p.tex = p.po.photos.map((ph, k) => {
+      let done = () => {};
+      loads.push(new Promise<void>((res) => { done = res; }));
       const t = loader.load(ph.thumb || ph.url, () => {
         coverFrame(t, POLE_PHOTO_ASPECT);
         if (k === 0) { p.matA.map = t; p.matA.color.set('#ffffff'); p.matA.needsUpdate = true; }
         if (k === 1) { p.matB.map = t; p.matB.needsUpdate = true; }
-      });
+        done();
+      }, undefined, () => done());
       t.colorSpace = THREE.SRGBColorSpace; return t;
     });
   });
+  S.texReady = Promise.all(loads).then(() => {});
+  return S.texReady;
 }

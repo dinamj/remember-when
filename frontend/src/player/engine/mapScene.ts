@@ -1,16 +1,17 @@
 /* The map of the day: OpenStreetMap data for the day's area (the build's map step, backend/services/basemap.py; the
    Berlin fixture public/berlin-map.json in dev mode), painted in the scene colours.
    Overview texture for the whole area, sharper patches with small streets around the places, real buildings near
-   them, forest trees around them, the places as small dioramas from the scene kit, the routes between them as dots,
-   the photos taken on the way as small framed pins along them, and the people as round avatars. */
+   them, forest trees around them, the places as map pins with their label and photo count, the routes between them
+   as dots, the photos taken on the way as small framed pins along them, and the people as round avatars.
+   Map is map, diorama is diorama: no place dioramas stand on the map. They only show in the place's
+   own scene, which the camera reaches by diving down to the place's real spot (PlayerEngine.flyToPlace). */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { SceneKit } from '../../three/sceneKit.ts';
 import { legAt, U, type DayMap, type EpisodeModel, type PPerson, type PPhoto, type PPlace, type RouteLeg } from '../episode.ts';
 import { RULES } from '../rules.ts';
 import { clamp, fmt } from '../util.ts';
 import { lightRig, type LightRig } from './lights.ts';
-import { canvasTex, dotTexture, MeshKit, photoPin, pillSprite, rng } from './textures.ts';
+import { canvasTex, dotTexture, photoPin, pillSprite, placePin, rng } from './textures.ts';
 
 export interface MapLeg extends RouteLeg {
   v: THREE.Vector3[];
@@ -20,7 +21,8 @@ export interface MapLeg extends RouteLeg {
   nDots: number;
 }
 
-export interface MapTile { pl: PPlace; group: THREE.Group; plinth: THREE.Mesh; lbl: THREE.Sprite; badge: THREE.Sprite }
+/** A place on the map: a pin at its real spot, a flat ring on the ground around it, its label and photo count. */
+export interface MapMarker { pl: PPlace; pin: THREE.Sprite; ring: THREE.Mesh; lbl: THREE.Sprite; badge: THREE.Sprite; parts: THREE.Object3D[] }
 
 /** A photo taken on the way: its pin on the map. */
 export interface WayPin {
@@ -35,19 +37,23 @@ export interface WayPin {
   passed: number;
 }
 
-/** no buildings this close to a place (metres): its tile stands there (the tiles are about 330 m across) */
-const TILE_CLEAR_M = 220;
 // opening view: camera distance = span of the places × HOME_PER_SPAN (map units of 50 m), at least HOME_MIN.
 // HOME_BERLIN is the distance the Berlin day had before (355 units), which the label stacking rule was tuned for.
 const HOME_BERLIN = Math.hypot(300, 190), HOME_PER_SPAN = 1.13, HOME_MIN = 80;
 
 /** the pin's height, as a fraction of the view height (the avatars are 0.042 across) */
 const PIN_H = 0.046;
+/** a place's pin, label and photo badge: heights on screen (same units); the label sits on the badge, the badge on the pin */
+export const PLACE_PIN_H = 0.05;
+const LBL_H = 0.034, BADGE_H = 0.027, STACK_STEP = 0.078;
+/** the ring on the ground around a place (map units of 50 m) and its opacity */
+const RING_R = [0.9, 1.25] as const;
+export const RING_OPACITY = 0.55;
 
 export interface MapScene {
   scene: THREE.Scene;
   rig: LightRig;
-  tiles: MapTile[];
+  markers: MapMarker[];
   legs: MapLeg[];
   pins: WayPin[];
   avatars: { p: PPerson; s: THREE.Sprite }[];
@@ -91,14 +97,7 @@ export function routeAt(M: EpisodeModel, legs: MapLeg[], t: number): { p: THREE.
   return { p: pointOn(legs[r.leg], r.f!), leg: r.leg, f: r.f };
 }
 
-/** A place built with the scene kit. */
-export function kitScene(kit: SceneKit, M: EpisodeModel, L: PPlace['layout'], opts: { tags?: boolean; table?: boolean; tag?: (name: string, color: string | undefined) => THREE.Object3D } = {}) {
-  const s = kit.buildScene(L, { markers: false, table: opts.table ?? true,
-    tag: opts.tags === false || !opts.tag ? false : (name, p) => opts.tag!(name, (M.P[p.id ?? ''] || {}).color) });
-  return { group: s.group, floorAt: s.floorAt, W: s.W, D: s.D, big: s.big, labels: s.tags };
-}
-
-export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapScene {
+export function buildMapScene(M: EpisodeModel): MapScene {
   const BM = M.map;
   const scene = new THREE.Scene();
   const [bx0, bz0, bx1, bz1] = BM.bb, W = (bx1 - bx0) / U, D = (bz1 - bz0) / U, cx = (bx0 + bx1) / 2 / U, cz = (bz0 + bz1) / 2 / U;
@@ -117,13 +116,12 @@ export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapS
     m.material.polygonOffset = true; m.material.polygonOffsetFactor = -2; m.material.polygonOffsetUnits = -2;
     m.rotation.x = -Math.PI / 2; m.position.set(p[0] / U, 0.04, p[1] / U); m.receiveShadow = true; m.renderOrder = 1; scene.add(m);
   });
-  // real buildings near the places (heights from OSM, slightly exaggerated), none where a place's tile stands
+  // real buildings near the places (heights from OSM, slightly exaggerated), the places' own included: the camera
+  // dives down to them before a place's scene opens
   const geos: THREE.BufferGeometry[] = [];
-  const clear = [...detailAt.map(({ p }) => p), ...M.places.map((pl) => [pl.map.x * U, pl.map.z * U])];
   detailAt.forEach(({ d }) => {
     (d.bld || []).forEach((b) => {
-      const h = b[0], pts = b.slice(1); let mx = 0, mz = 0; for (let i = 0; i < pts.length; i += 2) { mx += pts[i]; mz += pts[i + 1]; } mx /= pts.length / 2; mz /= pts.length / 2;
-      if (clear.some((c) => Math.hypot(mx - c[0], mz - c[1]) < TILE_CLEAR_M)) return;
+      const h = b[0], pts = b.slice(1);
       const sh = new THREE.Shape(); for (let i = 0; i < pts.length; i += 2) { const x = pts[i] / U, y = -pts[i + 1] / U; if (i) sh.lineTo(x, y); else sh.moveTo(x, y); }
       const geo = new THREE.ExtrudeGeometry(sh, { depth: Math.min(h, 60) * 1.5 / U, bevelEnabled: false, curveSegments: 1 }); geo.rotateX(-Math.PI / 2); geos.push(geo);
     });
@@ -136,7 +134,7 @@ export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapS
   const tm = new THREE.Matrix4(), tc = new THREE.Color(), TRR = rng(11);
   for (let i = 0; i < nT; i++) { const sc = 0.7 + TRR() * 0.7; tm.makeScale(sc, sc * (0.9 + TRR() * 0.5), sc).setPosition(tr[i * 2] / U, 0, tr[i * 2 + 1] / U); trees.setMatrixAt(i, tm); trees.setColorAt(i, tc.set(['#6e9f6e', '#7fae72', '#5f8f62', '#86b06e'][Math.floor(TRR() * 4)])); }
   trees.castShadow = true; trees.receiveShadow = true; scene.add(trees);
-  // place tiles: the dioramas, much larger than real life so they read like pins
+  // the places: a pin at the real spot, a ring on the ground around it, the label and the photo count above the pin
   const PLACES = M.places;
   // the opening view frames all places: the camera's distance follows how far apart they are (Berlin: 16 km, so the
   // view from about 18 km; a day within 2 km gets a much closer view), never closer than HOME_MIN
@@ -144,19 +142,21 @@ export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapS
   const span = Math.max(Math.max(...xs) - Math.min(...xs), (Math.max(...zs) - Math.min(...zs)) * 1.6, 0);
   const homeDist = Math.max(HOME_MIN, span * HOME_PER_SPAN);
   const labelStack = RULES.labelStackUnits * homeDist / HOME_BERLIN;   // closer view, labels overlap only when closer
-  const tiles: MapTile[] = [];
+  const ringGeo = new THREE.RingGeometry(RING_R[0], RING_R[1], 48); ringGeo.rotateX(-Math.PI / 2);
+  const markers: MapMarker[] = [];
   PLACES.forEach((pl, pi) => {
     // places close together (Gorilla and the DELTA Campus, 1 km) stack their labels instead of overlapping
     const stack = PLACES.slice(0, pi).filter((q) => Math.hypot(q.map.x - pl.map.x, q.map.z - pl.map.z) < labelStack).length;
-    const mini = kitScene(kit, M, pl.layout, { tags: false, table: false });
-    const s = 6.5 / mini.big; mini.group.scale.setScalar(s);
-    mini.group.position.set(pl.map.x, 0.3 + 0.74 * s, pl.map.z);   // the kit's plinth reaches 0.74 below its floor
-    const plinth = mk.box(mini.W * s + 0.7, 0.3, mini.D * s + 0.7, mk.mat('#cbbfa9'), pl.map.x, 0.15, pl.map.z, scene);
-    plinth.userData.place = pl.id; scene.add(mini.group);
-    mini.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.userData.place = pl.id; });
-    const lbl = pillSprite(pl.name + ' · ' + fmt(pl.from), 'rgba(255,255,255,0.97)', '#23252a', 0.034, true); lbl.center.set(0.5, -0.25 - stack * 2.3); lbl.position.set(pl.map.x, 4.2, pl.map.z); scene.add(lbl);
-    const badge = pillSprite(pl.count + ' photos', '#7a5ce6', '#ffffff', 0.027, true); badge.center.set(0.5, 0.75 - stack * 2.9); badge.position.set(pl.map.x, 4.2, pl.map.z); scene.add(badge);
-    tiles.push({ pl, group: mini.group, plinth, lbl, badge });
+    const at = new THREE.Vector3(pl.map.x, 0.3, pl.map.z);
+    const pin = placePin(PLACE_PIN_H); pin.position.copy(at); scene.add(pin);
+    const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#23252a', transparent: true, opacity: RING_OPACITY, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    ring.position.set(pl.map.x, 0.06, pl.map.z); ring.renderOrder = 2; scene.add(ring);
+    // heights on screen, from the pin's tip: pin, a small gap, the badge, the label; stacked places one step higher
+    const badgeAt = PLACE_PIN_H + 0.004 + stack * STACK_STEP, lblAt = badgeAt + BADGE_H + 0.002;
+    const badge = pillSprite(pl.count + ' photos', '#7a5ce6', '#ffffff', BADGE_H, true); badge.center.set(0.5, -badgeAt / BADGE_H); badge.position.copy(at); scene.add(badge);
+    const lbl = pillSprite(pl.name + ' · ' + fmt(pl.from), 'rgba(255,255,255,0.97)', '#23252a', LBL_H, true); lbl.center.set(0.5, -lblAt / LBL_H); lbl.position.copy(at); scene.add(lbl);
+    const parts = [pin, ring, lbl, badge]; parts.forEach((o) => { o.userData.place = pl.id; });
+    markers.push({ pl, pin, ring, lbl, badge, parts });
   });
   // the trip: violet dots along each route
   const dotTex = dotTexture('#ffffff');
@@ -193,5 +193,5 @@ export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapS
   // the middle of all places' bounding box, so places far apart (the lake, 16 km west) are all in view
   const mid = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2 + 4);
   const dir = new THREE.Vector3(0, 300, 190).normalize();
-  return { scene, rig, tiles, legs, pins, avatars, big: 60, groupPos: new THREE.Vector3(), curLeg: null, home: { pos: mid.clone().addScaledVector(dir, homeDist), target: mid } };
+  return { scene, rig, markers, legs, pins, avatars, big: 60, groupPos: new THREE.Vector3(), curLeg: null, home: { pos: mid.clone().addScaledVector(dir, homeDist), target: mid } };
 }

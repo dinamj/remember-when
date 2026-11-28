@@ -82,6 +82,22 @@ export function photoPin(src: string, color: string, h: number): THREE.Sprite {
   s.scale.set(h * W / H, h, 1); s.center.set(0.5, 0); s.renderOrder = 11; return s;
 }
 
+/** A place on the map: a round pin in ink with a white dot, the same size at any distance (h: fraction of the view
+ *  height). Its tip (the sprite's centre) stands on the spot. */
+export function placePin(h: number): THREE.Sprite {
+  const W = 96, H = 124, cx = 48, cy = 44, r = 34, tip = 118;
+  const t = canvasTex(W, H, (g) => {
+    g.save(); g.shadowColor = 'rgba(35,37,42,0.3)'; g.shadowBlur = 7; g.shadowOffsetY = 2;
+    // the sides of the point touch the circle (tangents from the tip)
+    const a = Math.acos(r / (tip - cy)), ao = Math.acos((r + 5) / (tip + 4 - cy));
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(cx, cy, r + 5, Math.PI / 2 + ao, Math.PI / 2 - ao); g.lineTo(cx, tip + 4); g.closePath(); g.fill(); g.restore();
+    g.fillStyle = '#23252a'; g.beginPath(); g.arc(cx, cy, r, Math.PI / 2 + a, Math.PI / 2 - a); g.lineTo(cx, tip - 2); g.closePath(); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(cx, cy, 13, 0, 7); g.fill();
+  });
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true, sizeAttenuation: false }));
+  s.scale.set(h * W / H, h, 1); s.center.set(0.5, (H - tip) / H); s.renderOrder = 11; return s;
+}
+
 export function dotTexture(fill: string, ring?: string): THREE.CanvasTexture {
   return canvasTex(64, 64, (g) => { g.beginPath(); g.arc(32, 32, 28, 0, 7); g.fillStyle = ring || fill; g.fill(); if (ring) { g.beginPath(); g.arc(32, 32, 17, 0, 7); g.fillStyle = fill; g.fill(); } });
 }

@@ -134,6 +134,31 @@ def test_file_route(client):
     assert r.status_code == 403
 
 
+def test_file_route_thumbnail(client):
+    import cv2
+    import numpy as np
+
+    day = make_day(client)
+    add_person(client, day["id"], name="Ben", color="tangerine")
+    # a portrait photo, 900 x 1200, bigger than the thumbnail
+    ok, buf = cv2.imencode(".jpg", np.full((1200, 900, 3), 128, np.uint8))
+    p = client.post(f"/api/days/{day['id']}/people/ben/photos", files=[("files", ("tall.jpg", buf.tobytes(), "image/jpeg"))]).json()["added"][0]
+    r = client.get(p["url"] + "?w=300")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    img = cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR)
+    assert img.shape[:2] == (400, 300)
+    cached = store.day_dir(day["id"]) / "out" / "thumbs" / "300" / p["file"]
+    assert cached.is_file() and cached.read_bytes() == r.content
+    # narrower than asked: the photo as it is
+    assert client.get(p["url"] + "?w=2000").content == buf.tobytes()
+    assert client.get(p["url"] + "?w=5").status_code == 422
+    # the same path checks as without w
+    assert client.get(f"/api/days/{day['id']}/files/%2e%2e%2f%2e%2e%2fapp.db?w=300").status_code == 403
+    assert client.get(f"/api/days/{day['id']}/files/photos/ben/missing.jpg?w=300").status_code == 404
+    (store.day_dir(day["id"]) / "notes.txt").write_text("hi")
+    assert client.get(f"/api/days/{day['id']}/files/notes.txt?w=300").status_code == 415
+
+
 @pytest.mark.skipif(not (BERLIN / "photos").is_dir(), reason="testdata/berlin-day is missing")
 def test_import_berlin(client):
     r = client.post("/api/days/import/berlin")

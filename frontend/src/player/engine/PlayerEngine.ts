@@ -5,6 +5,18 @@
 // through EngineEvents.
 //
 // The award ceremony's stage is ./ceremonyScene.ts: built on first use, shown as the scene 'ceremony'.
+//
+// Map is map, diorama is diorama: the map shows only the map, with a pin per place. Entering a place,
+// the camera dives down to the place's real spot until the map's buildings fill the view (flyToPlace), then the map
+// cross-fades into the place's scene, which starts from the same direction and keeps zooming in (enterFromMap).
+// Leaving is the reverse (leaveToMap). The cross-fade renders the scene being left into a render target and lays it
+// over the new one (see `layer` and drawLayer).
+//
+// Nothing loads or compiles when a place opens (the dive stopped for a second or two before the place
+// showed): right after the map is up, preparePlace gets every place ready in turn: its poles' photos (small copies)
+// loaded and on the GPU, its shaders compiled for the screen and for the cross-fade's render target, which the map's
+// shaders are compiled for too. A frame that takes long anyway (another tab, a slow machine) pauses the flights and the
+// cross-fade instead of jumping them ahead.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createSceneKit, type SceneKit } from '../../three/sceneKit.ts';
@@ -12,13 +24,13 @@ import { isTravelling, personWhere, type EpisodeModel, type PPhoto, type PPole }
 import { RULES } from '../rules.ts';
 import { clamp, ease, reduceMotion } from '../util.ts';
 import { applyLight } from './lights.ts';
-import { buildMapScene, routeAt, type MapScene } from './mapScene.ts';
+import { buildMapScene, RING_OPACITY, routeAt, type MapScene } from './mapScene.ts';
 import { buildPlaceScene, ensurePoleTextures, type PlaceScene } from './placeScene.ts';
 import { CeremonyScene } from './ceremonyScene.ts';
 import { MeshKit } from './textures.ts';
 
 export interface EngineEvents {
-  /** a place tile on the map was clicked */
+  /** a place on the map (its pin, ring or label) was clicked */
   onPlaceClick?: (placeId: string) => void;
   /** a photo pole was clicked */
   onPoleClick?: (pole: PPole) => void;
@@ -30,13 +42,43 @@ export interface EngineEvents {
   onUserMove?: () => void;
 }
 
-interface Tween { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; start: number; dur: number; res: () => void }
+interface Tween {
+  p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; start: number; dur: number; res: () => void;
+  /** a zoom: the distance changes evenly in log scale (each step the same share closer), the direction turns on the
+   *  sphere, and the target keeps the same share of its way left as the distance (so the place stays in view) */
+  zoom?: { d0: number; d1: number; s0: THREE.Spherical; s1: THREE.Spherical };
+  /** the flight's easing (default: ease in and out) */
+  curve?: (f: number) => number;
+}
+
+/** The scene being left during a cross-fade: drawn into a render target with its own camera (which keeps zooming:
+ *  each second the distance changes by zoomK), and laid over the new scene, fading out. */
+interface FadeLayer { key: string; scene: THREE.Scene; cam: THREE.PerspectiveCamera; target: THREE.Vector3; dir: THREE.Vector3; d0: number; zoomK: number; curve: (f: number) => number; start: number; dur: number }
+
+// Easings for the dive and the rise, so the motion carries on through the cross-fade instead of stopping before it:
+// the dive speeds up and arrives at full speed, the map layer then slows down while it fades. On the way out the place
+// pulls back faster and faster while it fades.
+const ACC = 0.4;
+const inThenLinear = (f: number) => (f < ACC ? f * f / (2 * ACC) : f - ACC / 2) / (1 - ACC / 2);
+const outQuad = (f: number) => 1 - (1 - f) * (1 - f), inQuad = (f: number) => f * f, outCubic = (f: number) => 1 - Math.pow(1 - f, 3);
 
 const TEXTURE_KEYS = ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'] as const;
 const FOLLOW_NEAR = new THREE.Vector3(0, 13, 15), FOLLOW_FAR = new THREE.Vector3(0, 48, 54);
 const UP = new THREE.Vector3(0, 1, 0);
+/** the trip camera's offset from the group: from higher up on long routes */
+const followOffset = (leg: { m: number } | null) => (leg && leg.m > RULES.followFarOverM ? FOLLOW_FAR : FOLLOW_NEAR);
 /** photos on the way show on the map from this close (map units of 50 m), fading out until PIN_FADE_FAR */
 const PIN_FADE_NEAR = 60, PIN_FADE_FAR = 100;
+/** entering a place: the map camera ends this far from the place's spot (map units of 50 m; 250 m), looking down at
+ *  between DIVE_ELEV radians (the place scene's own view, clamped) */
+const DIVE_DIST = 5, DIVE_ELEV = [0.55, 1.1] as const;
+/** on a dive or a rise, the pins, labels, avatars and photos fade out below OVERLAY_FADE[1] (map units from what the
+ *  camera looks at) and are gone at OVERLAY_FADE[0], so the map's buildings are all you see before a place opens */
+const OVERLAY_FADE = [7, 14] as const;
+/** a place opens from this many times its home distance, zooming in (the diorama about half the view across) */
+const PLACE_FROM_K = 1.5;
+/** a frame longer than this (ms) counts as a hitch: flights and cross-fades carry on where they were */
+const STALL_MS = 100;
 
 export class PlayerEngine {
   /** 'map', a place id or 'ceremony' */
@@ -73,6 +115,17 @@ export class PlayerEngine {
   private readonly camGoal = new THREE.Vector3();
   private readonly onColor = new THREE.Color('#7a5ce6');
   private readonly offColor = new THREE.Color('#bcaef0');
+  /** on a dive into a place or the rise out of it: the map's overlays fade by the camera's distance (OVERLAY_FADE) */
+  private fadeNear = false;
+  /** the scene being left during a cross-fade, its render target and the quad that lays it over the new one */
+  private layer: FadeLayer | null = null;
+  private layerRT: THREE.WebGLRenderTarget | null = null;
+  private layerQuad: { scene: THREE.Scene; cam: THREE.OrthographicCamera; mat: THREE.ShaderMaterial } | null = null;
+  private readonly tmpV = new THREE.Vector3();
+  /** preparePlace's work per place (and 'map': the map's shaders for the render target) */
+  private readonly prepared: Record<string, Promise<void>> = {};
+  /** draws to run at the start of the next frame, before the frame's own (preparePlace) */
+  private readonly warmups: (() => void)[] = [];
 
   constructor(stage: HTMLElement, model: EpisodeModel, events: EngineEvents = {}) {
     this.M = model;
@@ -98,7 +151,7 @@ export class PlayerEngine {
     // our prop and figure catalog, one kit per engine so dispose() can free its materials
     this.kit = createSceneKit();
     this.kit.setPaletteMode('natural');
-    this.map = buildMapScene(this.kit, this.mk, model);
+    this.map = buildMapScene(model);
     model.places.forEach((pl) => { this.places[pl.id] = buildPlaceScene(this.kit, this.mk, model, pl); });
 
     canvas.addEventListener('pointermove', this.onPointerMove);
@@ -107,6 +160,77 @@ export class PlayerEngine {
     this.resizeObserver.observe(stage);
     this.resize();
     renderer.setAnimationLoop(this.loop);
+    // once the map shows: get the places ready, one after the other, in the day's order
+    window.setTimeout(() => { void this.prepareAll(); }, 200);
+  }
+
+  /* ------------------------------------------------------------ getting places ready */
+  private async prepareAll() {
+    for (const pl of this.M.places) { if (this.disposed) return; await this.preparePlace(pl.id); }
+  }
+
+  /** Gets a place ready to show without a hitch: its poles' photos loaded and uploaded, every texture of its scene on
+   *  the GPU, and its shaders compiled for the screen and for the cross-fade's render target (where three.js leaves out
+   *  tone mapping, so the same materials need other shader programs), its geometry uploaded. Once per place; resolves
+   *  when done. */
+  preparePlace(key: string): Promise<void> {
+    const S = this.places[key]; if (!S) return Promise.resolve();
+    return (this.prepared[key] ??= (async () => {
+      await this.prepareMap();
+      await ensurePoleTextures(S, this.texLoader);
+      if (this.disposed) return;
+      const r = this.renderer;
+      S.poles.forEach((p) => p.tex?.forEach((t) => { if (t.image) r.initTexture(t); }));
+      S.scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material; if (!m) return;
+        for (const mt of Array.isArray(m) ? m : [m]) {
+          const rec = mt as unknown as Record<string, unknown>;
+          for (const k of TEXTURE_KEYS) { const tex = rec[k]; if (tex instanceof THREE.Texture && tex.image) r.initTexture(tex); }
+        }
+      });
+      await this.compileScene(S.scene);
+      if (this.disposed) return;
+      // one draw into the layer's target, unseen: puts its geometry on the GPU and makes its sun's shadow map
+      const H = this.homeOf(key), cam = this.camera.clone(), rt = this.layerTarget(), prev = r.getRenderTarget();
+      cam.position.copy(H.pos); cam.lookAt(H.target);
+      r.setRenderTarget(rt); r.render(S.scene, cam); r.setRenderTarget(prev);
+      // and one to the screen, into a single pixel that the frame then draws over: the first draw of a shader to the
+      // screen still costs (its uniforms are looked up, the GPU sets it up for the screen's format)
+      await new Promise<void>((res) => this.warmups.push(() => {
+        r.setScissorTest(true); r.setScissor(0, 0, 1, 1); r.render(S.scene, cam); r.setScissorTest(false); res();
+      }));
+    })());
+  }
+
+  /** Waits until a place is ready (preparePlace), at most maxMs: a slow photo shows on its pole later instead. */
+  placeReady(key: string, maxMs = 1500): Promise<void> {
+    return Promise.race([this.preparePlace(key), new Promise<void>((res) => window.setTimeout(res, maxMs))]);
+  }
+
+  /** The map's shaders for the cross-fade's render target, and the quad that lays the layer over the new scene. */
+  private prepareMap(): Promise<void> {
+    return (this.prepared.map ??= (async () => {
+      const q = this.layerQuadOf(), r = this.renderer;
+      await this.compileScene(this.map.scene);
+      if (this.disposed) return;
+      await r.compileAsync(q.scene, q.cam);
+      // one unseen draw of the map into the layer's target (as on the way into a place)
+      const prev = r.getRenderTarget();
+      r.setRenderTarget(this.layerTarget()); r.render(this.map.scene, this.camera); r.setRenderTarget(prev);
+    })());
+  }
+
+  /** Compiles a scene's shaders without drawing it: for the screen, then for the layer's render target. compileAsync
+   *  compiles at once and then waits for the GPU (in parallel where the browser can), so set the target only around
+   *  that call. */
+  private async compileScene(scene: THREE.Scene) {
+    if (this.disposed) return;
+    const r = this.renderer, rt = this.layerTarget();
+    await r.compileAsync(scene, this.camera);
+    if (this.disposed) return;
+    const prev = r.getRenderTarget();
+    r.setRenderTarget(rt); const p = r.compileAsync(scene, this.camera); r.setRenderTarget(prev);
+    await p;
   }
 
   /* ------------------------------------------------------------ time of day */
@@ -130,11 +254,17 @@ export class PlayerEngine {
   private updateAvatars() {
     const M = this.map, t = this.t, r = routeAt(this.M, M.legs, t), travelling = isTravelling(this.M, t);
     M.groupPos.copy(r.p); M.curLeg = travelling && r.leg >= 0 && r.leg < M.legs.length ? M.legs[r.leg] : null;
+    const where = M.avatars.map((a) => personWhere(this.M, a.p, t)), n: Record<string, number> = {}, j: Record<string, number> = {};
+    where.forEach((w) => { if (w?.place) n[w.place.id] = (n[w.place.id] ?? 0) + 1; });
     M.avatars.forEach((a, i) => {
-      const w = personWhere(this.M, a.p, t);
+      const w = where[i];
       a.s.visible = !!w; if (!w) return;
-      if (w.place) a.s.position.set(w.place.map.x - 1.6 + i * 1.05, 0.6, w.place.map.z + 4.2);
-      else a.s.position.set(r.p.x + (i - 1) * 0.35, 0.6, r.p.z + (i % 2) * 0.25);
+      if (w.place) {
+        // at a place: in a row just under its pin's tip, the same on screen at any distance (beside the pin they
+        // covered a place close by)
+        const id = w.place.id, k = j[id] = (j[id] ?? -1) + 1;
+        a.s.position.set(w.place.map.x, 0.3, w.place.map.z); a.s.center.set(0.5 - (k - (n[id] - 1) / 2) * 0.86, 1.12);
+      } else { a.s.position.set(r.p.x + (i - 1) * 0.35, 0.6, r.p.z + (i % 2) * 0.25); a.s.center.set(0.5, 0.15); }
     });
     // progress along the trip
     M.legs.forEach((L, i) => {
@@ -164,7 +294,7 @@ export class PlayerEngine {
       if (this.tween) { const r = this.tween.res; this.tween = null; r(); }
       this.ensureCeremony(); this.stage.style.background = CeremonyScene.background;
     } else {
-      if (!isMap) ensurePoleTextures(this.places[key], this.texLoader);
+      if (!isMap) void this.preparePlace(key);   // usually done long before
       this.light(key, this.t);
     }
     this.updateAvatars();
@@ -192,28 +322,74 @@ export class PlayerEngine {
 
   /** The map from its home view, at once. */
   mapInstant(): void {
+    this.fadeNear = false; this.layer = null;
     this.setActive('map'); const h = this.homeOf('map');
     this.camera.position.copy(h.pos); this.controls.target.copy(h.target);
   }
 
   /** The map, flying down to its home view from a bit higher up (after the fade). */
   mapFly(): Promise<void> {
+    this.fadeNear = false;
     this.setActive('map'); const h = this.homeOf('map');
     this.camera.position.copy(h.pos).addScaledVector(new THREE.Vector3(0, 40, 40), h.pos.distanceTo(h.target) / Math.hypot(300, 190)); this.controls.target.copy(h.target);
     return this.flyCamera(h.pos, h.target, RULES.showMapFlyMs);
   }
 
-  /** On the map: fly down to a place's tile. */
-  flyToTile(placeId: string): Promise<void> {
-    const pl = this.map.tiles.find((t) => t.pl.id === placeId)!.pl;
-    return this.flyCamera(new THREE.Vector3(pl.map.x + 1.5, 6.5, pl.map.z + 8), new THREE.Vector3(pl.map.x, 0.4, pl.map.z), RULES.enterPlaceFlyMs);
+  /** Where the map camera ends its dive into a place: close above the place's real spot, looking from the direction
+   *  dir (default: the place scene's home view, so the scene opens from the same side). */
+  private diveView(placeId: string, dir?: THREE.Vector3): { target: THREE.Vector3; dir: THREE.Vector3 } {
+    const pl = this.M.places.find((p) => p.id === placeId)!, H = this.homeOf(placeId);
+    const d = (dir ?? H.pos.clone().sub(H.target)).clone().normalize();
+    // keep the view between DIVE_ELEV: never flat along the streets, never straight down
+    const flat = Math.hypot(d.x, d.z) || 1, el = clamp(Math.asin(clamp(d.y, -1, 1)), DIVE_ELEV[0], DIVE_ELEV[1]);
+    d.set(d.x / flat * Math.cos(el), Math.sin(el), d.z / flat * Math.cos(el));
+    return { target: new THREE.Vector3(pl.map.x, 0, pl.map.z), dir: d };
   }
 
-  /** Open a place (after the fade): from high above down to its home view. */
+  /** On the map: dive down to a place's real spot, until its streets and buildings fill the view (the pins, labels
+   *  and avatars fade out on the way down). */
+  flyToPlace(placeId: string): Promise<void> {
+    const v = this.diveView(placeId);
+    const p = this.zoomCamera(v.target, v.dir, DIVE_DIST, RULES.enterPlaceFlyMs, inThenLinear);
+    this.fadeNear = true;
+    return p;
+  }
+
+  /** After the dive: the map cross-fades into the place's scene, which keeps zooming in from the same side. */
+  enterFromMap(placeId: string): Promise<void> {
+    this.beginLayer(0.65, outQuad);   // the map keeps diving, slowing down as it fades (not much closer: tall buildings)
+    return this.placeFly(placeId, false);
+  }
+
+  /** Leave a place: its scene cross-fades into the map, seen close above the place from the side the camera looked
+   *  from in the scene. Then the map camera rises to its home view (the whole day), or with tripT (the walkthrough)
+   *  only to where the trip's camera follows the group at that time, close above the place, so the
+   *  trip starts from there. */
+  leaveToMap(tripT?: number): Promise<void> {
+    const from = this.active;
+    if (!this.places[from]) { if (tripT === undefined) return this.mapFly(); this.setActive('map'); return this.flyToRoute(tripT, true); }
+    const v = this.diveView(from, this.camera.position.clone().sub(this.controls.target));
+    this.beginLayer(2.2, inQuad);   // the place pulls back, faster and faster as it fades
+    this.setActive('map');
+    this.camera.position.copy(v.target).addScaledVector(v.dir, DIVE_DIST); this.controls.target.copy(v.target);
+    const h = tripT === undefined ? this.homeOf('map') : this.followView(tripT), off = h.pos.clone().sub(h.target);
+    // eased in and out: the close view of the place's streets shows while the place fades, then the camera rises
+    const p = this.zoomCamera(h.target, off.clone().normalize(), off.length(), RULES.showMapFlyMs);
+    this.fadeNear = true;
+    return p;
+  }
+
+  /** Where the trip's camera is when it follows the group at t (the render loop's follow, settled). */
+  private followView(t: number): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    const r = routeAt(this.M, this.map.legs, t), leg = isTravelling(this.M, t) && r.leg >= 0 && r.leg < this.map.legs.length ? this.map.legs[r.leg] : null;
+    return { pos: r.p.clone().add(followOffset(leg)), target: r.p };
+  }
+
+  /** Open a place: from farther out on its home view's line, zooming in to it. */
   placeFly(placeId: string, quick: boolean): Promise<void> {
-    this.setActive(placeId); const S = this.places[placeId], H = this.homeOf(placeId);
-    this.camera.position.set(H.pos.x * 0.5, S.big * 1.9 * H.k, H.pos.z * 0.6); this.controls.target.copy(H.target);
-    return this.flyCamera(H.pos, H.target, quick ? 1100 : RULES.enterPlaceFlyMs);
+    this.setActive(placeId); const H = this.homeOf(placeId), off = H.pos.clone().sub(H.target);
+    this.camera.position.copy(H.target).addScaledVector(off, PLACE_FROM_K); this.controls.target.copy(H.target);
+    return this.zoomCamera(H.target, off.clone().normalize(), off.length(), quick ? 1100 : RULES.enterPlaceFlyMs, outCubic);
   }
 
   /** In a place: show a pole and what it photographed together, from the side and above, never from behind the pole. */
@@ -229,20 +405,89 @@ export class PlayerEngine {
     return this.flyCamera(pos, mid, RULES.photoFlyMs);
   }
 
-  /** On the map: dive down to where the group is on the route at t. */
-  flyToRoute(t: number): Promise<void> {
+  /** On the map: dive down to where the group is on the route at t; follow: to the trip camera's view there. */
+  flyToRoute(t: number, follow = false): Promise<void> {
+    if (follow) { const v = this.followView(t); return this.flyCamera(v.pos, v.target, RULES.tripFlyInMs); }
     const s = routeAt(this.M, this.map.legs, t).p;
     return this.flyCamera(s.clone().add(new THREE.Vector3(0, 14, 16)), s.clone(), RULES.tripFlyInMs);
   }
 
   /** Camera flight; resolves when it lands, or when another flight replaces it. */
-  flyCamera(pos: THREE.Vector3, target: THREE.Vector3, dur: number): Promise<void> {
+  flyCamera(pos: THREE.Vector3, target: THREE.Vector3, dur: number, zoom?: Tween['zoom'], curve?: Tween['curve']): Promise<void> {
+    this.fadeNear = false;
     return new Promise((res) => {
       const c = this.camera, ctl = this.controls;
       if (this.tween) this.tween.res();   // a replaced flight still resolves, or whoever awaits it hangs (play right after a timeline click)
-      this.tween = { p0: c.position.clone(), p1: pos.clone(), t0: ctl.target.clone(), t1: target.clone(), start: performance.now(), dur: reduceMotion() ? 1 : dur, res };
+      this.tween = { p0: c.position.clone(), p1: pos.clone(), t0: ctl.target.clone(), t1: target.clone(), start: performance.now(), dur: reduceMotion() ? 1 : dur, res, zoom, curve };
       ctl.enabled = false;
     });
+  }
+
+  /** A zoom: the camera ends at dist from target, looking from dir (a unit vector); see Tween.zoom. */
+  zoomCamera(target: THREE.Vector3, dir: THREE.Vector3, dist: number, dur: number, curve?: Tween['curve']): Promise<void> {
+    const off = this.camera.position.clone().sub(this.controls.target);
+    const zoom = { d0: Math.max(0.01, off.length()), d1: dist, s0: new THREE.Spherical().setFromVector3(off), s1: new THREE.Spherical().setFromVector3(dir) };
+    if (zoom.s1.theta - zoom.s0.theta > Math.PI) zoom.s1.theta -= 2 * Math.PI;   // turn the short way round
+    else if (zoom.s0.theta - zoom.s1.theta > Math.PI) zoom.s1.theta += 2 * Math.PI;
+    return this.flyCamera(target.clone().addScaledVector(dir, dist), target, dur, zoom, curve);
+  }
+
+  /* ------------------------------------------------------------ cross-fade */
+  /** Keep the scene shown now as the layer that fades out over the next one (RULES.revealFadeMs). Its camera keeps
+   *  moving along its line of sight: zoomK < 1 on in, > 1 back out (the share of the distance left after the fade). */
+  private beginLayer(zoomK: number, curve: (f: number) => number) {
+    if (this.active === 'ceremony' || reduceMotion()) { this.layer = null; return; }
+    const S = this.active === 'map' ? this.map : this.places[this.active];
+    const cam = this.camera.clone(), target = this.controls.target.clone(), off = cam.position.clone().sub(target);
+    this.layer = { key: this.active, scene: S.scene, cam, target, dir: off.clone().normalize(), d0: off.length(), zoomK, curve, start: performance.now(), dur: RULES.revealFadeMs };
+  }
+
+  // The layer is drawn without its background (alpha 0 there) into a half-float target, so the quad can apply the same
+  // tone mapping as a direct render to its content, and put the layer's background colour back untouched.
+  private drawLayer(now: number) {
+    const L = this.layer!, f = (now - L.start) / L.dur;
+    if (f >= 1) { this.layer = null; return; }
+    const r = this.renderer;
+    L.cam.position.copy(L.target).addScaledVector(L.dir, L.d0 * Math.pow(L.zoomK, L.curve(f)));
+    L.cam.aspect = this.camera.aspect; L.cam.updateProjectionMatrix(); L.cam.lookAt(L.target);
+    const rt = this.layerTarget(), quad = this.layerQuadOf();
+    const bg = L.scene.background as THREE.Color | null, clearCol = r.getClearColor(new THREE.Color()), clearA = r.getClearAlpha();
+    L.scene.background = null; r.setClearColor(0x000000, 0);
+    r.setRenderTarget(rt); r.clear(); r.render(L.scene, L.cam); r.setRenderTarget(null);
+    L.scene.background = bg; r.setClearColor(clearCol, clearA);
+    const u = quad.mat.uniforms;
+    u.tex.value = rt.texture; u.opacity.value = 1 - ease(f);
+    (u.bg.value as THREE.Color).copy(bg ?? new THREE.Color('#ffffff')).convertLinearToSRGB();
+    r.autoClear = false; r.render(quad.scene, quad.cam); r.autoClear = true;
+  }
+
+  /** The layer's render target, the size of the drawing buffer (made on first use). */
+  private layerTarget(): THREE.WebGLRenderTarget {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    if (!this.layerRT) this.layerRT = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    else if (this.layerRT.width !== size.x || this.layerRT.height !== size.y) this.layerRT.setSize(size.x, size.y);
+    return this.layerRT;
+  }
+
+  private layerQuadOf(): NonNullable<PlayerEngine['layerQuad']> {
+    if (!this.layerQuad) {
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { tex: { value: null }, bg: { value: new THREE.Color() }, opacity: { value: 1 } },
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: `uniform sampler2D tex; uniform vec3 bg; uniform float opacity; varying vec2 vUv;
+          void main() {
+            vec4 c = texture2D(tex, vUv);
+            gl_FragColor = vec4(c.a > 0.0 ? c.rgb / c.a : vec3(0.0), 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+            gl_FragColor = vec4(mix(bg, gl_FragColor.rgb, clamp(c.a, 0.0, 1.0)), opacity);
+          }`,
+        transparent: true, depthTest: false, depthWrite: false,
+      });
+      const scene = new THREE.Scene(); scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
+      this.layerQuad = { scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), mat };
+    }
+    return this.layerQuad;
   }
 
   get flying(): boolean { return !!this.tween; }
@@ -267,10 +512,11 @@ export class PlayerEngine {
     const r = this.canvas.getBoundingClientRect();
     this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const objs = this.active === 'map' ? this.map.tiles.flatMap((t) => [t.group, t.plinth]) : this.places[this.active].poles.map((p) => p.g);
+    const objs = this.active === 'map' ? this.map.markers.flatMap((m) => m.parts.filter((o) => o.visible)) : this.places[this.active].poles.map((p) => p.g);
     if (this.active === 'map') {
-      // the pins are drawn over everything, so they win over the tiles behind them
-      const pin = this.raycaster.intersectObjects(this.map.pins.filter((w) => w.pin.visible).map((w) => w.pin), false)[0];
+      // the photo pins are drawn over everything, so they win over the places behind them; not while they are faint
+      // (seen from far away), or they'd catch clicks meant for a place's label
+      const pin = this.raycaster.intersectObjects(this.map.pins.filter((w) => w.pin.visible && (w.pin.material as THREE.SpriteMaterial).opacity > 0.4).map((w) => w.pin), false)[0];
       if (pin) return { way: this.map.pins.find((w) => w.pin === pin.object)!.ph };
     }
     const hits = this.raycaster.intersectObjects(objs, true);
@@ -300,7 +546,7 @@ export class PlayerEngine {
     else if (h.place) this.events.onPlaceClick?.(h.place);
   };
 
-  private onControlsStart = () => { this.events.onUserMove?.(); };
+  private onControlsStart = () => { this.fadeNear = false; this.events.onUserMove?.(); };
 
   /* ------------------------------------------------------------ render loop */
   private resize() {
@@ -310,7 +556,10 @@ export class PlayerEngine {
   }
 
   private loop = (now: number) => {
-    const dt = Math.min(0.05, (now - this.lastNow) / 1000); this.lastNow = now;
+    const gap = now - this.lastNow, dt = Math.min(0.05, gap / 1000); this.lastNow = now;
+    // a long frame (a hitch, a hidden tab) pauses the flight and the cross-fade instead of jumping them ahead
+    if (gap > STALL_MS) { const k = gap - 1000 / 60; if (this.tween) this.tween.start += k; if (this.layer) this.layer.start += k; }
+    this.warmups.shift()?.();
     if (this.active === 'ceremony' && this.ceremony) {
       this.ceremony.frame(now, dt, this.camera, (b) => this.fitK(b));
       this.renderer.render(this.ceremony.scene, this.camera);
@@ -320,14 +569,21 @@ export class PlayerEngine {
     const S = this.active === 'map' ? this.map : this.places[this.active];
     const tw = this.tween, camera = this.camera, controls = this.controls;
     if (tw) {
-      const f = Math.min(1, (now - tw.start) / tw.dur), e = ease(f);
-      camera.position.lerpVectors(tw.p0, tw.p1, e); camera.position.y += Math.sin(Math.PI * e) * Math.min(this.active === 'map' ? 30 : 3, tw.p0.distanceTo(tw.p1) * 0.12);
-      controls.target.lerpVectors(tw.t0, tw.t1, e);
+      const f = Math.min(1, (now - tw.start) / tw.dur), e = (tw.curve ?? ease)(f), z = tw.zoom;
+      if (z) {
+        const d = z.d0 * Math.pow(z.d1 / z.d0, e), k = Math.abs(z.d0 - z.d1) > 1e-3 ? (d - z.d1) / (z.d0 - z.d1) : 1 - e;
+        controls.target.copy(tw.t1).addScaledVector(this.tmpV.subVectors(tw.t0, tw.t1), k);
+        const sp = new THREE.Spherical(d, z.s0.phi + (z.s1.phi - z.s0.phi) * e, z.s0.theta + (z.s1.theta - z.s0.theta) * e);
+        camera.position.setFromSpherical(sp).add(controls.target);
+      } else {
+        camera.position.lerpVectors(tw.p0, tw.p1, e); camera.position.y += Math.sin(Math.PI * e) * Math.min(this.active === 'map' ? 30 : 3, tw.p0.distanceTo(tw.p1) * 0.12);
+        controls.target.lerpVectors(tw.t0, tw.t1, e);
+      }
       if (f >= 1) { this.tween = null; controls.enabled = true; tw.res(); }
     } else if (this.active === 'map' && this.follow) {
       // follow the group along the route, from higher up on long routes
       const M = this.map, far = !!M.curLeg && M.curLeg.m > RULES.followFarOverM;
-      this.camGoal.copy(M.groupPos).add(far ? FOLLOW_FAR : FOLLOW_NEAR);
+      this.camGoal.copy(M.groupPos).add(followOffset(M.curLeg));
       camera.position.lerp(this.camGoal, far ? 0.1 : 0.07); controls.target.lerp(M.groupPos, far ? 0.25 : 0.16);
     } else if (this.playing && !reduceMotion()) {
       this.camPos.copy(camera.position).sub(controls.target).applyAxisAngle(UP, 0.0007);
@@ -336,7 +592,7 @@ export class PlayerEngine {
     controls.update();
     // the sun and its shadow box follow what you look at
     if (S.rig.off) { S.rig.sun.position.copy(controls.target).add(S.rig.off); S.rig.sun.target.position.copy(controls.target); }
-    if (this.active === 'map') this.animatePins(now);
+    if (this.active === 'map') this.animateOverlays(now);
     if ('poles' in S) {
       const still = reduceMotion();
       S.poles.forEach((p) => {
@@ -353,16 +609,23 @@ export class PlayerEngine {
       });
     }
     this.renderer.render(S.scene, camera);
+    if (this.layer) this.drawLayer(now);
     this.onFrame?.(this.canvas);
   };
 
-  // photos on the way: the pin of the open photo bounces up and stays a bit larger, over the avatars; a pin the group
+  // On a dive into a place or the rise out of it, everything drawn over the map (place pins, rings and labels, avatars,
+  // photo pins) fades out close down, so the last view before a place opens is the map's own buildings.
+  // Photos on the way: the pin of the open photo bounces up and stays a bit larger, over the avatars; a pin the group
   // passes in the walkthrough gives a short bump. Seen from far away (the whole day), the pins fade out: they'd only
   // clutter the place labels.
-  private animatePins(now: number) {
+  private animateOverlays(now: number) {
     const still = reduceMotion();
+    const ov = this.fadeNear ? clamp((this.camera.position.distanceTo(this.controls.target) - OVERLAY_FADE[0]) / (OVERLAY_FADE[1] - OVERLAY_FADE[0]), 0, 1) : 1;
+    const show = (o: THREE.Object3D, a: number) => { o.visible = a > 0.01; ((o as THREE.Mesh).material as THREE.Material).opacity = a; };
+    this.map.markers.forEach((m) => { show(m.pin, ov); show(m.lbl, ov); show(m.badge, ov); show(m.ring, ov * RING_OPACITY); });
+    this.map.avatars.forEach((a) => { (a.s.material as THREE.SpriteMaterial).opacity = ov; });
     this.map.pins.forEach((w) => {
-      const near = w.on ? 1 : clamp((PIN_FADE_FAR - this.camera.position.distanceTo(w.pin.position)) / (PIN_FADE_FAR - PIN_FADE_NEAR), 0, 1);
+      const near = ov * (w.on ? 1 : clamp((PIN_FADE_FAR - this.camera.position.distanceTo(w.pin.position)) / (PIN_FADE_FAR - PIN_FADE_NEAR), 0, 1));
       w.pin.visible = near > 0.01; (w.pin.material as THREE.SpriteMaterial).opacity = near;
       const f = still ? 1 : clamp((now - w.since) / RULES.wayPopMs, 0, 1), fp = (now - w.passed) / RULES.wayPopMs;
       const k = w.on ? 1 + 0.35 * ease(f) + (still ? 0 : 0.3 * Math.sin(Math.PI * f)) : 1 + (still || fp < 0 || fp > 1 ? 0 : 0.35 * Math.sin(Math.PI * fp));
@@ -409,6 +672,8 @@ export class PlayerEngine {
     }
     for (const t of textures) t.dispose();
     this.mk.dispose();
+    this.layer = null; this.layerRT?.dispose();
+    if (this.layerQuad) { this.layerQuad.mat.dispose(); this.layerQuad.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose(); }); }
     scenes.forEach((s) => s.clear());
 
     this.renderer.dispose();

@@ -50,7 +50,6 @@
 /* the whole photo, never cropped: the box takes the photo's own shape, up to 56% of the screen's height (then bars at the sides) */
 .photo { position: relative; border-radius: 16px; overflow: hidden; background: #ddd; min-height: 120px; }
 .photo img { width: 100%; height: auto; max-height: 56vh; object-fit: contain; display: block; filter: saturate(1.08) contrast(1.02); }
-.photo .stamp { position: absolute; right: 10px; bottom: 10px; font-family: var(--mono); font-size: 12px; color: #ffcf8a; text-shadow: 0 1px 2px rgba(0,0,0,0.5); }
 .photo .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255,255,255,0.9); display: flex; align-items: center; justify-content: center; }
 .photo .nav:disabled { display: none; }
 .photo .nav.prev { left: 8px; } .photo .nav.next { right: 8px; }

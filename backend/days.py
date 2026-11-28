@@ -369,8 +369,42 @@ def list_photos(day_id: str, person: str | None = None):
         conn.close()
 
 
+# Smaller copies of the photos for the player (its photo poles, the photo pins on the map and the panel's strip):
+# ?w=<width> on the file route. The full photos are up to 12 MP; the poles show them about 1 m wide.
+THUMB_WIDTHS = range(32, 2049)
+THUMB_EXTS = {".jpg", ".jpeg", ".png"}
+THUMB_QUALITY = 85
+
+
+def thumbnail(base: Path, target: Path, width: int) -> Path:
+    """A copy of the photo at most width pixels wide (JPEG), cached in <day>/out/thumbs/<width>/<path>; rebuilt when
+    the photo is newer. A photo that is already narrow enough is served as it is."""
+    import cv2
+
+    cache = base / "out" / "thumbs" / str(width) / target.relative_to(base)
+    if target.suffix.lower() == ".png":
+        cache = cache.with_suffix(".jpg")
+    if cache.is_file() and cache.stat().st_mtime >= target.stat().st_mtime:
+        return cache
+    img = cv2.imread(str(target), cv2.IMREAD_COLOR)   # applies the EXIF orientation, as browsers do
+    if img is None:
+        raise HTTPException(415, "Couldn't read that photo.")
+    h, w = img.shape[:2]
+    if w <= width:
+        return target
+    img = cv2.resize(img, (width, max(1, round(h * width / w))), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, THUMB_QUALITY])
+    if not ok:
+        raise HTTPException(500, "Couldn't make a thumbnail of that photo.")
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cache.with_name(cache.name + f".{secrets.token_hex(4)}.tmp")   # two requests at once: no half-written file
+    tmp.write_bytes(buf.tobytes())
+    tmp.replace(cache)
+    return cache
+
+
 @router.get("/days/{day_id}/files/{path:path}")
-def day_file(day_id: str, path: str):
+def day_file(day_id: str, path: str, w: int | None = None):
     conn = store.connect()
     try:
         day_row(conn, day_id)
@@ -382,6 +416,12 @@ def day_file(day_id: str, path: str):
         raise HTTPException(403, "That path is outside the day folder.")
     if not target.is_file():
         raise HTTPException(404, "No such file in this day.")
+    if w is not None:
+        if w not in THUMB_WIDTHS:
+            raise HTTPException(422, f"w must be between {THUMB_WIDTHS.start} and {THUMB_WIDTHS.stop - 1}.")
+        if target.suffix.lower() not in THUMB_EXTS:
+            raise HTTPException(415, "Only photos have smaller copies.")
+        return FileResponse(thumbnail(base, target, w))
     return FileResponse(target)
 
 

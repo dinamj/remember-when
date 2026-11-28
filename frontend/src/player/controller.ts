@@ -160,15 +160,31 @@ export class PlayerController {
     if (this.ui.ceremony) this.closeCeremony(true);
     this.set({ view: 'map' }); this.closePhoto();
     if (instant) { this.E.mapInstant(); this.set({ active: 'map' }); return Promise.resolve(); }
+    // from a place: its scene cross-fades into the map close above it, and the camera rises to the whole day
+    if (this.E.active !== 'map' && this.E.active !== 'ceremony') { this.set({ active: 'map' }); return this.E.leaveToMap(); }
     return new Promise((res) => { void this.fadeSwap(() => { this.set({ active: 'map' }); this.E.mapFly().then(res); }); });
+  }
+
+  /** The walkthrough leaves a place for the trip at time t: the map close above the place, where the trip starts. */
+  private leaveToTrip(t: number): Promise<void> {
+    if (this.ui.ceremony) this.closeCeremony(true);
+    this.set({ view: 'map', active: 'map' }); this.closePhoto();
+    return this.E.leaveToMap(t);
   }
 
   async enterPlace(id: string, quick?: boolean): Promise<void> {
     if (this.ui.view === id) return;
     this.closePhoto(); this.setFollow(false);
     if (this.ui.ceremony) this.closeCeremony(true);
-    if (this.E.active === 'map' && !quick) await this.E.flyToTile(id);
-    if (this.disposed) return;
+    if (this.E.active === 'map' && !quick) {
+      // map is map, diorama is diorama: dive down to the place's real spot, then cross-fade into its
+      // scene, straight from the dive. The place is ready long before (PlayerEngine.preparePlace); waits only if not.
+      await Promise.all([this.E.flyToPlace(id), this.E.placeReady(id)]);
+      if (this.disposed) return;
+      this.set({ view: id, active: id });
+      await this.E.enterFromMap(id);
+      return;
+    }
     this.set({ view: id });
     await new Promise<void>((res) => { void this.fadeSwap(() => { this.set({ active: id }); this.E.placeFly(id, !!quick).then(res); }); });
   }
@@ -304,7 +320,6 @@ export class PlayerController {
           this.closePhoto();
         }
         if (pi < PLACES.length - 1 && this.ui.t < TRAVELS[pi].to) {
-          if (this.ui.view !== 'map') { await this.showMap(); if (tok !== this.token) return; }
           if (!await this.travelTour(tok, pi)) return;
         }
       }
@@ -318,11 +333,14 @@ export class PlayerController {
     }
   }
 
-  // Google-Earth-style trip: the camera dives to the start and follows the group along the real route. It flies over
-  // the photos taken on the way without stopping (their pins pop as the group passes).
+  // Google-Earth-style trip: the camera follows the group along the real route. It flies over the photos taken on the
+  // way without stopping (their pins pop as the group passes). From a place, the place fades into the
+  // map close above it and the camera rises only to the trip's view, not to the whole day; from the
+  // map (play after a pause), the camera flies down to it.
   private async travelTour(tok: number, gi: number): Promise<boolean> {
-    const G = this.M.travels[gi];
-    await this.E.flyToRoute(Math.max(this.ui.t, G.from + 0.5)); if (tok !== this.token) return false;
+    const G = this.M.travels[gi], t0 = Math.max(this.ui.t, G.from + 0.5);
+    if (this.ui.view !== 'map') await this.leaveToTrip(t0); else await this.E.flyToRoute(t0, true);
+    if (tok !== this.token) return false;
     this.setFollow(true);
     for (let i = G.legs[0]; i <= G.legs[1]; i++) {   // this gap's legs
       if (this.ui.t >= this.M.legT[i][1]) continue;

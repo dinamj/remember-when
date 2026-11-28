@@ -370,6 +370,8 @@ const pal = (name: string | undefined): string | undefined => {
   return v != null ? '#' + v.toString(16).padStart(6, '0') : undefined;
 };
 const venueOf = (L: SceneLayout): Venue => (L.venue && typeof L.venue === 'object' ? L.venue : { kind: L.venue || 'venue', indoor: true });
+/** width of the small photo copies (px): a pole's frame is about 1 m across */
+const THUMB_W = 640;
 const isUrl = (s: string) => /^(\/|https?:|data:|blob:)/.test(s);
 
 /** map position: metres from the map's origin / U, x east, z south */
@@ -380,6 +382,8 @@ export function toMapOf(map: Pick<DayMap, 'origin'>) {
 export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   const { ep, fileBase } = loaded;
   const photoUrl = (p: EpisodePhoto) => p.url || (p.file && isUrl(p.file) ? p.file : p.file && fileBase ? fileBase + p.file : '') || p.thumb || '';
+  // the poles, the photo pins and the panel's strip take a small copy: the API makes one of a day's file (?w=)
+  const thumbOf = (p: EpisodePhoto, url: string) => p.thumb || (/^\/api\/days\/[^/]+\/files\//.test(url) && !url.includes('?') ? url + '?w=' + THUMB_W : url);
 
   // people: colour from the people palette (picked in the profile), clothes from the photos
   const shirtOf: Record<string, string | undefined> = {}, legsOf: Record<string, string | undefined> = {};
@@ -413,7 +417,7 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
           : ((ph.zone && zoneOf[ph.zone]) || { at: [0, 0] as Vec2 }).at;
         const url = photoUrl(ph);
         return { id, t: ph.time, time: T(ph.time), by: ph.by, cam: [cam[0], 1.6, cam[1]], look: [look[0], 0.9, look[1]], people: ph.people,
-          line: st ? st.text : '', seconds: st ? st.seconds : 0, url, thumb: ph.thumb || url, pole, k };
+          line: st ? st.text : '', seconds: st ? st.seconds : 0, url, thumb: thumbOf(ph, url), pole, k };
       });
       return pole;
     });
@@ -443,7 +447,7 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
       pole.photos = onWay.map(({ p, x, z, f }, k) => {
         const url = photoUrl(p);
         return { id: p.id, t: p.time, time: T(p.time), by: p.by, cam: [0, 0, 0], look: [0, 0, 0], people: p.people, line: '', seconds: 0, caption: p.caption || '',
-          way: { x: x / U, z: z / U, f, t: t0 + f * (t1 - t0) }, url, thumb: p.thumb || url, pole, k } satisfies PPhoto;
+          way: { x: x / U, z: z / U, f, t: t0 + f * (t1 - t0) }, url, thumb: thumbOf(p, url), pole, k } satisfies PPhoto;
       });
     }
     travels.push({ from: a.to, to: b.from, a, b, legs: [routes.length - 1, routes.length - 1], way });

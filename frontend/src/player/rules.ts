@@ -15,6 +15,7 @@ export const PLAYER_RULES = {
   // places and photos
   enterPlaceFlyMs: 2000,    // draft: camera flies from the map into a place
   showMapFlyMs: 1400,       // draft: back out to the map
+  revealFadeMs: 700,        // draft: the map cross-fades into a place's scene at the end of the dive (and back), while both cameras keep moving
   photoFlyMs: 1800,         // draft: camera moves to the next photo pole
   photoClockMs: 1600,       // draft: the clock runs to the photo's time meanwhile
   photoMinMs: 3600,         // draft: a photo stays up at least this long, else as long as its narration line

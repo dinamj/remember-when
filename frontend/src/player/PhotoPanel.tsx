@@ -25,7 +25,6 @@ export default function PhotoPanel({ M, photo, ctl }: { M: EpisodeModel; photo: 
       </header>
       <div className="photo">
         <img src={ph.url} alt={'Photo by ' + name(ph.by) + ' at ' + ph.t + ': ' + ph.people.map(name).join(' and ')} />
-        <span className="stamp">{"'" + M.ep.day.date.slice(2).replace(/-/g, ' ') + ' ' + ph.t}</span>
         <button className="nav prev" type="button" aria-label="Previous photo" disabled={k === 0} onClick={() => ctl?.panelGo(k - 1)}>{chevron('M15 5l-7 7 7 7')}</button>
         <button className="nav next" type="button" aria-label="Next photo" disabled={k === pole.photos.length - 1} onClick={() => ctl?.panelGo(k + 1)}>{chevron('M9 5l7 7-7 7')}</button>
       </div>
