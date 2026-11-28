@@ -203,6 +203,8 @@ export interface LoadedEpisode {
   dayName: string | null;
   /** prefix for photo files given relative to the day folder */
   fileBase: string | null;
+  /** the selfies by person id (members only; signed URLs on Supabase), for the map avatars */
+  selfies?: Record<string, string>;
 }
 
 /** The day's episode, in the day's genre. fixtureGenre: with the dev fixture only, which of its genres to play (the
@@ -214,10 +216,13 @@ export async function loadEpisode(dayId: string, fixture: boolean, fixtureGenre:
     const { episodes, thumbs } = (await r.json()) as { episodes: Record<string, EpisodeFile>; thumbs?: Record<string, string> };
     const ep = episodes[fixtureGenre && episodes[fixtureGenre] ? fixtureGenre : Object.keys(episodes)[0]];
     ep.photos.forEach((p) => { p.thumb = p.thumb || (thumbs || {})[p.id]; });
-    return { ep, dayName: null, fileBase: null };
+    // the test day's selfies, copied next to the fixture by scripts/player-data.mjs (a missing one keeps the letter)
+    const selfies = Object.fromEntries(ep.people.map((p) => [p.id, '/dev-fixtures/selfies/' + p.id + '.jpg']));
+    return { ep, dayName: null, fileBase: null, selfies };
   }
   const day = await getDay(dayId);   // an ApiError 404 here: no such day, or not one of the caller's (Supabase)
-  return { ep: await episodeFile(dayId), dayName: day.name, fileBase: '/api/days/' + encodeURIComponent(dayId) + '/files/' };
+  const selfies = Object.fromEntries(day.people.filter((p) => p.selfie_url).map((p) => [p.id, p.selfie_url!]));
+  return { ep: await episodeFile(dayId), dayName: day.name, fileBase: '/api/days/' + encodeURIComponent(dayId) + '/files/', selfies };
 }
 
 /** The episode from the API; its errors as plain Errors, so a 404 (not built yet) isn't taken for a missing day. */
@@ -262,6 +267,8 @@ export interface PPerson {
   from: number;
   to: number;
   photos: number;
+  /** their selfie, when they gave one (the picture in their map avatar) */
+  selfie?: string;
 }
 
 export interface PPhoto {
@@ -443,7 +450,8 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   ep.places.forEach((pl) => (pl.scene.people || []).forEach((f) => { shirtOf[f.id] ??= pal(f.shirt); legsOf[f.id] ??= pal(f.legs); shirtName[f.id] ??= f.shirt; legsName[f.id] ??= f.legs; }));
   const people: PPerson[] = ep.people.map((p) => ({ id: p.id, name: p.name, color: p.color, ink: p.ink, shirt: shirtOf[p.id] || '#8a8f98', pants: legsOf[p.id] || '#4a5f82',
     shirtName: shirtName[p.id], legsName: legsName[p.id],
-    from: p.first_seen ? T(p.first_seen) - 5 : 0, to: p.last_seen ? T(p.last_seen) + 20 : 0, photos: p.photos_taken }));
+    from: p.first_seen ? T(p.first_seen) - 5 : 0, to: p.last_seen ? T(p.last_seen) + 20 : 0, photos: p.photos_taken,
+    selfie: loaded.selfies?.[p.id] }));
   const P = Object.fromEntries(people.map((p) => [p.id, p]));
   const placeTimes = ep.places.flatMap((pl) => [T(pl.from), T(pl.to)]);
   const DAY = { start: Math.floor((Math.min(...placeTimes) - 30) / 120) * 120, end: Math.ceil((Math.max(...placeTimes) + 30) / 120) * 120 };

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { legAt, U, type DayMap, type EpisodeModel, type PPerson, type PPhoto, type PPlace, type RouteLeg } from '../episode.ts';
 import { clamp, fmt } from '../util.ts';
+import { drawSelfieAvatar } from './faces.ts';
 import { lightRig, type LightRig } from './lights.ts';
 import { canvasTex, dotTexture, photoPin, pillSprite, placePin, rng } from './textures.ts';
 
@@ -278,6 +279,8 @@ export function buildMapScene(M: EpisodeModel): MapScene {
     g.fillStyle = '#ffffff'; g.beginPath(); g.arc(64, 64, 62, 0, 7); g.fill(); g.fillStyle = p.color; g.beginPath(); g.arc(64, 64, 52, 0, 7); g.fill();
     g.fillStyle = p.ink; g.font = '800 60px Inter, Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(p.name[0], 64, 68);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    // the selfie inside a ring of their colour, once it has loaded
+    if (p.selfie) drawSelfieAvatar(p.selfie, c, t, 64, 64, 45);
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, sizeAttenuation: false })); s.scale.set(0.042, 0.042, 1); s.center.set(0.5, 0.15); s.renderOrder = 12; scene.add(s);
     return { p, s };
   });
