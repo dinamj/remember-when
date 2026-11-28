@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { addPerson, ApiError } from '../api.ts'
+import PreviewDiorama from '../components/PreviewDiorama.tsx'
 import { formatDate, joinNames } from '../format.ts'
 import { clearMe, getMe, isHost, setMe } from '../me.ts'
 import { supabaseMode } from '../session.ts'
@@ -75,21 +76,20 @@ export default function Join() {
   }
 
   const art = (
-    <div className="hero-art" style={{ background: 'linear-gradient(180deg,#f3eefd,#e9e2f7)' }}>
-      {/* 3D hero: after the scene kit (step 3) */}
+    <PreviewDiorama className="hero-art">
       <div className="quote">
-        <div className="eyebrow" style={{ color: 'var(--narrator-who)' }}>Narrator</div>
+        <div className="eyebrow">Narrator</div>
         <div style={{ fontSize: 16, lineHeight: 1.45 }}>
           “{me ? `${me.name} is back. The narrator pretends not to have noticed.` : `${name.trim() || 'Someone new'} has been invited. The snack table has been warned.`}”
         </div>
       </div>
-    </div>
+    </PreviewDiorama>
   )
 
   if (me) {
     return (
       <div className="wrap">
-        <div className="hero-grid">
+        <div className="hero-grid join">
           <div className="card form">
             <div className="eyebrow">{eyebrow}</div>
             <h1>{day.name}</h1>
@@ -118,7 +118,7 @@ export default function Join() {
 
   return (
     <div className="wrap">
-      <div className="hero-grid">
+      <div className="hero-grid join">
         <form className="card form" onSubmit={onJoin}>
           <div className="eyebrow">{eyebrow}</div>
           <h1>{day.name}</h1>
@@ -185,7 +185,7 @@ export default function Join() {
               {preview ? (
                 <img src={preview} alt="Your selfie" />
               ) : (
-                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#4f37b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M4 8h3l2-2h6l2 2h3v11H4z" />
                   <circle cx="12" cy="13" r="3.5" />
                 </svg>
@@ -202,7 +202,7 @@ export default function Join() {
             </div>
           </div>
           <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 13, lineHeight: 1.5 }}>
-            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ width: 20, height: 20, margin: 0, accentColor: '#6e4ae6', flexShrink: 0 }} />
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ width: 20, height: 20, margin: 0, accentColor: 'var(--accent)', flexShrink: 0 }} />
             I agree that my face is matched in the photos of this day. Only people in this day can see the result.
           </label>
           {error && <div className="error" role="alert">{error}</div>}

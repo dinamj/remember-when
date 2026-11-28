@@ -29,6 +29,9 @@ export interface SceneViewOptions {
   /** outdoor light of the late afternoon: a lower, warmer sun from the side and a warmer sky fill (the Build
    *  screen's example). Indoor places ignore it. */
   lateDay?: boolean;
+  /** also move the scene sideways (right-drag, shift-drag or two fingers), kept within the plinth (the preview
+   *  dioramas) */
+  pan?: boolean;
 }
 
 const AMBIENT_FRAME_MS = 1000 / 30;
@@ -65,6 +68,9 @@ export class SceneView {
   private inView = true;
   private running = false;
   private lastFrame = -Infinity;
+  /** how far the orbit target may be moved from the plinth's centre (pan) */
+  private readonly panLimit: number;
+  private readonly panOffset = new THREE.Vector3();
 
   constructor(container: HTMLElement, layout: SceneLayout, opts: SceneViewOptions = {}) {
     this.container = container;
@@ -144,8 +150,8 @@ export class SceneView {
     this.camera = camera;
     const target = new THREE.Vector3(0, 0.4, 0);
     {
-      // ambient: a step further back, so the whole plinth stays in a tall panel while it turns
-      const dist = fitDistance(aspect, camera.fov, R) * (this.ambient ? 1.15 : 1);
+      // ambient and the preview dioramas (pan): a step further back, so the whole plinth stays in a tall panel while it turns
+      const dist = fitDistance(aspect, camera.fov, R) * (this.ambient || opts.pan ? 1.15 : 1);
       const polar = 0.92, az = -0.38;   // ~37 deg elevation, from behind the audience, a little to the left
       camera.position.set(
         target.x + dist * Math.sin(polar) * Math.sin(az),
@@ -158,7 +164,9 @@ export class SceneView {
     controls.target.copy(target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.enablePan = false;
+    controls.enablePan = !!opts.pan && !this.ambient;
+    controls.screenSpacePanning = true;
+    this.panLimit = R * 0.75;
     controls.rotateSpeed = 0.7;
     controls.minDistance = 7;
     controls.maxDistance = 80;
@@ -319,6 +327,15 @@ export class SceneView {
       mk.f.rotation.y = Math.atan2(camera.position.x - mk.f.position.x, camera.position.z - mk.f.position.z) + mk.yawOffset;
     }
     this.controls.update(dt);
+    // panned too far: pull target and camera back together, so the plinth never leaves the view
+    const tg = this.controls.target;
+    const off = Math.hypot(tg.x, tg.z);
+    if (off > this.panLimit || tg.y < 0 || tg.y > 3) {
+      const k = off > this.panLimit ? this.panLimit / off : 1;
+      this.panOffset.set(tg.x * k - tg.x, THREE.MathUtils.clamp(tg.y, 0, 3) - tg.y, tg.z * k - tg.z);
+      tg.add(this.panOffset);
+      camera.position.add(this.panOffset);
+    }
     this.renderer.render(this.scene, camera);
     this.labelRenderer.render(this.scene, camera);
   }

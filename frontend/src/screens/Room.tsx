@@ -210,14 +210,15 @@ export default function Room() {
             <span className="muted" style={{ fontSize: 13 }}>
               {waitingNote(day)}
             </span>
+            {/* built: watching is the main action, building again (paid) the quieter one */}
+            <button className={watchable ? 'btn big' : 'btn primary big'} type="button" onClick={() => navigate(`/d/${dayId}/build`)} disabled={total === 0}>
+              {day.built ? 'Build again' : 'Build our day'}
+            </button>
             {watchable && (
-              <button className="btn big" type="button" onClick={() => navigate(`/d/${dayId}/play`)}>
+              <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/play`)}>
                 Watch
               </button>
             )}
-            <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/build`)} disabled={total === 0}>
-              {day.built ? 'Build again' : 'Build our day'}
-            </button>
           </>
         ) : (
           <>
@@ -393,7 +394,7 @@ function Teaser({ day }: { day: Day }) {
   else line = `${top.name} added ${plural(top.photo_count, 'photo')}. The narrator is taking notes.`
   return (
     <div className="teaser">
-      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ffb48c" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" style={{ flexShrink: 0 }}>
         <rect x="9" y="3" width="6" height="11" rx="3" />
         <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
       </svg>
@@ -479,7 +480,7 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
         onDrop={onDrop}
         aria-busy={!!progress}
       >
-        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#4f37b8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="3" y="5" width="18" height="14" rx="2" />
           <circle cx="9" cy="10" r="2" />
           <path d="M21 16l-5-5-8 8" />

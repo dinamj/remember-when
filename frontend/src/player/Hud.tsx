@@ -10,7 +10,7 @@ const ROUTE_ICON = (
 
 function SunIcon({ t }: { t: number }) {
   const s = sunAt(t)
-  const col = s.after > 0.3 ? '#7f84b8' : s.elev > 0.5 ? '#f2c94c' : '#f0a05a'
+  const col = s.after > 0.3 ? '#7f9cc0' : s.elev > 0.5 ? '#f3b48f' : '#e8875a'
   return (
     <span aria-hidden="true">
       <svg width="26" height="26" viewBox="0 0 26 26">
@@ -42,7 +42,7 @@ export default function Hud({ M, ui, ctl }: { M: EpisodeModel; ui: PlayerUi; ctl
       </div>
       {chip && (
         <div className="modechip">
-          <span className="modeicon" style={{ background: '#7a5ce6' }}>{ROUTE_ICON}</span>
+          <span className="modeicon" style={{ background: 'var(--accent)' }}>{ROUTE_ICON}</span>
           <div><b>{chip.title}</b><span>{chip.sub}</span></div>
         </div>
       )}

@@ -1,14 +1,12 @@
 // The landing page (Supabase backend): what every URL shows without a Google session, invite links included. Sign-in
 // comes first. Left (on a phone: on top) a live example diorama, the lake of the Berlin test day with
-// the group, turning slowly under a narrator line; right the app's name, what it does and "Continue with Google".
+// the group, under a narrator line, to turn, move and zoom; right the app's name, what it does and "Continue with Google".
 // Google brings the browser back to this same URL, so a join link (?t=) carries on as before. session.ts does the rest.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
+import PreviewDiorama from '../components/PreviewDiorama.tsx'
 import { BrandMark, Wordmark } from '../components/TopBar.tsx'
-import lake from '../dev/examples/berlin-lake.json'
 import { clearNotice, continueAsTestUser, continueWithGoogle, testLoginOffered } from '../session.ts'
-import type { SceneLayout } from '../three/sceneKit.ts'
-import { SceneView } from '../three/sceneView.ts'
 import { useAccount } from '../useAccount.ts'
 import './landing.css'
 
@@ -29,14 +27,7 @@ function reasonFor(pathname: string): string | null {
 }
 
 function Diorama() {
-  const stage = useRef<HTMLDivElement>(null)
   const [line, setLine] = useState(0)
-
-  // one view per mount, freed on unmount (StrictMode mounts twice)
-  useEffect(() => {
-    const view = new SceneView(stage.current!, lake as unknown as SceneLayout, { ambient: true })
-    return () => view.dispose()
-  }, [])
 
   // a new line every few seconds; with reduced motion the first one stays
   useEffect(() => {
@@ -46,7 +37,7 @@ function Diorama() {
   }, [])
 
   return (
-    <div className="landing-stage" ref={stage}>
+    <PreviewDiorama className="landing-stage" hint={false}>
       <p className="landing-caption">Example: Schlachtensee, rebuilt from a group's photos</p>
       <div className="landing-sub" aria-hidden="true">
         <span className="who">Narrator</span>
@@ -54,7 +45,7 @@ function Diorama() {
           {LINES[line]}
         </span>
       </div>
-    </div>
+    </PreviewDiorama>
   )
 }
 

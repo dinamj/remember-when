@@ -30,11 +30,12 @@ export function BrandMark({ size = 40 }: { size?: number }) {
   return <img className="brandmark" src="/remember-when.svg" width={size} height={size} alt="" />
 }
 
-/** The name, set on two staggered lines: "Remember" and, indented under it, "When". */
+/** The name, set on two staggered lines: "Remember" and, under it to the right, "When". Both in
+ *  Fraunces Italic, "Remember" in blue, "When" in orange. */
 export function Wordmark() {
   return (
     <span className="wordmark">
-      <span>Remember</span>
+      <span className="remember">Remember</span>
       <span className="when">When</span>
     </span>
   )

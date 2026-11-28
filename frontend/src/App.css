@@ -15,11 +15,12 @@
 
 /* account entry in the top bar (Supabase backend): small and quiet */
 .acct { position: relative; display: flex; }
-.acct-avatar { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--accent-grad); color: #fff; box-shadow: var(--shadow-accent); font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
+.acct-avatar { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow-accent); transition: background-color 0.15s ease; font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
+.acct-avatar:hover { background: var(--accent-hover); }
 .acct-avatar[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
 .acct-card { position: absolute; top: calc(100% + 10px); right: 0; z-index: 20; width: min(300px, calc(100vw - 24px)); padding: 16px; display: flex; flex-direction: column; gap: 12px; border-radius: 16px; box-shadow: var(--shadow-lg); }
 .acct-card p { margin: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
-.acct-card .acct-notice { background: var(--sunset-soft); color: var(--accent-deep); border-radius: 10px; padding: 8px 10px; font-size: 13px; }
+.acct-card .acct-notice { background: var(--accent-soft); color: var(--accent-deep); border-radius: 10px; padding: 8px 10px; font-size: 13px; }
 
 /* "Your days" on the Create screen */
 .mydays { padding: 16px 20px; display: flex; flex-direction: column; gap: 8px; }

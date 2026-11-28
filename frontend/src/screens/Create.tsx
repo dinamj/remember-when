@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createDay, listMyDays, type MyDay } from '../api.ts'
+import PreviewDiorama from '../components/PreviewDiorama.tsx'
 import { formatDate } from '../format.ts'
 import { isHost, setHost } from '../me.ts'
 import { supabaseMode } from '../session.ts'
@@ -76,13 +77,12 @@ export default function Create() {
   return (
     <div className="wrap">
       <div className="hero-grid">
-        <div className="hero-art">
-          {/* 3D hero: after the scene kit (step 3) */}
+        <PreviewDiorama className="hero-art">
           <div className="quote">
-            <div className="eyebrow" style={{ color: 'var(--narrator-who)' }}>Narrator</div>
+            <div className="eyebrow">Narrator</div>
             <div style={{ fontSize: 16, lineHeight: 1.45 }}>“Everyone took photos. Nobody looked at them again. Until now.”</div>
           </div>
-        </div>
+        </PreviewDiorama>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <YourDays />
           <form className="card form" onSubmit={onCreate}>
@@ -100,7 +100,7 @@ export default function Create() {
               <input className="input" id="dayDate" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
             </label>
             <div className="hostnote">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f37b8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }}>
                 <path d="M12 3l2.5 5 5.5.8-4 3.9.9 5.5L12 15.6 7.1 18.2l.9-5.5-4-3.9 5.5-.8z" />
               </svg>
               <span>
@@ -108,7 +108,7 @@ export default function Create() {
               </span>
             </div>
             {error && <div className="error" role="alert">{error}</div>}
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 4 }}>
+            <div className="form-actions">
               <button className="btn primary big" type="submit" disabled={!name.trim() || !date || busy}>
                 {busy ? 'Creating…' : 'Create day and invite friends'}
               </button>
