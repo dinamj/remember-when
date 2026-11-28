@@ -1,0 +1,10 @@
+.DS_Store
+.env
+google-application-credentials.json
+__pycache__/
+*.error.json
+testdata/berlin-day/refs/
+testdata/berlin-day/raw/
+.venv/
+pipeline/models/
+testdata/*/out/
