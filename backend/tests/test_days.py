@@ -145,8 +145,8 @@ def test_import_berlin(client):
     assert set(people) == {"mia", "jonas", "ben", "lea"}
     assert all(p["has_selfie"] and p["consent"] for p in people.values())
     assert people["lea"]["pronouns"] == "they/them" and people["mia"]["color"] == "fuchsia"
-    assert sum(p["photo_count"] for p in people.values()) == 30
-    assert len(client.get(f"/api/days/{day['id']}/photos").json()) == 30
+    assert sum(p["photo_count"] for p in people.values()) == 34
+    assert len(client.get(f"/api/days/{day['id']}/photos").json()) == 34
     folder = store.day_dir(day["id"])
     assert not (folder / "raw").exists() and not (folder / "refs").exists()
     if (BERLIN / "out").is_dir():

@@ -3,7 +3,10 @@
     .venv/bin/python backend/cli.py script testdata/berlin-day --genre nature            # one genre, Neon
     .venv/bin/python backend/cli.py script testdata/berlin-day --genre all --model both  # every genre, Neon and Flash
 
-Writes <day>/out/script/<genre>.<model>.json (cached; --redo reruns) and <day>/out/script/review.html.
+Writes <day>/out/script/<genre>.<model>.json and <day>/out/script/review.html. The cache is
+<day>/out/script/cache/<genre>.<model>.<key>.json, keyed by the day text, genre, model and VERSION (cache_key), so a
+script is only reused for the day it was written for; <genre>.<model>.json is a readable copy of the latest one.
+--redo reruns.
 """
 import collections
 import concurrent.futures
@@ -14,8 +17,12 @@ import pathlib
 import re
 
 from .gemini import PaidCallBlocked, generate_json
+from .keys import key_of
 
 MODELS = {"neon": "gemini-4-neon", "flash": "gemini-3.8-flash"}
+# Part of the cache key. The prompt text (SYSTEM, GENRES, schema) is not: bump this when a prompt change should
+# rewrite every cached script, so a wording tweak doesn't silently turn cached days into paid ones.
+VERSION = 1
 
 GENRES = {
     "nature": ("Nature documentary",
@@ -129,7 +136,7 @@ def day_text(day):
         here = [p for p in photos if p["place"] == pl["id"]]
         arrived = {}
         for p in here:
-            for k in {p["uploader"]} | {f["person"] for f in p["faces"] if f.get("person")}:
+            for k in sorted({p["uploader"]} | {f["person"] for f in p["faces"] if f.get("person")}):   # sorted: same text every run
                 arrived.setdefault(k, t(p))
         named = f"{pl['label']} (name on the map: {pl['name']})" if pl.get("name") else (pl.get("label") or lay["venue"]["kind"])
         where = ", ".join(x for x in (pl.get("street"), pl.get("area")) if x)
@@ -176,21 +183,45 @@ def check(script, d):
     return probs
 
 
+def cache_key(text, genre, model_key):
+    """The script call's input: the day text (which names every photo and place id it may use), genre and model."""
+    return key_of({"v": VERSION, "text": text, "genre": genre, "model": MODELS[model_key]})
+
+
+def cache_file(day, genre, model_key, text=None):
+    """Where the script for the day as it is now (day.json and the layouts; text: day_text(day)[0]) is cached."""
+    day = pathlib.Path(day)
+    text = day_text(day)[0] if text is None else text
+    return day / "out" / "script" / "cache" / f"{genre}.{model_key}.{cache_key(text, genre, model_key)}.json"
+
+
+def copy_if_changed(src, dst):
+    """Write src's bytes to dst unless dst already has them (keeps the readable copies' timestamps when cached)."""
+    b = src.read_bytes()
+    if not dst.exists() or dst.read_bytes() != b:
+        dst.write_bytes(b)
+
+
 def write_script(day, genre, model_key, text, photo_ids, place_ids, names, d, redo=False):
-    f = day / "out" / "script" / f"{genre}.{model_key}.json"
+    f = cache_file(day, genre, model_key, text)
+    readable = day / "out" / "script" / f"{genre}.{model_key}.json"
     if f.exists() and not redo:
+        copy_if_changed(f, readable)
         return {**json.loads(f.read_text()), "cached": True}
     label, style = GENRES[genre]
     system = SYSTEM.format(genre=f"{label}. {style}")
     data, meta = generate_json(MODELS[model_key], system, [{"text": text + "\n\nWrite the episode."}],
                                schema(photo_ids, place_ids, names), thinking="low")
     res = {"genre": genre, "model": MODELS[model_key], "data": data, "meta": meta, "problems": check(data, d)}
+    f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(res, indent=1, ensure_ascii=False))
+    copy_if_changed(f, readable)
     return res
 
 
 def review_page(day, results, d):
     """One page with every script: genre and model tabs, each stop with its photo."""
+    from . import awards   # awards imports this module
     files = {p["id"]: p["file"] for p in d["photos"]}
     e = html.escape
     tabs, panes = [], []
@@ -208,8 +239,8 @@ def review_page(day, results, d):
         probs = " · ".join(e(p) for p in r["problems"]) or "none"
         m = r["meta"]
         cer = ""
-        af = day / "out" / "awards" / f"{r['genre']}.json"
-        if r["model"] == MODELS["neon"] and af.exists():
+        af = awards.cache_file(day, r["genre"]) if r["model"] == MODELS["neon"] else None
+        if af and af.exists():
             aw = json.loads(af.read_text()); ad = aw["data"]; names = d["people"]
             cards = "".join(
                 f'<div class="stop">' + (f'<img loading="lazy" src="../../{e(files[x["photo"]])}" alt="">' if x.get("photo") else "") +
@@ -270,7 +301,7 @@ def run(day, genres, model="neon", redo=False, on_step=None):
     (day / "out" / "script" / "input.txt").write_text(text)
     models = list(MODELS) if model == "both" else [model]
     jobs = [(g, m) for g in genres for m in models]
-    called = [(g, m) for g, m in jobs if redo or not (day / "out" / "script" / f"{g}.{m}.json").exists()]
+    called = [(g, m) for g, m in jobs if redo or not cache_file(day, g, m, text).exists()]
     step("running", f"writing {len(called)} script{'s' if len(called) != 1 else ''}" if called else "cached", cost=0.0)
     results, cost = {}, 0.0
     with concurrent.futures.ThreadPoolExecutor(len(jobs)) as ex:
@@ -297,9 +328,11 @@ def run(day, genres, model="neon", redo=False, on_step=None):
 
 
 def main_review(day, d=None):
-    """Rebuild the review page from every cached script (and award ceremony)."""
+    """Rebuild the review page from every cached script (and award ceremony) of the day as it is now."""
     d = d or json.loads((day / "out" / "day.json").read_text())
-    results = [json.loads(f.read_text()) for f in sorted((day / "out" / "script").glob("*.json"))]
+    text = day_text(day)[0]
+    files = [cache_file(day, g, m, text) for g in GENRES for m in MODELS]
+    results = [json.loads(f.read_text()) for f in files if f.exists()]
     order = {g: i for i, g in enumerate(GENRES)}
     results.sort(key=lambda r: (order[r["genre"]], r["model"] != MODELS["neon"]))
     review_page(day, results, d)

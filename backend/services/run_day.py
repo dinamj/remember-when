@@ -5,6 +5,10 @@
 
 Steps: 0 places (EXIF) and their name candidates (OpenStreetMap), 1 sort out (blur, bursts), 2 faces, 3 describe (Gemini Flash per photo),
 4 venue (Gemini Neon per place, with where each person was in each photo).
+
+Paid results are cached by their input, never by photo or place id (those follow time order and shift when photos are
+added): out/describe/<photo key>.json, out/venue/<venue.cache_key>.json. out/day-inputs.json records what day.json and
+the layouts were made from (inputs_key), so the estimate can tell whether the script's input would change.
 """
 import collections
 import concurrent.futures
@@ -20,13 +24,50 @@ from .catalog import BUILT
 from .describe import describe
 from .faces import FaceMatcher
 from .gemini import PaidCallBlocked
+from .keys import file_key, key_of
 from .placenames import name_places
 from .route import plan_day
-from .venue import venue_call
+from .venue import cache_key as venue_key, remap, venue_call
 
 
 def jdump(path, obj):
     path.write_text(json.dumps(obj, indent=1, ensure_ascii=False, default=lambda o: o.isoformat() if isinstance(o, dt.datetime) else str(o)))
+
+
+def people_of(day):
+    """The group: ({id: name}, {id: pronouns}, {id: people palette name}) from <day>/people.json ({id: {name, pronouns,
+    color}}) if present, else the photo folder names."""
+    day = pathlib.Path(day)
+    pf = day / "people.json"
+    profiles = json.loads(pf.read_text()) if pf.exists() else {}
+    people = {d.name: profiles.get(d.name, {}).get("name") or d.name.capitalize() for d in (day / "photos").iterdir() if d.is_dir()}
+    pronouns = {k: profiles[k]["pronouns"] for k in people if profiles.get(k, {}).get("pronouns")}
+    colors = {k: profiles[k]["color"] for k in people if profiles.get(k, {}).get("color")}   # people palette names
+    return people, pronouns, colors
+
+
+def describe_file(out, photo):
+    return out / "describe" / f"{photo['key']}.json"
+
+
+def venue_file(out, key):
+    return out / "venue" / f"{key}.json"
+
+
+def site_photos(photos, places, site, described):
+    """The photos the venue call of a site gets: those of all its visits that have a description (described: photo keys)."""
+    visits = {pl["id"] for pl in places if pl["site"] == site}
+    return [p for p in photos if p["place"] in visits and p["key"] in described]
+
+
+def inputs_key(day, photos, described, venue_keys):
+    """What day.json and the layouts are made from, besides code: the photos (file and content), which have a
+    description, people.json, the selfies (faces) and each site's venue key (which covers the map lookup)."""
+    day = pathlib.Path(day)
+    pf = day / "people.json"
+    selfies = {f.name: file_key(f) for f in sorted((day / "selfies").glob("*.jpg"))} if (day / "selfies").is_dir() else {}
+    return key_of({"photos": [[p["file"], p["key"]] for p in photos], "described": sorted(described),
+                   "people": pf.read_text() if pf.exists() else None, "selfies": selfies, "venues": venue_keys})
 
 
 def in_photo(ctx, photo_id, pid):
@@ -133,7 +174,8 @@ def run(day, redo=None, on_step=None):
         if isinstance(e, PaidCallBlocked):   # the app's guard: a call the estimate said was cached; stop, don't skip
             raise e
 
-    day = pathlib.Path(day); out = day / "out"; (out / "describe").mkdir(parents=True, exist_ok=True)
+    day = pathlib.Path(day); out = day / "out"
+    (out / "describe").mkdir(parents=True, exist_ok=True); (out / "venue").mkdir(exist_ok=True)
     report = {"cost": 0.0, "seconds": {}}
 
     # 0 + 1: EXIF, places, sort out (cheap, always rerun)
@@ -167,11 +209,7 @@ def run(day, redo=None, on_step=None):
     # 2: faces
     # people: <day>/people.json ({id: {name, pronouns}}) if present, else the photo folder names
     step("faces", "running")
-    pf = day / "people.json"
-    profiles = json.loads(pf.read_text()) if pf.exists() else {}
-    people = {d.name: profiles.get(d.name, {}).get("name") or d.name.capitalize() for d in (day / "photos").iterdir() if d.is_dir()}
-    pronouns = {k: profiles[k]["pronouns"] for k in people if profiles.get(k, {}).get("pronouns")}
-    colors = {k: profiles[k]["color"] for k in people if profiles.get(k, {}).get("color")}   # people palette names
+    people, pronouns, colors = people_of(day)
     fm = FaceMatcher()
     for k in people:
         fm.enroll(k, day / "selfies" / f"{k}.jpg")
@@ -183,13 +221,13 @@ def run(day, redo=None, on_step=None):
     print("faces matched:", matched)
     step("faces", "done", f"{matched} faces matched")
 
-    # 3: describe (Flash, cached per photo)
-    todo = [p for p in photos if p["analyze"] and (redo == "describe" or not (out / "describe" / f"{p['id']}.json").exists())]
+    # 3: describe (Flash, cached per photo: by the photo file's content, not its id)
+    todo = [p for p in photos if p["analyze"] and (redo == "describe" or not describe_file(out, p).exists())]
     n_analyze = sum(1 for p in photos if p["analyze"])
     step("describe", "running", f"0/{len(todo)} photos" if todo else "cached", cost=0.0)
     def run_describe(p):
         data, meta = describe(day, p, faces[p["id"]], people)
-        jdump(out / "describe" / f"{p['id']}.json", {"data": data, "meta": meta})
+        jdump(describe_file(out, p), {"data": data, "meta": meta})
         return p["id"], meta
     done, failed = 0, []
     with concurrent.futures.ThreadPoolExecutor(8) as ex:
@@ -202,30 +240,37 @@ def run(day, redo=None, on_step=None):
                 failed.append(str(e)[:300])
             done += 1
             step("describe", "running", f"{done}/{len(todo)} photos", cost=report["cost"])
-    desc = {p["id"]: json.loads((out / "describe" / f"{p['id']}.json").read_text())
-            for p in photos if (out / "describe" / f"{p['id']}.json").exists()}
+    desc = {p["id"]: json.loads(describe_file(out, p).read_text()) for p in photos if describe_file(out, p).exists()}
     print(f"described {len(todo)} photos now, {len(desc)} in total; Flash cost this run ${report['cost']:.3f}")
     describe_cost = report["cost"]
     step("describe", "done", f"{n_analyze} photos · " + (f"{len(todo) - len(failed)} described now" if todo else "cached")
          + (f" · {len(failed)} failed" if failed else ""), cost=describe_cost, cached=not todo, failed=failed)
 
-    # 4: venue per site (Neon, cached per site). A place the group came back to later shares its site with the first
-    # visit: one venue call with the photos of all visits, so the 3D scene is reused. Each visit still gets its own
-    # layout file, with the group placed from that visit's photos only (layout_people).
+    # 4: venue per site (Neon, cached by venue.cache_key: the photos sent, the names, the map lookup). A place the group
+    # came back to later shares its site with the first visit: one venue call with the photos of all visits, so the 3D
+    # scene is reused. Each visit still gets its own layout file, with the group placed from that visit's photos only
+    # (layout_people). out/venue-<site>.json is a readable copy with today's photo ids (export.py reads it).
     ctx = {"people": people, "faces": faces, "photos": {p["id"]: p for p in photos},
            "desc": {k: v["data"] for k, v in desc.items()}}
     visits = {s: [pl["id"] for pl in places if pl["site"] == s] for s in dict.fromkeys(pl["site"] for pl in places)}
+    described = {p["key"] for p in photos if p["id"] in desc}
+    sent = {s: site_photos(photos, places, s, described) for s in visits}
+    keys = {s: venue_key(sent[s], people, osm.get(s)) for s in visits}
+    venues = {}
     step("venue", "running", f"0/{len(visits)} places", cost=0.0)
     def run_venue(site):
         pl = next(q for q in places if q["id"] == site)
-        f = out / f"venue-{site}.json"
+        f = venue_file(out, keys[site])
+        ids_now = {p["id"]: p["key"] for p in sent[site]}
         cached = f.exists() and redo not in ("describe", "venue")
         if cached:
-            data, meta = (lambda c: (c["data"], c["meta"]))(json.loads(f.read_text()))   # cheap: no API call
+            c = json.loads(f.read_text())   # cheap: no API call
+            data, meta = remap(c["data"], c["meta"], ids_now)
         else:
-            items = [(p, desc[p["id"]]["data"]) for p in photos if p["place"] in visits[site] and p["id"] in desc]
-            data, meta = venue_call(day, pl, items, pid, faces, people, osm.get(site))
-            jdump(f, {"data": data, "meta": meta})
+            data, meta = venue_call(day, pl, [(p, desc[p["id"]]["data"]) for p in sent[site]], pid, faces, people, osm.get(site))
+            jdump(f, {"data": data, "meta": {**meta, "photo_keys": ids_now}})
+        jdump(out / f"venue-{site}.json", {"data": data, "meta": meta})
+        venues[site] = data
         for v in visits[site]:
             jdump(out / f"layout-{v}.json", to_layout(data, v, ctx))
         return site, meta, cached
@@ -251,8 +296,7 @@ def run(day, redo=None, on_step=None):
     def place_name(i):
         """The name the venue call confirmed among the OSM candidates, the narrator's label, and the lookup itself."""
         site = next(pl["site"] for pl in places if pl["id"] == i)
-        f = out / f"venue-{site}.json"
-        pn = json.loads(f.read_text())["data"].get("place_name", {}) if f.exists() else {}
+        pn = venues.get(site, {}).get("place_name", {})
         o = osm.get(site, {})
         return {"name": pn.get("pick") if pn.get("pick") not in (None, "none") else None,
                 "label": pn.get("label"), "name_check": pn.get("why"), "area": o.get("area"), "street": o.get("street"),
@@ -268,6 +312,7 @@ def run(day, redo=None, on_step=None):
                                               "blurry", "burst", "burst_best", "analyze")},
                     "faces": faces[p["id"]], "description": desc.get(p["id"], {}).get("data")} for p in photos],
     })
+    jdump(out / "day-inputs.json", {"key": inputs_key(day, photos, described, keys), "photos": {p["id"]: p["key"] for p in photos}})
     print("wrote", out / "day.json")
     step("venue", "done", f"{len(visits)} places · " + (f"{called} built now" if called else "cached")
          + (f" · {len(failed)} failed" if failed else ""), cost=report["cost"] - describe_cost, cached=not called and not failed, failed=failed)

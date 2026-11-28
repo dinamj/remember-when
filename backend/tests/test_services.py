@@ -2,13 +2,15 @@
 byte for byte the files that are already in out/, and the CLI refuses paid calls unless --allow-paid is given.
 No test here may reach Gemini or the network (no_network, in conftest.py)."""
 import json
+import re
 import shutil
 from pathlib import Path
 
 import pytest
 
 import cli
-from services import build, gemini, photos
+from services import build, gemini, photos, run_day
+from services.keys import file_key
 
 REPO = Path(__file__).resolve().parents[2]
 BERLIN = REPO / "testdata" / "berlin-day"
@@ -49,14 +51,57 @@ def test_build_writes_the_cached_files_unchanged(berlin, no_network):
 
 @needs_berlin_cache
 def test_cli_build_and_export_from_the_cache(berlin, no_network, capsys):
-    episodes = [f"episode-{g}.json" for g in ("nature", "true-crime", "reality", "sports", "fairy-tale")]
+    # only the genre built for the day as it is now (the Berlin day's other genres predate its walk photos)
+    episodes = [f"episode-{GENRE}.json"]
     before = snapshot(berlin, BUILT + episodes)
-    assert cli.main(["estimate", str(berlin), "--genre", "all"]) == 0
+    assert cli.main(["estimate", str(berlin), "--genre", GENRE]) == 0
     assert "$0.00" in capsys.readouterr().out
     assert cli.main(["build", str(berlin), "--genre", GENRE]) == 0
-    assert cli.main(["export", str(berlin), "--genre", "all"]) == 0
+    assert cli.main(["export", str(berlin), "--genre", GENRE]) == 0
     after = snapshot(berlin, BUILT + episodes)
     assert [f for f in before if after[f] != before[f]] == []
+    assert no_network == []
+
+
+def retimed_copy(src, dst, stamp):
+    """src under a new name with its EXIF time stamps replaced (same length, so the file stays valid)."""
+    b = src.read_bytes()
+    for old in set(re.findall(rb"\d{4}:\d\d:\d\d \d\d:\d\d:\d\d", b[:65536])):
+        b = b.replace(old, stamp.encode())
+    dst.write_bytes(b)
+
+
+@needs_berlin_cache
+def test_added_photos_dont_get_other_photos_results(berlin, no_network):
+    """Photo ids follow time order, so two photos added before the day's first one shift every id by two. The caches are
+    keyed by the photos themselves: only the new photos' descriptions are missing, the venues stay cached, the script
+    and awards are due again (the day changed), and every cached result still goes with its own photo."""
+    before = json.loads((berlin / "out" / "day.json").read_text())
+    file_before = {p["id"]: p["file"] for p in before["photos"]}
+    based_on = lambda layout, files: [(f["name"], [files[i] for i in f["based_on"]]) for f in layout["people"]]
+    layouts_before = {pl["id"]: based_on(json.loads((berlin / "out" / f"layout-{pl['id']}.json").read_text()), file_before)
+                      for pl in before["places"]}
+    sources = {"photos/ben/early_a.jpg": "photos/jonas/PXL_20260718_082614033.jpg",   # both from place2, now at 08:00
+               "photos/ben/early_b.jpg": "photos/ben/20260718_111540.jpg"}
+    for (new, src), t in zip(sources.items(), ("08:00:00", "08:05:00")):
+        retimed_copy(berlin / src, berlin / new, f"2026:07:18 {t}")
+
+    calls = {s["key"]: s["calls"] for s in build.estimate(berlin, [GENRE])["steps"]}
+    assert (calls["describe"], calls["venue"], calls["script"], calls["awards"]) == (2, 0, 1, 1)
+
+    # the same pictures: give the new files their source's description, then run steps 0-4 with paid calls blocked
+    out = berlin / "out"
+    for new, src in sources.items():
+        shutil.copy(run_day.describe_file(out, {"key": file_key(berlin / src)}), run_day.describe_file(out, {"key": file_key(berlin / new)}))
+    with gemini.paid_calls_blocked():
+        run_day.run(berlin)
+    after = json.loads((out / "day.json").read_text())
+    file_after = {p["id"]: p["file"] for p in after["photos"]}
+    assert file_after["p01"] == "photos/ben/early_a.jpg" and file_after["p03"] == file_before["p01"]
+    desc_before = {p["file"]: p["description"] for p in before["photos"]}
+    assert all(p["description"] == desc_before[sources.get(p["file"], p["file"])] for p in after["photos"])
+    for pl in before["places"]:
+        assert based_on(json.loads((out / f"layout-{pl['id']}.json").read_text()), file_after) == layouts_before[pl["id"]]
     assert no_network == []
 
 

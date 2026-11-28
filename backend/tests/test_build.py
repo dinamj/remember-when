@@ -62,7 +62,7 @@ def test_estimate_berlin_is_free(client, no_network):
     assert est["total"] == 0 and est["paid"] is False
     assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "sortout", "faces", "describe", "venue", "script", "awards", "export"]
     assert all(s["cached"] and s["calls"] == 0 for s in est["steps"])
-    assert est["photos"] == 30 and est["places"] == 3 and est["warnings"] == []
+    assert est["photos"] == 34 and est["places"] == 3 and est["warnings"] == []
     assert no_network == []
 
 
@@ -102,7 +102,7 @@ def test_cached_build_of_berlin(client, no_network):
     assert job["status"] == "done", job
     assert [s["status"] for s in job["steps"]] == ["done"] * 10
     assert job["cost_so_far"] == 0 and job["genre"] == "nature"
-    assert {s["key"]: s["detail"] for s in job["steps"]}["describe"] == "21 photos · cached"
+    assert {s["key"]: s["detail"] for s in job["steps"]}["describe"] == "25 photos · cached"
     assert episode.stat().st_mtime_ns > before
     assert no_network == []   # placenames and route came from out/, Gemini from the cache
 
@@ -119,9 +119,10 @@ def test_cached_build_of_berlin(client, no_network):
 def test_blocked_build_stops_on_a_cache_miss(client, no_network):
     """If the estimate were wrong, a free build errors instead of calling Gemini."""
     import jobs
+    from services import awards
 
     day = import_berlin(client)
-    aw = store.day_dir(day["id"]) / "out" / "awards" / "nature.json"
+    aw = awards.cache_file(store.day_dir(day["id"]), "nature")
     aw.rename(aw.with_suffix(".json.moved"))   # the awards call is now uncached
     conn = store.connect()
     with conn:

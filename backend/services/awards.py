@@ -3,7 +3,9 @@ few that are eligible and writes the narration in the episode's genre.
 
     .venv/bin/python backend/cli.py awards testdata/berlin-day --genre all
 
-Writes <day>/out/awards/<genre>.json and adds the ceremony to <day>/out/script/review.html.
+Writes <day>/out/awards/<genre>.json and adds the ceremony to <day>/out/script/review.html. The cache is
+<day>/out/awards/cache/<genre>.<key>.json, keyed by everything the call and the ranking are made from (inputs: the
+award facts from day.json, the Neon script's running gags, genre, model, VERSION); <genre>.json is a readable copy.
 
 Why code first: the winners and numbers must be right (they're about real people), so code decides who wins what and
 the model only chooses which awards make the best show and writes the lines.
@@ -18,9 +20,11 @@ import re
 
 from . import script
 from .gemini import PaidCallBlocked, generate_json
-from .script import GENRES
+from .keys import key_of
+from .script import GENRES, copy_if_changed
 
 MODEL = "gemini-4-neon"
+VERSION = 1   # part of the cache key (the prompt text isn't): bump it when a prompt change should redo every ceremony
 FOOD = re.compile(r"\beat|croissant|pastr|pretzel|hot dog|sausage|chips|sandwich|snack|bite", re.I)
 DRINK = re.compile(r"coffee|drink|beer|wine|glass|sip", re.I)
 GRILL = re.compile(r"grill|tongs|barbecue|bbq|sausages on", re.I)
@@ -199,15 +203,15 @@ def rank(chosen, people, rows):
     return sorted(people, key=lambda k: (-stars[k], -took[k]))
 
 
-def ceremony(day, genre, redo=False):
-    out = day / "out" / "awards"; out.mkdir(parents=True, exist_ok=True)
-    f = out / f"{genre}.json"
-    if f.exists() and not redo:
-        return {**json.loads(f.read_text()), "cached": True}
+def inputs(day, genre, text=None):
+    """What the ceremony of one genre is made from, for the day as it is now: day.json and the running gags of the
+    Neon script cached for the current day text (text: script.day_text(day)[0], if already at hand). Returns {d,
+    people, rows, eligible, n, lines, proof_ids, file}; file is where the ceremony for exactly these inputs is cached."""
+    day = pathlib.Path(day)
     d = json.loads((day / "out" / "day.json").read_text())
     people, pron = d["people"], d.get("pronouns", {})
     rows = facts(d)
-    sf = day / "out" / "script" / f"{genre}.neon.json"
+    sf = script.cache_file(day, genre, "neon", text)
     gags = json.loads(sf.read_text())["data"]["running_gags"] if sf.exists() else []
     el = eligible(rows, people, gags)
     # shuffle with a per-day seed: the list order nudges the model, so days with similar data still get some variety
@@ -221,6 +225,25 @@ def ceremony(day, genre, redo=False):
     captions = {p["id"]: (p.get("description") or {}).get("caption") for p in d["photos"]}
     proof_ids = sorted({i for e in el for i in e["proof"]})
     lines.append("Proof photos: " + " ".join(f"{i}: {captions.get(i) or '(no description)'}" for i in proof_ids))
+    # the prompt (lines: facts, winners, gags, proof photos) and the photos taken per person (the podium's tie-break)
+    key = key_of({"v": VERSION, "model": MODEL, "genre": genre, "n": n, "lines": lines,
+                  "took": collections.Counter(r["by"] for r in rows)})
+    return {"d": d, "people": people, "rows": rows, "eligible": el, "n": n, "lines": lines, "proof_ids": proof_ids,
+            "file": day / "out" / "awards" / "cache" / f"{genre}.{key}.json"}
+
+
+def cache_file(day, genre, text=None):
+    return inputs(day, genre, text)["file"]
+
+
+def ceremony(day, genre, redo=False):
+    day = pathlib.Path(day)
+    inp = inputs(day, genre)
+    f, readable = inp["file"], day / "out" / "awards" / f"{genre}.json"
+    if f.exists() and not redo:
+        copy_if_changed(f, readable)
+        return {**json.loads(f.read_text()), "cached": True}
+    d, people, rows, el, n, lines, proof_ids = (inp[k] for k in ("d", "people", "rows", "eligible", "n", "lines", "proof_ids"))
     label, style = GENRES[genre]
     data, meta = generate_json(MODEL, SYSTEM.format(n=n, genre=f"{label}. {style}"), [{"text": "\n".join(lines)}],
                                schema([e["id"] for e in el], proof_ids, list(people.values())), thinking="low")
@@ -244,7 +267,9 @@ def ceremony(day, genre, redo=False):
     res = {"genre": genre, "model": MODEL, "n": n, "eligible": el, "data": data, "awards": chosen,
            "ranking": [{"person": k, "stars": sum(c["winner"] == k for c in chosen), "line": pod.get(people[k], "")} for k in order],
            "meta": meta, "problems": problems}
+    f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(res, indent=1, ensure_ascii=False))
+    copy_if_changed(f, readable)
     return res
 
 

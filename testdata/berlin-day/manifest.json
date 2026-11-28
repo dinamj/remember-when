@@ -256,6 +256,103 @@
    "prompt": "Selfie of Ben on the pavement in front of the bakery window, holding up a paper bag of pastries to take away, grinning."
   },
   {
+   "id": "w02",
+   "file": "photos/mia/IMG_4150.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T09:55:20+02:00",
+   "place": null,
+   "on_the_way": [
+    "bakery",
+    "delta"
+   ],
+   "people": [
+    "ben"
+   ],
+   "gps": [
+    52.47813300562942,
+    13.429663875519424
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Ben stands at the counter of a small Späti kiosk on a Neukölln side street and buys a bottle of Club-Mate and a big bag of gummy bears, which he is already opening. A colourful drinks fridge, stickers on the door."
+  },
+  {
+   "id": "w03",
+   "file": "photos/jonas/PXL_20260718_080305037.jpg",
+   "uploader": "jonas",
+   "time": "2026-07-18T09:59:40+02:00",
+   "place": null,
+   "on_the_way": [
+    "bakery",
+    "delta"
+   ],
+   "people": [],
+   "gps": [
+    52.47846180134289,
+    13.4320797415786
+   ],
+   "phone": "Google Pixel 8",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": true,
+   "prompt": "A large colourful street-art mural on the side wall of an old apartment building in Berlin-Neukölln, a tree in front of it and a few bikes leaning on a fence. A passer-by in the distance, nobody posing."
+  },
+  {
+   "id": "w04",
+   "file": "photos/mia/IMG_4151.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T10:04:30+02:00",
+   "place": null,
+   "on_the_way": [
+    "bakery",
+    "delta"
+   ],
+   "people": [
+    "mia",
+    "jonas",
+    "ben"
+   ],
+   "gps": [
+    52.47866714182043,
+    13.434291626157481
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Walking selfie taken by Mia at arm's length on a leafy residential street: Mia in front, Jonas and Ben behind her. Ben chews gummy bears, Jonas looks at the map on his phone. Sunny morning, parked cars, cobblestone pavement edges."
+  },
+  {
+   "id": "w01",
+   "file": "photos/ben/20260718_095520.jpg",
+   "uploader": "ben",
+   "time": "2026-07-18T10:12:30+02:00",
+   "place": null,
+   "on_the_way": [
+    "bakery",
+    "delta"
+   ],
+   "people": [
+    "mia",
+    "jonas"
+   ],
+   "gps": [
+    52.47882036862463,
+    13.436085851093676
+   ],
+   "phone": "samsung SM-S911B",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "On the pavement of a busy Neukölln street Mia and Jonas walk ahead, seen from behind and a little from the side. Jonas points at something across the street, Mia carries a paper bakery bag. Old Berlin apartment buildings, parked bikes, shop signs."
+  },
+  {
    "id": "d01",
    "file": "photos/mia/IMG_4107.JPG",
    "uploader": "mia",

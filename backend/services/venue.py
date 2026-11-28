@@ -1,12 +1,54 @@
 """Step 4: one Gemini 4 Neon call per place. Gets the place's best photos as images (at most ~10, chosen for
 coverage) plus every analysed photo's description as text, and returns the venue JSON, including one composed
-scene of the group at this place (scene: where each person stands or sits, based on named photos)."""
+scene of the group at this place (scene: where each person stands or sits, based on named photos).
+
+Cached in <day>/out/venue/<key>.json, keyed by what the call sees (cache_key). The result names photos by their ids of
+the day it was made for (p05); meta.photo_keys records which photo each id was, and remap() turns them into today's ids."""
+import collections
+import copy
+
 from .catalog import CATALOG, EDGE_KINDS, GROUND, load_palette, prompt_list
 from .faces import where
 from .gemini import generate_json, image_part
+from .keys import key_of
 
 MODEL = "gemini-4-neon"
 MAX_IMAGES = 10
+VERSION = 1   # part of the cache key: bump it when a prompt or schema change should rebuild every cached venue
+
+
+def cache_key(photos, names, osm):
+    """The venue call's input: the photos sent (by content and uploader; each with a description, which is keyed by the
+    photo), the group's names and the map lookup. Not the photo ids, which shift when photos are added."""
+    return key_of({"v": VERSION, "model": MODEL, "photos": sorted([p["key"], p["uploader"]] for p in photos),
+                   "people": names, "osm": osm or {"candidates": []}})
+
+
+def remap(data, meta, ids_now):
+    """A cached venue result with today's photo ids. meta['photo_keys']: {id it was made with: photo key};
+    ids_now: {today's id: photo key} of the photos sent, in photo order. Returns copies of (data, meta), meta without photo_keys. Ids whose photo isn't
+    part of the day any more are dropped (can't happen while the key matches, since the key covers the photos)."""
+    data, keys_then = copy.deepcopy(data), meta.get("photo_keys") or {}
+    meta = {k: v for k, v in meta.items() if k != "photo_keys"}
+    free = collections.defaultdict(list)   # photo key -> today's ids (a file uploaded twice has two)
+    for i in ids_now:   # both in photo order
+        free[ids_now[i]].append(i)
+    new = {}
+    for old in keys_then:
+        if free.get(keys_then[old]):
+            new[old] = free[keys_then[old]].pop(0)
+    ids = lambda lst: [new[i] for i in lst if i in new]
+    if "reference_photo" in data:
+        data["reference_photo"] = new.get(data["reference_photo"])
+    for q in data.get("props", []):
+        q["seen_in"] = ids(q.get("seen_in", []))
+    if "photos" in data:
+        data["photos"] = [{**ph, "id": new[ph["id"]]} for ph in data["photos"] if ph.get("id") in new]
+    for e in data.get("scene", []):
+        e["based_on"] = ids(e.get("based_on", []))
+    if "images" in meta:
+        meta["images"] = ids(meta["images"])
+    return data, meta
 
 
 def pick_images(items, cap=MAX_IMAGES):

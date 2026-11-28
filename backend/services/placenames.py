@@ -67,6 +67,16 @@ def lookup(lat, lon, radius_km=0.15):
     return {"candidates": out[:10], "street": street, "area": area}
 
 
+def centre_key(place):
+    return f"{place['centre'][0]:.5f},{place['centre'][1]:.5f}"
+
+
+def cached(places, cache_file):
+    """{place id: lookup result} for the places already in the cache file; no lookups (for the estimate)."""
+    cache = json.loads(cache_file.read_text()) if cache_file.exists() else {}
+    return {pl["id"]: cache[centre_key(pl)] for pl in places if pl.get("centre") and centre_key(pl) in cache}
+
+
 def name_places(places, cache_file):
     """places: from photos.group_places (with 'centre'). Returns {place id: lookup result}, cached by centre."""
     cache = json.loads(cache_file.read_text()) if cache_file.exists() else {}
@@ -74,7 +84,7 @@ def name_places(places, cache_file):
     for pl in places:
         if not pl.get("centre"):
             continue
-        key = f"{pl['centre'][0]:.5f},{pl['centre'][1]:.5f}"
+        key = centre_key(pl)
         if key not in cache:
             cache[key] = lookup(*pl["centre"])
             cache_file.write_text(json.dumps(cache, indent=1, ensure_ascii=False))

@@ -12,7 +12,7 @@ import math
 import pathlib
 import re
 
-from . import REPO, markers
+from . import REPO, awards, markers, script as S
 from .route import plan_day
 from .script import GENRES
 
@@ -80,10 +80,17 @@ def poles(photo_ids, camera_at, by, layout):
 
 
 def export(day, genre):
+    """The episode from the Neon script and the ceremony cached for the day as it is now (day.json and the layouts),
+    never from ones written for an earlier version of the day."""
+    day = pathlib.Path(day)
     out = day / "out"
     d = json.loads((out / "day.json").read_text())
-    script = json.loads((out / "script" / f"{genre}.neon.json").read_text())["data"]
-    awards_f = out / "awards" / f"{genre}.json"
+    text = S.day_text(day)[0]
+    script_f = S.cache_file(day, genre, "neon", text)
+    if not script_f.exists():
+        raise FileNotFoundError(f"No {genre} script for the day as it is now: run the script step first ({script_f.name} missing)")
+    script = json.loads(script_f.read_text())["data"]
+    awards_f = awards.cache_file(day, genre, text)
     aw = json.loads(awards_f.read_text()) if awards_f.exists() else None
     names, pron = d["people"], d.get("pronouns", {})
     photos = d["photos"]

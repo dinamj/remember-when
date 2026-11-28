@@ -8,7 +8,7 @@ Both the app (jobs.py) and the CLI (cli.py build / estimate) call these, so they
 import json
 import pathlib
 
-from . import awards, export, photos, run_day, script, sortout
+from . import awards, export, photos, placenames, run_day, script, sortout, venue
 
 # USD per unit, rough figures measured on the Berlin test day (CLAUDE.md, "Paid API calls"). The one place they live.
 COST_DESCRIBE_PHOTO = 0.0025   # gemini-3.8-flash, one call per photo that goes on to the AI steps
@@ -51,12 +51,15 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
     redo: None, "describe" or "venue" (run-day ignores the cache from that step on), or "script" / "awards" (those
     calls are all made again).
 
-    Cache rules (read from the steps):
-    - describe: out/describe/<photo id>.json per photo with analyze=True (not blurry, best of its burst). Photo ids are
-      p01, p02, ... by time order, so sort out (blur, bursts) runs here too, on the photos themselves.
-    - venue: out/venue-<site>.json per site (places from photos.group_places; revisits share a site).
-    - script: out/script/<genre>.<model>.json. awards: out/awards/<genre>.json.
-    - None of these caches check their input: a cached file is reused even if the photos changed since.
+    Cache rules (the same keys the steps use; a result counts as cached when its keyed file exists):
+    - describe: out/describe/<photo key>.json per photo with analyze=True (not blurry, best of its burst); the photo key
+      is a hash of the file. Sort out (blur, bursts) runs here too, on the photos themselves.
+    - venue: out/venue/<venue.cache_key>.json per site (places from photos.group_places; revisits share a site), keyed
+      by the photos sent, the names and the map lookup (out/places-osm.json; a place not looked up yet is uncached).
+    - script: script.cache_file, keyed by the day text from day.json and the layouts; awards: awards.cache_file, keyed
+      by the award facts and the Neon script's gags. When run-day runs first and would change day.json (anything
+      uncached above, or out/day-inputs.json differs from the current inputs), every script and ceremony counts as a
+      call: their input changes.
     - places, names, route, sort out, faces and export make no paid calls (names and route use free OSM lookups,
       cached in out/places-osm.json and out/route.json).
     Raises NoPhotos if the day has none. Returns {photos, places, steps: [{key, label, paid, cached, calls, cost}],
@@ -69,14 +72,37 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
         raise NoPhotos("This day has no photos yet. Add some before building.")
     places = photos.group_places(pics)
     sortout.sort_out(pics, folder)
-    ids = [f"p{i + 1:02d}" for i in range(len(pics))]
-    analyze = [i for i, p in zip(ids, pics) if p["analyze"]]
-    describe_todo = [i for i in analyze if redo == "describe" or not (out / "describe" / f"{i}.json").exists()]
+    for i, p in enumerate(pics):
+        p["id"] = f"p{i + 1:02d}"
+    describe_todo = [p for p in pics if p["analyze"] and (redo == "describe" or not run_day.describe_file(out, p).exists())]
+    described = {p["key"] for p in pics if p["analyze"] or run_day.describe_file(out, p).exists()}   # after describe
+    people = run_day.people_of(folder)[0]
+    osm = placenames.cached(places, out / "places-osm.json")
     sites = list(dict.fromkeys(pl["site"] for pl in places))
-    venue_todo = [s for s in sites if redo in ("describe", "venue") or not (out / f"venue-{s}.json").exists()]
-    script_todo = [(g, m) for g in genres for m in script_models
-                   if redo == "script" or not (out / "script" / f"{g}.{m}.json").exists()]
-    awards_todo = [g for g in genres if redo == "awards" or not (out / "awards" / f"{g}.json").exists()]
+    venue_keys = {s: venue.cache_key(run_day.site_photos(pics, places, s, described), people, osm.get(s)) for s in sites}
+    venue_todo = [s for s in sites if redo in ("describe", "venue") or s not in osm
+                  or not run_day.venue_file(out, venue_keys[s]).exists()]
+
+    # script and awards read day.json: is it the one run-day would write now?
+    runs_day = bool(steps & {"places", "describe", "venue"})
+    day_json = out / "day.json"
+    day_now = day_json.exists()
+    if day_now and runs_day:
+        try:
+            then = json.loads((out / "day-inputs.json").read_text())["key"]
+        except (OSError, ValueError, KeyError):
+            then = None
+        day_now = not describe_todo and not venue_todo and then == run_day.inputs_key(folder, pics, described, venue_keys)
+    if day_now:
+        text = script.day_text(folder)[0]
+        script_todo = [(g, m) for g in genres for m in script_models
+                       if redo == "script" or not script.cache_file(folder, g, m, text).exists()]
+        rewrites_neon = "script" in steps and redo == "script"   # new gags, so new award inputs
+        awards_todo = [g for g in genres if redo == "awards" or rewrites_neon or ("script" in steps and (g, "neon") in script_todo)
+                       or not awards.cache_file(folder, g, text).exists()]
+    else:
+        script_todo = [(g, m) for g in genres for m in script_models]
+        awards_todo = list(genres)
     todo = {"describe": (len(describe_todo), COST_DESCRIBE_PHOTO), "venue": (len(venue_todo), COST_VENUE_PLACE),
             "script": (len(script_todo), COST_SCRIPT), "awards": (len(awards_todo), COST_AWARDS)}
 
@@ -85,20 +111,9 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
         calls, unit = todo.get(key, (0, 0.0)) if key in steps else (0, 0.0)
         out_steps.append({"key": key, "label": label, "paid": key in PAID_STEPS, "cached": calls == 0, "calls": calls,
                           "cost": round(calls * unit, 4)})
-    warnings = []
-    day_json = out / "day.json"
-    if day_json.exists():
-        try:
-            before = {p["id"]: p["file"] for p in json.loads(day_json.read_text())["photos"]}
-        except (ValueError, KeyError):
-            before = None
-        now_ids = {i: p["file"] for i, p in zip(ids, pics)}
-        if before is not None and before != now_ids:
-            warnings.append("The photos changed since the last build. Cached results are matched by position, not by "
-                            "photo, so some may belong to other photos.")
     total = round(sum(s["cost"] for s in out_steps), 4)
     return {"photos": len(pics), "places": len(places), "steps": out_steps, "total": total, "paid": total > 0,
-            "warnings": warnings}
+            "warnings": []}
 
 
 # ------------------------------------------------------------------ build
@@ -135,7 +150,7 @@ def build(day, genre, model=SCRIPT_MODEL, on_step=None):
     if (genre, model) not in results:
         raise BuildFailed(failed.get("script", {}).get("detail") or "The narrator script failed.")
 
-    cached = (day / "out" / "awards" / f"{genre}.json").exists()
+    cached = awards.cache_file(day, genre).exists()
     step("awards", "running", {"detail": "cached" if cached else "1 call"})
     aw = awards.ceremony(day, genre)
     step("awards", "done", {"detail": f"{len(aw['awards'])} awards" + (" · cached" if cached else ""),

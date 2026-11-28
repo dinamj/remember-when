@@ -8,6 +8,8 @@ import math
 import pathlib
 import struct
 
+from .keys import file_key
+
 
 # ------------------------------------------------------------------ EXIF
 def read_exif(path):
@@ -73,14 +75,14 @@ def _parse_tiff(t, out):
 
 
 def load_day(day_dir):
-    """All photos of a day with uploader and EXIF, sorted by time."""
+    """All photos of a day with uploader, EXIF and key (a hash of the file, for the caches), sorted by time."""
     day_dir = pathlib.Path(day_dir)
     photos = []
     for f in sorted((day_dir / "photos").glob("*/*")):
         if f.suffix.lower() not in (".jpg", ".jpeg"):
             continue
         ex = read_exif(f)
-        photos.append({"file": str(f.relative_to(day_dir)), "uploader": f.parent.name, **ex})
+        photos.append({"file": str(f.relative_to(day_dir)), "uploader": f.parent.name, "key": file_key(f), **ex})
     photos.sort(key=lambda p: (p["time"] is None, p["time"] or dt.datetime.max.replace(tzinfo=dt.timezone.utc)))
     return photos
 
