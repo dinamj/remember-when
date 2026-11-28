@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# dev fixture for the player (?fixture=1), ~1 MB
+public/dev-fixtures/
