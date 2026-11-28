@@ -177,6 +177,16 @@ export type BuildJob = {
   updated_at: string
 }
 
+/** What a build would do (POST /build/estimate). Costs stay in the server log; the UI only uses these fields. */
+export type BuildEstimate = {
+  /** the build makes paid calls: it uses one of the login's paid builds */
+  paid: boolean
+  /** paid builds per login (3) */
+  build_limit: number
+  /** paid builds this login may still start; null when not capped (local backend, an unlimited login) */
+  builds_left: number | null
+}
+
 /** A photo in the episode file, with `url` added by the API. */
 export type EpisodePhoto = { id: string; file: string; url: string; by: string; time: string; place: string | null; [k: string]: unknown }
 
@@ -258,9 +268,16 @@ export function getPhotos(dayId: string, person?: string): Promise<Photo[]> {
 
 /** Start the build of the day's genre. The host's Build button is the confirmation the API asks for before Gemini
  *  calls (confirm_paid); the UI never shows costs, the server log does. 409 when a build
- *  is already running (the job in `detail`). */
+ *  is already running (the job in `detail`). 429 when the login has used its paid builds (`detail.code` "build_limit",
+ *  the message says so). */
 export function startBuild(dayId: string): Promise<BuildJob> {
   return sendJSON<BuildJob>('POST', `${day(dayId)}/build`, { confirm_paid: true })
+}
+
+/** What a build would do now (host only): whether it uses one of the login's paid builds, and how many are left.
+ *  Downloads the day on the server, so it takes a moment. */
+export function estimateBuild(dayId: string): Promise<BuildEstimate> {
+  return sendJSON<BuildEstimate>('POST', `${day(dayId)}/build/estimate`, {})
 }
 
 /** The day's latest build, or null when it was never built. */

@@ -717,6 +717,56 @@ def test_second_build_while_one_runs(api, users, supa):
     assert no_work_left()
 
 
+@needs_berlin_cache
+def test_paid_builds_capped_per_login(api, users, supa, no_network, monkeypatch):
+    """At most 3 paid builds per login (money): a paid build that fails before spending gives its build back, one that
+    spent keeps it counted, the 4th is refused before a job exists, and a free (all cached) build still runs. The
+    pipeline is faked for the paid builds: nothing here can make a model call."""
+    import jobs
+
+    host, real_build = users["host"], jobs.build.build
+    day = make_day(api, host)
+    join(api, day, host, "Mia", "fuchsia", host="true")
+    upload(api, day, host, "mia", ("a.jpg", BEN_PHOTO.read_bytes()))   # uncached: this day's build is paid
+    used = lambda: (db(supa, "SELECT used FROM paid_builds WHERE user_id = %s", (host["id"],)) or [(0,)])[0][0]
+
+    def fails_before_spending(day, genre, on_step=None, **kw):
+        raise RuntimeError("boom")
+
+    def fails_after_spending(day, genre, on_step=None, **kw):
+        on_step("describe", "running", {})
+        on_step("describe", "done", {"detail": "1 photo", "cost": 0.0025})
+        raise RuntimeError("boom")
+
+    try:
+        db(supa, "INSERT INTO paid_builds (user_id, used) VALUES (%s, 2) RETURNING used", (host["id"],))
+        est = api.post(f"/api/days/{day['id']}/build/estimate", headers=h(host)).json()
+        assert est["paid"] is True and (est["builds_left"], est["build_limit"]) == (1, 3)
+        for fake, after in ((fails_before_spending, 2), (fails_after_spending, 3)):
+            monkeypatch.setattr(jobs.build, "build", fake)
+            r = api.post(f"/api/days/{day['id']}/build", json={"confirm_paid": True}, headers=h(host))
+            assert r.status_code == 202 and r.json()["paid"] is True, r.text
+            assert wait_for(api, day, host)["status"] == "error"
+            assert used() == after
+
+        jobs_before = db(supa, "SELECT count(*) FROM jobs WHERE day_id = %s", (day["id"],))[0][0]
+        r = api.post(f"/api/days/{day['id']}/build", json={"confirm_paid": True}, headers=h(host))
+        assert r.status_code == 429 and r.json()["detail"]["code"] == "build_limit", r.text
+        assert "all 3 builds" in r.json()["detail"]["message"]
+        assert db(supa, "SELECT count(*) FROM jobs WHERE day_id = %s", (day["id"],))[0][0] == jobs_before
+        assert used() == 3 and no_work_left()
+        assert api.post(f"/api/days/{day['id']}/build/estimate", headers=h(host)).json()["builds_left"] == 0
+
+        monkeypatch.setattr(jobs.build, "build", real_build)   # the real pipeline: the cached Berlin day builds for $0.00, blocked, and doesn't count
+        day_id = berlin_on_supabase(host)
+        r = api.post(f"/api/days/{day_id}/build", json={}, headers=h(host))
+        assert r.status_code == 202 and r.json()["paid"] is False, r.text
+        assert wait_for(api, {"id": day_id}, host)["status"] == "done"
+        assert used() == 3 and no_network == []
+    finally:
+        db(supa, "DELETE FROM paid_builds WHERE user_id = %s RETURNING used", (host["id"],))
+
+
 def test_stale_job_recovery_spares_fresh_jobs(api, users, supa):
     """With several API instances, recovery only fails jobs whose instance stopped sending heartbeats."""
     import jobs

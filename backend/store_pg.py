@@ -245,6 +245,27 @@ class PgRepo:
             sets.append("error = %s"); args.append(error)
         self.conn.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE id = %s", (*args, job_id))
 
+    # ---------------------------------------------------------------- paid builds per login (jobs.py)
+    def paid_builds(self, user_id: str) -> dict:
+        """{used, unlimited} of this login; {0, False} before its first paid build."""
+        row = self._one("SELECT used, unlimited FROM paid_builds WHERE user_id = %s", (user_id,))
+        return {"used": row["used"], "unlimited": row["unlimited"]} if row else {"used": 0, "unlimited": False}
+
+    def take_paid_build(self, user_id: str, limit: int) -> dict | None:
+        """Counts one paid build for this login if it has one left (used < limit, or unlimited), in one statement, so
+        two starts at the same moment can't both take the last one. Call inside tx(), with the job's insert. Returns
+        {used, unlimited} after counting, or None when none is left (nothing changed)."""
+        row = self._one(
+            "INSERT INTO paid_builds AS p (user_id, used) SELECT %(u)s, 1 WHERE %(limit)s > 0 "
+            "ON CONFLICT (user_id) DO UPDATE SET used = p.used + 1, updated_at = now() "
+            "WHERE p.unlimited OR p.used < %(limit)s RETURNING used, unlimited", {"u": user_id, "limit": limit})
+        return {"used": row["used"], "unlimited": row["unlimited"]} if row else None
+
+    def give_back_paid_build(self, user_id: str) -> None:
+        """A paid build that spent nothing (jobs.run_job) doesn't count."""
+        self.conn.execute("UPDATE paid_builds SET used = greatest(used - 1, 0), updated_at = now() WHERE user_id = %s",
+                          (user_id,))
+
     # ---------------------------------------------------------------- a login's days
     def user_days(self, user_id: str) -> list[dict]:
         """The days this login hosts or has a person in, newest date first: {id, name, date, genre, is_host,

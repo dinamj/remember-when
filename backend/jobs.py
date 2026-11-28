@@ -25,6 +25,13 @@ several API instances may share the database, so a job counts as interrupted onl
 STALE_SECONDS. A running instance bumps updated_at every HEARTBEAT_SECONDS while its job waits or runs (progress saves
 bump it too), so only a job whose instance is gone gets that old. Checked at startup and whenever a day's build is
 started or polled.
+
+Paid builds per login: since the Google sign-in is public, every login gets at most
+PAID_BUILDS_PER_USER paid builds (the paid_builds table, Supabase backend only; the local backend has no logins). Only a
+build whose estimate is paid counts, and it counts when it starts, in the transaction that inserts the job, so a 4th
+can't start (429 with a message for the Build screen). A free build (all cached) never counts and always runs. A paid
+build that fails having spent nothing (no step reported dollars or credits) gives its build back; an interrupted one
+doesn't (we can't tell what it spent). A login marked unlimited isn't capped.
 """
 import contextlib
 import json
@@ -58,6 +65,8 @@ _start_lock = threading.Lock()
 HEARTBEAT_SECONDS = 30
 STALE_SECONDS = 300
 
+PAID_BUILDS_PER_USER = 3
+
 
 # ------------------------------------------------------------------ estimate
 def estimate(folder, genre: str) -> dict:
@@ -81,6 +90,30 @@ def log_estimate(day_id: str, job_id: str, est: dict) -> None:
             lines.append(f"  {s['label']:<40} {s['calls']:>3} {'calls' if s['paid'] else 'requests'}  {price}")
     lines += [f"  warning: {w}" for w in est.get("warnings", [])]
     print("\n".join(lines), flush=True)
+
+
+# ------------------------------------------------------------------ paid builds per login
+def capped(who: Caller) -> bool:
+    """Whether this caller's paid builds are counted: a login on the Supabase backend."""
+    return store.supabase() and who.user_id is not None
+
+
+def builds_left(r, who: Caller) -> int | None:
+    """How many paid builds this caller may still start; None when not capped (local backend, unlimited login)."""
+    if not capped(who):
+        return None
+    pb = r.paid_builds(who.user_id)
+    return None if pb["unlimited"] else max(PAID_BUILDS_PER_USER - pb["used"], 0)
+
+
+def limit_reached() -> HTTPException:
+    return HTTPException(429, {"code": "build_limit", "build_limit": PAID_BUILDS_PER_USER, "builds_left": 0,
+                               "message": f"You've used all {PAID_BUILDS_PER_USER} builds this account gets. Days you "
+                                          "already built still play, and building again with nothing new still works."})
+
+
+def spent_nothing(progress: dict) -> bool:
+    return not progress.get("cost_so_far") and not any(s.get("credits") for s in progress["steps"])
 
 
 # ------------------------------------------------------------------ jobs in the database
@@ -142,10 +175,12 @@ def heartbeat(job_id: str):
 
 
 # ------------------------------------------------------------------ the job
-def run_job(job_id: str, day_id: str, genre: str, blocked: bool, work: Workdir | None = None) -> None:
+def run_job(job_id: str, day_id: str, genre: str, blocked: bool, work: Workdir | None = None,
+            paid_by: str | None = None) -> None:
     """The build, in a background thread. blocked: run inside gemini.paid_calls_blocked() (a free build). work: the
     day's folder (dayfolder.Workdir), which this job then owns and closes; by default it is opened here (Supabase: the
-    download)."""
+    download). paid_by: the login this paid build was counted for; it gets the build back if the build fails having
+    spent nothing."""
     progress = new_progress(genre, blocked)
     by_key = {s["key"]: s for s in progress["steps"]}
 
@@ -197,6 +232,14 @@ def run_job(job_id: str, day_id: str, genre: str, blocked: bool, work: Workdir |
                     s["status"] = "error"
             progress["seconds"] = round(time.time() - t0, 1)
             save(job_id, progress, status="error" if error else "done", error=error)
+            if error and paid_by and spent_nothing(progress):
+                try:
+                    with store.repo() as r, r.tx():
+                        r.give_back_paid_build(paid_by)
+                    print(f"[build {day_id}] job {job_id} failed before spending anything: its build doesn't count",
+                          flush=True)
+                except Exception:
+                    traceback.print_exc()
     finally:
         if work is not None:
             work.close()
@@ -227,7 +270,11 @@ def host_day(day_id: str, who: Caller, what: str) -> dict:
 def build_estimate(day_id: str, who: Caller = Depends(caller)):
     day = host_day(day_id, who, "build the day")
     with Workdir(day_id) as work:   # Supabase: a download of the day, deleted afterwards
-        return estimate(work.path, checked_genre(day))
+        est = estimate(work.path, checked_genre(day))
+    with store.repo() as r:
+        left = builds_left(r, who)
+    # builds_left: paid builds this login may still start (None: no cap); a free build (paid false) doesn't use one
+    return {**est, "build_limit": PAID_BUILDS_PER_USER, "builds_left": left}
 
 
 def refuse_if_building(r, day_id: str) -> None:
@@ -250,6 +297,9 @@ def start_build(day_id: str, body: BuildIn | None = None, who: Caller = Depends(
         with _start_lock, store.repo() as r:
             refuse_if_building(r, day_id)
             est = estimate(work.path, genre)
+            counted = est["paid"] and capped(who)
+            if counted and builds_left(r, who) == 0:
+                raise limit_reached()
             if est["paid"] and not body.confirm_paid:
                 raise HTTPException(409, {"message": f"This build makes paid calls (about ${est['total']:.2f} and "
                                                      f"{est.get('credits', 0):,} Gradium credits). Confirm to build.",
@@ -258,14 +308,17 @@ def start_build(day_id: str, body: BuildIn | None = None, who: Caller = Depends(
             blocked = not est["paid"]
             try:
                 with r.tx():
+                    # counted in the job's transaction: if the insert fails, the build isn't taken
+                    if counted and r.take_paid_build(who.user_id, PAID_BUILDS_PER_USER) is None:
+                        raise limit_reached()   # another start took the last one a moment ago
                     r.insert_job(job_id, day_id, new_progress(genre, blocked))
             except store.Conflict:   # Postgres: another instance started a build of this day at the same moment
                 refuse_if_building(r, day_id)
                 raise HTTPException(409, {"message": "This day is already being built."})
             log_estimate(day_id, job_id, est)
             row = r.job(job_id)
-        threading.Thread(target=run_job, args=(job_id, day_id, genre, blocked, work), name=f"build-{day_id}",
-                         daemon=True).start()
+        threading.Thread(target=run_job, args=(job_id, day_id, genre, blocked, work, who.user_id if counted else None),
+                         name=f"build-{day_id}", daemon=True).start()
     except BaseException:
         work.close()
         raise

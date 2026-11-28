@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ApiError, getBuild, getGenres, startBuild, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
+import { ApiError, estimateBuild, getBuild, getGenres, startBuild, type BuildEstimate, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
 import PreviewDiorama from '../components/PreviewDiorama.tsx'
 import TravelMap from '../components/TravelMap.tsx'
 import { plural } from '../format.ts'
@@ -39,7 +39,9 @@ const timeOfDay = (job: BuildJob | null) => MORNING + progressOf(job) * (DUSK - 
  *  No prices here, nor anywhere in the UI: the server log prints each build's estimate.
  *  Desktop: an example diorama to play with on the left, the card with the steps on the right. Phone:
  *  the card first, the diorama under it. No narrator lines here; the main action sits at the card's
- *  bottom centre. */
+ *  bottom centre.
+ *  Paid builds per login: before the build the host sees how many of their 3 are left and whether this
+ *  one uses one (a build with nothing new doesn't); with none left, the button is off and the API's message shows. */
 export default function Build() {
   const dayId = useParams().dayId ?? ''
   const navigate = useNavigate()
@@ -51,9 +53,23 @@ export default function Build() {
   const [genres, setGenres] = useState<Genre[]>([])
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** the host's estimate before a build: does it use a paid build, how many are left */
+  const [est, setEst] = useState<BuildEstimate | null>(null)
 
   const shown = job && job.id !== dismissed ? job : null
   const active = !!shown && (shown.status === 'queued' || shown.status === 'running')
+  const photoTotal = day ? day.people.reduce((n, p) => n + p.photo_count, 0) : 0
+  const wantsEstimate = !!day && callerIsHost(day) && job !== undefined && !shown && photoTotal > 0
+
+  useEffect(() => {
+    if (!wantsEstimate) return
+    let live = true
+    // only for the note on builds left; without it the button still works and the API still enforces the limit
+    estimateBuild(dayId).then((e) => live && setEst(e)).catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [dayId, wantsEstimate, photoTotal])
 
   useEffect(() => {
     getGenres().then(setGenres).catch(() => {})
@@ -82,8 +98,9 @@ export default function Build() {
   if (!day || job === undefined) return <div className="wrap muted">{dayError ?? 'Loading…'}</div>
 
   const amHost = callerIsHost(day)
-  const photoCount = day.people.reduce((n, p) => n + p.photo_count, 0)
+  const photoCount = photoTotal
   const genre = genres.find((g) => g.id === day.genre)
+  const noBuildsLeft = !!est?.paid && est.builds_left === 0
 
   async function build() {
     setStarting(true)
@@ -93,8 +110,9 @@ export default function Build() {
       setDismissed(null)
       setJob(j)
     } catch (err) {
-      // 409: someone else started a build: follow that one
-      const detail = err instanceof ApiError ? (err.detail as { job?: BuildJob } | undefined) : undefined
+      // 409: someone else started a build: follow that one. 429: this login used its paid builds
+      const detail = err instanceof ApiError ? (err.detail as { job?: BuildJob; code?: string } | undefined) : undefined
+      if (detail?.code === 'build_limit') setEst((e) => (e ? { ...e, paid: true, builds_left: 0 } : e))
       if (detail?.job) {
         setDismissed(null)
         setJob(detail.job)
@@ -127,14 +145,22 @@ export default function Build() {
               </>
             )}
           </div>
-          {error && (
+          {amHost && est && est.builds_left !== null && !noBuildsLeft && (
+            <div className="muted">{allowance(est.paid, est.builds_left, est.build_limit)}</div>
+          )}
+          {error ? (
             <div className="error" role="alert">
               {error}
             </div>
-          )}
+          ) : noBuildsLeft && est ? (
+            <div className="error" role="alert">
+              You've used all {est.build_limit} builds this account gets. Days you already built still play, and
+              building again with nothing new still works.
+            </div>
+          ) : null}
           <div className="build-actions">
             {amHost ? (
-              <button className="btn primary big" type="button" disabled={starting || photoCount === 0} onClick={() => void build()}>
+              <button className="btn primary big" type="button" disabled={starting || photoCount === 0 || noBuildsLeft} onClick={() => void build()}>
                 {starting ? 'Starting…' : 'Build our day'}
               </button>
             ) : (
@@ -217,6 +243,12 @@ export default function Build() {
       </div>
     </section>
   )
+}
+
+/** The note on the host's paid builds (no prices: those stay in the server log). */
+function allowance(paid: boolean, left: number, limit: number): string {
+  if (!paid) return `Nothing new since the last build, so this one doesn't count toward your ${limit} builds.`
+  return `${left} of ${limit} builds left on this account. This build uses one.`
 }
 
 function stepClass(s: { status: BuildStep['status'] }): string | undefined {
