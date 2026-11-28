@@ -2,7 +2,7 @@
 // per line, found by the line's text. Each clip is fetched and decoded once and plays through the player's shared
 // audio output (sfx.ts). A browser that can't decode Ogg Opus itself (iOS 18 Safari)
 // gets it decoded in WebAssembly (decodeOgg); only without Web Audio does a plain <audio> element play it.
-import { audioOut } from './sfx.ts';
+import { audioOut, holdAudio } from './sfx.ts';
 
 export interface Clip { url: string; seconds: number }
 
@@ -64,10 +64,18 @@ export class NarratorVoice {
     const seq = this.seq, a = audioOut(), buf = await this.load(c.url);
     if (seq !== this.seq) return;   // another line, or stop(), came first
     if (a && buf) {
+      // a context still waking up (the first line after the page loaded) would swallow the clip's first moment
+      if (a.ctx.state !== 'running') { await a.ctx.resume().catch(() => {}); if (seq !== this.seq) return; }
       const s = a.ctx.createBufferSource(); s.buffer = buf; s.connect(a.out); s.start(); this.src = s;
     } else {
       this.el = new Audio(c.url); void this.el.play().catch(() => {});
     }
+  }
+
+  /** Holds the clip where it is (and the ceremony's sounds), or lets it go on. */
+  hold(held: boolean): void {
+    holdAudio(held);
+    if (this.el) { if (held) this.el.pause(); else void this.el.play().catch(() => {}); }
   }
 
   stop(): void {

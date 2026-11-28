@@ -312,6 +312,12 @@ export class PlayerEngine {
     this.updateAvatars();
   }
 
+  /** The ceremony's pause: the stage's animations (confetti, cheering, the camera's move) hold where they are. */
+  holdCeremony(held: boolean): void { this.cerHeld = held; }
+  private cerHeld = false;
+  /** the ceremony stage's clock (ms): runs only while it isn't held */
+  private cerClock = 0;
+
   /** The ceremony from the start: everyone in line, no stars (resetCeremony). */
   resetCeremony(): void { this.ensureCeremony().reset(this.camera); }
 
@@ -337,6 +343,12 @@ export class PlayerEngine {
     this.fadeNear = false; this.layer = null;
     this.setActive('map'); const h = this.homeOf('map');
     this.camera.position.copy(h.pos); this.controls.target.copy(h.target);
+  }
+
+  /** On the map: fly to its home view (the whole day) from wherever the camera is. */
+  flyHome(dur: number): Promise<void> {
+    this.setActive('map'); const h = this.homeOf('map');
+    return this.flyCamera(h.pos, h.target, dur);
   }
 
   /** The map, flying down to its home view from a bit higher up (after the fade). */
@@ -418,8 +430,8 @@ export class PlayerEngine {
   }
 
   /** On the map: dive down to where the group is on the route at t; follow: to the trip camera's view there. */
-  flyToRoute(t: number, follow = false): Promise<void> {
-    if (follow) { const v = this.followView(t); return this.flyCamera(v.pos, v.target, RULES.tripFlyInMs); }
+  flyToRoute(t: number, follow = false, dur: number = RULES.tripFlyInMs): Promise<void> {
+    if (follow) { const v = this.followView(t); return this.flyCamera(v.pos, v.target, dur); }
     const s = routeAt(this.M, this.map.legs, t).p;
     return this.flyCamera(s.clone().add(new THREE.Vector3(0, 14, 16)), s.clone(), RULES.tripFlyInMs);
   }
@@ -583,7 +595,8 @@ export class PlayerEngine {
     if (gap > STALL_MS) { const k = gap - 1000 / 60; if (this.tween) this.tween.start += k; if (this.layer) this.layer.start += k; }
     this.warmups.shift()?.();
     if (this.active === 'ceremony' && this.ceremony) {
-      this.ceremony.frame(now, dt, this.camera, (b) => this.fitK(b));
+      // paused: no frame, so everything on the stage holds; its clock skips the time (a long frame counts as one)
+      if (!this.cerHeld) { this.cerClock += gap > STALL_MS ? 1000 / 60 : gap; this.ceremony.frame(this.cerClock, dt, this.camera, (b) => this.fitK(b)); }
       this.renderer.render(this.ceremony.scene, this.camera);
       this.onFrame?.(this.canvas);
       return;

@@ -3,13 +3,13 @@
 // ceremony and the share screen.
 // click handlers of the player), with the same order, timings (PLAYER_RULES) and cancel tokens. It drives the three.js
 // engine and publishes a snapshot that the React components render (subscribe / getSnapshot, for useSyncExternalStore).
-import type { EpisodeModel, PPhoto, PPole } from './episode.ts';
+import type { EpisodeModel, PPhoto, PPlace, PPole } from './episode.ts';
 import { placeAt } from './episode.ts';
 import type { PlayerEngine } from './engine/PlayerEngine.ts';
 import { RULES, tripMs } from './rules.ts';
-import { sfxDrumroll, sfxFanfare } from './sfx.ts';
+import { audioOut, playSfx, preloadSfx } from './sfx.ts';
 import { NarratorVoice } from './voice.ts';
-import { clamp, ease, lerp, reduceMotion, sleep } from './util.ts';
+import { clamp, ease, fmt, lerp, reduceMotion, sleep } from './util.ts';
 
 /** The card on the stage during the ceremony: one award, or the star of the day. */
 export interface AwardCard {
@@ -51,6 +51,8 @@ export interface PlayerUi {
   toast: { text: string; seq: number } | null;
   /** the award ceremony is running (its beats; the stage can stay on after it) */
   ceremony: boolean;
+  /** the running ceremony plays on its own (Play); paused, it holds and waits at each card for Next */
+  cerPlaying: boolean;
   card: AwardCard | null;
   share: ShareUi | null;
 }
@@ -69,6 +71,15 @@ export class PlayerController {
   /** the ceremony's cancel token, and its "Next" button while it waits */
   private cerTok = 0;
   private cerNext: (() => void) | null = null;
+  /** the ceremony's step: 0 the opening line, 1..n the awards, n + 1 the star of the day (or the outro) */
+  private cerAt = 0;
+  /** paused by the user: the ceremony's beats hold where they are (until Play, or Next moves on to the next card) */
+  private cerHold = false;
+  /** Play: the narrator's first line waits until then (performance.now() ms), so the voice doesn't start the moment
+   *  Play is pressed (RULES.playLeadMs) */
+  private leadEnd = 0;
+  /** Previous / Next on the map: the time they move the group to (an arrival, the day's start) while on the way */
+  private navT: number | null = null;
   /** the narrator's Gradium clips; with none, the voice button reads the lines with the browser's speech instead */
   private readonly voice: NarratorVoice;
   /** when the current narrator line's clip ends (performance.now() ms; its length counts with the sound off too) */
@@ -78,8 +89,9 @@ export class PlayerController {
     this.M = model;
     this.voice = new NarratorVoice(model.clips);
     if (this.voice.has) this.voice.preload();
+    if (model.ceremony.length) preloadSfx();
     this.ui = { t: model.DAY.start, playing: false, view: 'map', active: 'map', photo: null, subtitle: { who: 'Narrator', text: '', seq: 0 },
-      fade: false, voice: this.voice.has, hover: null, toast: null, ceremony: false, card: null, share: null };
+      fade: false, voice: this.voice.has, hover: null, toast: null, ceremony: false, cerPlaying: false, card: null, share: null };
   }
 
   /* ------------------------------------------------------------ store */
@@ -152,6 +164,10 @@ export class PlayerController {
 
   /** What is left of the current narrator line's clip, ms (0 without one). */
   private lineMs(): number { return Math.max(0, this.lineEnd - performance.now()); }
+
+  /** What is left of the current line's speech, ms: its clip without the silence at its end (RULES.clipTailMs). For the
+   *  short beats (a trip, a name called out), which go on while that silence plays. */
+  private speechMs(): number { return Math.max(0, this.lineMs() - RULES.clipTailMs); }
 
   setHover(h: PlayerUi['hover']): void { if (h || this.ui.hover) this.set({ hover: h }); }
 
@@ -265,19 +281,69 @@ export class PlayerController {
     this.openPhoto(p.pole, k);
   }
 
-  togglePlay(): void { if (this.ui.playing) this.pause(); else void this.play(); }
-
-  nextChapter(): void {
-    this.pause();
-    const nx = this.M.places.find((pl) => pl.from > this.ui.t + 1);
-    if (nx) { this.setTime(nx.from + 5); void this.enterPlace(nx.id); } else { this.setTime(this.M.DAY.end); void this.openCeremony(false); }
+  /** Play / pause; on the ceremony's stage, the ceremony's. */
+  togglePlay(): void {
+    if (this.ui.active === 'ceremony') this.toggleCeremony();
+    else if (this.ui.playing) this.pause(); else void this.play();
   }
 
+  /** Next: on the map, to the moment the group has arrived at the next place (Play then dives into it); after the
+   *  last place, the award ceremony. In the ceremony: the next award, at the end the share screen. */
+  nextChapter(): void {
+    if (this.ui.active === 'ceremony' && this.navT === null) { this.cerStep(1); return; }
+    const t = this.navT ?? this.ui.t, nx = this.M.places.find((pl) => pl.from > t + 0.5);
+    if (nx) void this.goToArrival(nx); else { this.navT = null; this.goToCeremony(); }
+  }
+
+  /** Previous: on the map, to the moment the group arrived at the place it's at (or last left); from an arrival, the
+   *  place before; from the first, the start of the day. In the ceremony: the award before, from the first award the
+   *  last place. */
   prevChapter(): void {
-    this.pause();
-    const P = this.M.places, cur = placeAt(this.M, this.ui.t);
-    const idx = cur ? P.indexOf(cur) - 1 : P.filter((pl) => pl.to < this.ui.t).length - 1;
-    if (idx >= 0) { this.setTime(P[idx].from + 5); void this.enterPlace(P[idx].id); } else { this.setTime(this.M.DAY.start); void this.showMap(); }
+    if (this.ui.active === 'ceremony' && this.navT === null && this.cerStep(-1)) return;
+    const t = this.navT ?? this.ui.t, pv = [...this.M.places].reverse().find((pl) => pl.from < t - 0.5);
+    if (pv) void this.goToArrival(pv); else void this.goToStart();
+  }
+
+  /** Previous / Next: the camera stays on the map (it rises out of a place or the ceremony) and moves to close above
+   *  place pl while the playhead runs to the group's arrival there, so the avatars walk to it. */
+  private async goToArrival(pl: PPlace): Promise<void> {
+    const to = pl.from;
+    const tok = await this.navStart(to); if (tok === null) return;
+    let fly: Promise<void>, ms: number = RULES.navFlyMs;
+    if (this.E.active !== 'map') { ms = RULES.showMapFlyMs; this.set({ view: 'map', active: 'map' }); fly = this.E.leaveToMap(to); }
+    else fly = this.E.flyToRoute(to, true, ms);
+    await Promise.all([fly, this.animateTime(to, ms, tok)]);
+    if (tok !== this.token) return;
+    this.navT = null;
+    this.setSubtitle('Paused', pl.name + ', ' + fmt(pl.from) + '. Press play to go in.');
+  }
+
+  /** Previous from the first place: the whole day on the map at its start (Play plays the opening line). */
+  private async goToStart(): Promise<void> {
+    const to = this.M.DAY.start;
+    const tok = await this.navStart(to); if (tok === null) return;
+    let fly: Promise<void>, ms: number = RULES.navFlyMs;
+    if (this.E.active !== 'map') { ms = RULES.showMapFlyMs; this.set({ view: 'map', active: 'map' }); fly = this.E.leaveToMap(); }
+    else fly = this.E.flyHome(ms);
+    await Promise.all([fly, this.animateTime(to, ms, tok)]);
+    if (tok !== this.token) return;
+    this.navT = null;
+    this.setSubtitle('Narrator', 'Press play to watch “' + this.M.dayName + '”, or explore it yourself.');
+  }
+
+  /** The start of a move by Previous / Next: stops the walkthrough, a pending scrub and the ceremony (its stage fades to
+   *  the map's home view). Its token, or null when another move or action came first. */
+  private async navStart(to: number): Promise<number | null> {
+    this.pause(); clearTimeout(this.syncTimer);
+    const tok = ++this.token; this.navT = to;
+    this.closePhoto(); this.setFollow(false);
+    if (this.ui.ceremony) this.closeCeremony(true); else this.cerTok++;   // also one still fading in
+    if (this.ui.active === 'ceremony') {
+      this.set({ share: null });
+      await this.fadeSwap(() => { this.set({ view: 'map', active: 'map' }); this.E.mapInstant(); });
+      if (tok !== this.token || this.disposed) return null;
+    }
+    return tok;
   }
 
   /** The ceremony's block on the timeline, after the day's end: the end of the day and the award ceremony, playing on
@@ -318,10 +384,14 @@ export class PlayerController {
     if (this.ui.playing || !this.engine) return;
     const { DAY, places: PLACES, travels: TRAVELS, ep } = this.M;
     this.setPlaying(true); const tok = ++this.token;
+    this.leadEnd = performance.now() + RULES.playLeadMs;
+    if (this.ui.voice) audioOut();   // wake the sound now (Play is the user's click), so it's running when the voice starts
+    if (this.navT !== null) { this.setTime(this.navT); this.navT = null; }   // Play during a Previous / Next move
     if (this.ui.t >= DAY.end - 1) { this.setTime(DAY.start); if (this.ui.view !== 'map') await this.showMap(); }
     try {
       if (this.ui.t < PLACES[0].from) {
         if (this.ui.view !== 'map') await this.showMap();
+        if (!await this.lead(tok)) return;
         this.setSubtitle('Narrator', ep.cold_open.text);
         if (!await this.animateTime(PLACES[0].from, Math.max(RULES.coldOpenMs, this.lineMs()), tok)) return;
       }
@@ -329,7 +399,10 @@ export class PlayerController {
         const pl = PLACES[pi];
         if (this.ui.t <= pl.to && this.ui.t >= pl.from - 10) {
           if (this.ui.view !== pl.id) {
-            this.setSubtitle('Narrator', pl.intro.text); await this.enterPlace(pl.id); if (tok !== this.token) return;
+            // the dive starts at once; the intro follows the lead in (Play at an arrival: about halfway down)
+            const enter = this.enterPlace(pl.id);
+            if (!await this.lead(tok)) return;
+            this.setSubtitle('Narrator', pl.intro.text); await enter; if (tok !== this.token) return;
             if (!await this.wait(this.lineMs(), tok)) return;   // the intro's clip plays to its end
           }
           for (const po of pl.poles) {
@@ -337,6 +410,7 @@ export class PlayerController {
               const ph = po.photos[k]; if (ph.time < this.ui.t - 1) continue;
               const fly = this.E.flyToPhoto(ph); const tm = this.animateTime(ph.time, RULES.photoClockMs, tok);
               await Promise.all([fly, tm]); if (tok !== this.token) return;
+              if (!await this.lead(tok)) return;
               this.openPhoto(po, k); this.setSubtitle('Narrator', ph.line);
               if (!await this.wait(Math.max(RULES.photoMinMs, ph.seconds * 1000), tok)) return;   // the line's length: its clip's, else estimated
             }
@@ -368,16 +442,24 @@ export class PlayerController {
     this.setFollow(true);
     for (let i = G.legs[0]; i <= G.legs[1]; i++) {   // this gap's legs
       if (this.ui.t >= this.M.legT[i][1]) continue;
+      if (!await this.lead(tok)) return false;
       this.setSubtitle('Narrator', this.M.legLines[i]);
-      if (!await this.animateTime(this.M.legT[i][1], tripMs(this.M.routes[i].m), tok)) return false;   // longer routes take a bit longer
+      // longer routes take a bit longer; a trip line that speaks longer than the trip stretches it just enough to end
+      // during the settle after arriving (the voice mustn't make trips much longer)
+      const ms = Math.max(tripMs(this.M.routes[i].m), this.speechMs() - RULES.tripSettleMs);
+      if (!await this.animateTime(this.M.legT[i][1], ms, tok)) return false;
     }
     if (!await this.animateTime(G.to, RULES.tripSettleMs, tok)) return false;
     this.setFollow(false);
     return true;
   }
 
+  /** Waits for the rest of Play's lead in (nothing once it's over); false when stopped meanwhile. */
+  private lead(tok: number): Promise<boolean> { return this.wait(Math.max(0, this.leadEnd - performance.now()), tok); }
+
   pause(): void {
     this.setFollow(false);
+    if (this.navT !== null) { this.token++; this.navT = null; }   // a Previous / Next move stops where it is
     if (!this.ui.playing) return;
     this.token++; this.setPlaying(false);
     this.engine?.setControlsEnabled(true, true);
@@ -389,66 +471,93 @@ export class PlayerController {
   /* ------------------------------------------------------------ award ceremony */
   private setCard(card: AwardCard | null) { this.set({ card }); }
 
+  /** Waits ms of the ceremony's beats (they hold while it's paused); false when it was stopped or moved on. */
   private async cwait(ms: number, tok: number): Promise<boolean> {
-    const end = performance.now() + ms;
-    while (performance.now() < end) { if (tok !== this.cerTok) return false; await sleep(50); }
+    let end = performance.now() + ms, last = performance.now();
+    while (performance.now() < end) {
+      if (tok !== this.cerTok) return false;
+      await sleep(50);
+      const now = performance.now(); if (this.cerHold) end += now - last; last = now;
+    }
     return tok === this.cerTok;
   }
 
-  /** Waits for "Next", or ms when playing on its own (0: only "Next"); false when the ceremony was stopped. */
+  /** Waits at a card for "Next", or ms while it plays on its own (paused: only "Next" or Play); false when the
+   *  ceremony was stopped or moved on. */
   private waitNext(ms: number, tok: number): Promise<boolean> {
     return new Promise((res) => {
-      let done = false;
-      const fin = (v: boolean) => { if (done) return; done = true; this.cerNext = null; clearInterval(iv); clearTimeout(to); res(v); };
-      this.cerNext = () => fin(true);
-      const iv = window.setInterval(() => { if (tok !== this.cerTok) fin(false); }, 100);
-      const to = ms ? window.setTimeout(() => fin(tok === this.cerTok), ms) : 0;
+      let done = false, left = ms, last = performance.now();
+      const fin = (v: boolean) => { if (done) return; done = true; this.cerNext = null; clearInterval(iv); res(v); };
+      this.cerNext = () => fin(tok === this.cerTok);
+      const iv = window.setInterval(() => {
+        if (tok !== this.cerTok) { fin(false); return; }
+        const now = performance.now(); if (this.ui.cerPlaying) left -= now - last; last = now;
+        if (left <= 0) fin(true);
+      }, 100);
     });
   }
 
-  /** The award ceremony: each award (tease, drumroll, spotlight, star, confetti, card), then the star of the day (the
+  /** The ceremony's steps: the opening line, each award, the star of the day (or the outro). */
+  private get cerSteps(): number { return this.M.ceremony.length + 2; }
+
+  /** The award ceremony: each award (tease, build-up, spotlight, the name, star, confetti, card), then the star of the day (the
    *  only one with two awards) steps out, rises on a pedestal and cheers, then the share screen. No podium: almost
-   *  everyone gets a star. auto: it plays on its own (from play), else it waits for "Next". */
-  async openCeremony(auto: boolean): Promise<void> {
+   *  everyone gets a star. auto: it plays on its own (Play), else it waits at each card for
+   *  "Next". from: the step to start at (Previous / Next), with the stars of the awards before it already given. */
+  async openCeremony(auto: boolean, from = 0): Promise<void> {
     if (!this.engine || this.disposed) return;
     this.pause(); this.closePhoto(); this.setFollow(false);
     const E = this.engine, M = this.M, C = E.ensureCeremony();
-    await new Promise<void>((r) => { void this.fadeSwap(() => { this.set({ view: 'ceremony', active: 'ceremony' }); E.setActive('ceremony'); E.resetCeremony(); r(); }); });
-    if (this.disposed) return;
-    const tok = ++this.cerTok;
-    this.set({ ceremony: true }); this.setCard(null);
+    const tok = ++this.cerTok, lead = performance.now() + RULES.playLeadMs;   // a ceremony still running stops here
+    if (this.ui.voice) audioOut();
+    if (this.cerNext) this.cerNext();
+    if (this.ui.active !== 'ceremony') {
+      await new Promise<void>((r) => { void this.fadeSwap(() => { if (tok === this.cerTok) { this.set({ view: 'ceremony', active: 'ceremony' }); E.setActive('ceremony'); E.resetCeremony(); } r(); }); });
+      if (this.disposed || tok !== this.cerTok) return;
+    } else E.resetCeremony();
+    if (this.cerHold) { this.voice.stop(); this.holdCeremony(false); }   // Previous / Next while paused: the held line ends
+    this.cerAt = from;
+    this.set({ ceremony: true, cerPlaying: auto, share: null }); this.setCard(null);
+    for (let i = 0; i < Math.min(from - 1, M.ceremony.length); i++) C.award(M.ceremony[i].who, true);
     const sound = () => this.ui.voice;
-    this.setSubtitle('Narrator', M.cerIntro || 'Everybody on stage, please. It is time for the awards.');
-    if (!await this.cwait(Math.max(RULES.cerOpenMs, this.lineMs()), tok)) return;
-    for (let i = 0; i < M.ceremony.length; i++) {
+    if (from <= 0) {
+      if (!await this.cwait(Math.max(0, lead - performance.now()), tok)) return;   // a lead in, as after Play
+      this.setSubtitle('Narrator', M.cerIntro || 'Everybody on stage, please. It is time for the awards.');
+      if (!await this.cwait(Math.max(RULES.cerOpenMs, this.lineMs()), tok)) return;
+    }
+    for (let i = Math.max(0, from - 1); i < M.ceremony.length; i++) {
       const a = M.ceremony[i], p = M.P[a.who];
+      this.cerAt = i + 1;
       this.setCard(null); C.tease();
       this.setSubtitle('Narrator', a.tease);
-      // with a clip: the tease is read first, then a short drumroll (over the voice it would drown it out)
-      const read = this.lineMs(); if (read && !await this.cwait(read, tok)) return;
-      sfxDrumroll(sound(), read ? 1.6 : 2.6);
-      if (!await this.cwait(reduceMotion() ? 600 : read ? 1600 : RULES.cerTeaseMs, tok)) return;
+      // with a clip: the tease is read first, then the soft build-up (public/sfx/), then the winner's name, called out
+      const read = this.speechMs(); if (read && !await this.cwait(read, tok)) return;
+      playSfx(sound(), 'buildup');
+      if (!await this.cwait(reduceMotion() ? 600 : read ? RULES.cerBuildupMs : RULES.cerTeaseMs, tok)) return;
       C.reveal(a.who);
       if (!await this.cwait(RULES.cerRevealMs, tok)) return;
-      this.setSubtitle('Narrator', (p?.name ?? a.who) + '!'); sfxFanfare(sound(), false);
+      this.setSubtitle('Narrator', a.reveal); playSfx(sound(), 'reveal');
       C.flyStar(a.who);
-      if (!await this.cwait(RULES.cerStarMs, tok)) return;
+      if (!await this.cwait(Math.max(RULES.cerStarMs, this.speechMs()), tok)) return;
       C.award(a.who);
       this.setCard({ kind: a.kind, btn: i < M.ceremony.length - 1 ? 'Next award' : M.star ? 'Star of the day' : 'See the episode', title: p?.name ?? a.who, color: p?.color ?? '#f2c94c', why: a.why,
         photo: a.photo, alt: 'Proof photo: ' + (p?.name ?? a.who) });
       this.setSubtitle('Narrator', a.line);
-      if (!await this.waitNext(auto ? Math.max(RULES.cerAwardMs, this.lineMs() + 800) : 0, tok)) return;
+      if (!await this.waitNext(Math.max(RULES.cerAwardMs, this.lineMs() + 800), tok)) return;
     }
+    this.cerAt = M.ceremony.length + 1;
     // the star of the day: steps out of the line, rises on the pedestal, cheers; the others stay in line and clap
     const S = M.star;
     if (S) {
       const p = M.P[S.who], name = p?.name ?? S.who;
       this.setCard(null); C.tease();
-      this.setSubtitle('Narrator', 'And the star of the day is…'); sfxDrumroll(sound(), 1.8);
-      if (!await this.cwait(RULES.cerStarIntroMs, tok)) return;
-      C.stepOut(S.who); this.setSubtitle('Narrator', name + '!');
-      if (!await this.cwait(RULES.cerJumpMs, tok)) return;
-      C.crown(S.who); sfxFanfare(sound(), true);
+      this.setSubtitle('Narrator', S.intro);
+      const read = this.speechMs(); if (read && !await this.cwait(read, tok)) return;
+      playSfx(sound(), 'buildup-star');
+      if (!await this.cwait(read ? RULES.cerBuildupMs : RULES.cerStarIntroMs, tok)) return;
+      C.stepOut(S.who); this.setSubtitle('Narrator', S.reveal);
+      if (!await this.cwait(Math.max(RULES.cerJumpMs, this.speechMs()), tok)) return;
+      C.crown(S.who); playSfx(sound(), 'reveal-star');
       this.setSubtitle('Narrator', M.cerOutro || name + ', star of the day!');
       if (!await this.cwait(Math.max(RULES.cerWinnerMs, this.lineMs()), tok)) return;
       const n = S.awards.length;
@@ -456,7 +565,7 @@ export class PlayerController {
         awards: M.ceremony.filter((a) => a.who === q.id).map((a) => a.kind) })).filter((r) => r.awards.length);
       this.setCard({ kind: 'Star of the day', btn: 'See the episode', title: name, color: p?.color ?? '#f2c94c',
         why: (n === 2 ? 'The only one with two stars: ' : n > 1 ? `The only one with ${n} stars: ` : '') + S.awards.join(' and ') + '.', rows });
-      if (!await this.waitNext(auto ? RULES.cerFinalMs : 0, tok)) return;
+      if (!await this.waitNext(RULES.cerFinalMs, tok)) return;
     } else if (M.cerOutro) {
       this.setCard(null); this.setSubtitle('Narrator', M.cerOutro);
       if (!await this.cwait(Math.max(RULES.cerWinnerMs, this.lineMs()), tok)) return;
@@ -464,15 +573,45 @@ export class PlayerController {
     this.closeCeremony(true); this.openShare();
   }
 
+  /** Play / pause on the ceremony's stage. Paused, the beats hold and the voice stops, and a card stays until "Next";
+   *  Play goes on from there. A finished ceremony starts again. */
+  private toggleCeremony(): void {
+    if (!this.ui.ceremony) { void this.openCeremony(true); return; }
+    const on = !this.ui.cerPlaying;
+    this.set({ cerPlaying: on }); this.holdCeremony(!on);
+  }
+
+  /** Holds the ceremony's beats and sound (the narrator mid-line, the build-up, the stage's animations) where they are, or lets them go on. */
+  private holdCeremony(held: boolean): void {
+    if (this.cerHold === held) return;
+    this.cerHold = held; this.voice.hold(held); this.engine?.holdCeremony(held);
+    if ('speechSynthesis' in window) { if (held) speechSynthesis.pause(); else speechSynthesis.resume(); }
+  }
+
+  /** Previous / Next on the ceremony's stage: the award before / after (it plays or holds at its card, as before); after
+   *  the last, the share screen. false: nothing before (Previous leaves for the last place). */
+  private cerStep(d: number): boolean {
+    if (!this.ui.ceremony) {   // finished, the stage still on: Next opens the share screen again
+      if (d > 0) { if (!this.ui.share) this.openShare(); return true; }
+      return false;
+    }
+    const to = this.cerAt + d;
+    if (d < 0 && to < 1) return false;
+    if (to >= this.cerSteps || (to === this.cerSteps - 1 && !this.M.star && !this.M.cerOutro)) { this.closeCeremony(true); this.openShare(); return true; }
+    void this.openCeremony(this.ui.cerPlaying, Math.max(1, to));
+    return true;
+  }
+
   /** Stops the ceremony's beats; silent: stay on the stage, else back to the map. */
   closeCeremony(silent: boolean): void {
-    this.cerTok++; this.set({ ceremony: false }); this.setCard(null);
+    this.cerTok++; if (this.cerHold) { this.voice.stop(); this.holdCeremony(false); }
+    this.set({ ceremony: false, cerPlaying: false }); this.setCard(null);
     if (this.cerNext) this.cerNext();
     if (!silent) void this.showMap();
   }
 
-  /** The card's main button. */
-  cerNextClick(): void { if (this.cerNext) this.cerNext(); }
+  /** The card's main button: on to the next award (paused, it plays up to that award's card). */
+  cerNextClick(): void { this.holdCeremony(false); if (this.cerNext) this.cerNext(); }
 
   /** "Skip to the episode" on the card. */
   cerSkip(): void { this.closeCeremony(true); this.openShare(); }
@@ -483,9 +622,14 @@ export class PlayerController {
     this.set({ share: { photo: (last && last.photo) || M.allPhotos[0]?.url || '', note: SHARE_NOTE } });
   }
 
-  /** "Explore the day" (and Escape): close the overlay. */
+  /** Escape: close the overlay. */
   closeShare(): void {
     this.set({ share: null });
+  }
+
+  /** "Explore the day": close the overlay and leave the ceremony's stage for the map, paused at the end of the day. */
+  exploreDay(): void {
+    this.closeShare(); this.pause(); void this.showMap();
   }
 
   /** "Watch again": back to the start of the day, the map, and play. */

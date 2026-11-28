@@ -15,7 +15,7 @@ const noSubscribe = () => () => {}
 
 function initialUi(M: EpisodeModel): PlayerUi {
   return { t: M.DAY.start, playing: false, view: 'map', active: 'map', photo: null, subtitle: { who: 'Narrator', text: '', seq: 0 },
-    fade: false, voice: Object.keys(M.clips).length > 0, hover: null, toast: null, ceremony: false, card: null, share: null }
+    fade: false, voice: Object.keys(M.clips).length > 0, hover: null, toast: null, ceremony: false, cerPlaying: false, card: null, share: null }
 }
 
 /** The player of one episode: the 3D stage with its HUD, the photo panel and the timeline, and at the end the award
@@ -82,7 +82,7 @@ export default function PlayerStage({ M }: { M: EpisodeModel }) {
         <Subtitle {...ui.subtitle} />
       </div>
       {panel && <PhotoPanel M={M} photo={panel} open={shown} ctl={ctl} />}
-      <Timeline M={M} t={ui.t} playing={ui.playing} voice={ui.voice} ctl={ctl} ceremony={isCer && ui.t >= M.DAY.end - 1} />
+      <Timeline M={M} t={ui.t} playing={ui.playing || (ui.ceremony && ui.cerPlaying)} voice={ui.voice} ctl={ctl} ceremony={isCer && ui.t >= M.DAY.end - 1} />
       {ui.share && <ShareOverlay M={M} share={ui.share} ctl={ctl} />}
       {ui.toast && <Toast key={ui.toast.seq} text={ui.toast.text} />}
     </section>

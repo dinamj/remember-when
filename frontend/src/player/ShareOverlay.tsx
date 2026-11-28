@@ -44,7 +44,7 @@ export default function ShareOverlay({ M, share, ctl }: { M: EpisodeModel; share
           <button className="btn primary" type="button" ref={first} onClick={() => void copy()}>Copy link</button>
           <span className="spacer" />
           <button className="btn" type="button" onClick={() => ctl?.watchAgain()}>Watch again</button>
-          <button className="btn" type="button" onClick={() => ctl?.closeShare()}>Explore the day</button>
+          <button className="btn" type="button" onClick={() => ctl?.exploreDay()}>Explore the day</button>
         </div>
       </div>
     </div>

@@ -1,5 +1,5 @@
-// The player's sound: one AudioContext with one output (the speakers); the ceremony's synthesised drumroll and fanfare
-// and the narrator's clips (voice.ts) play through it.
+// The player's sound: one AudioContext with one output (the speakers); the ceremony's sounds (public/sfx/) and the
+// narrator's clips (voice.ts) play through it, so the iPhone's silent-switch handling and the pause cover both.
 type Ctor = typeof AudioContext;
 let actx: AudioContext | null = null;
 let master: GainNode | null = null;
@@ -19,29 +19,39 @@ export function audioOut(): { ctx: AudioContext; out: GainNode } | null {
   } catch { return null; }
 }
 
-function audio(on: boolean): AudioContext | null {
-  return on ? audioOut()?.ctx ?? null : null;
+/** Holds all the player's sound where it is (the ceremony's pause), or lets it go on. */
+export function holdAudio(held: boolean): void {
+  if (actx) void (held ? actx.suspend() : actx.resume()).catch(() => {});
 }
 
-/** Filtered noise hits, 24 a second, getting louder. */
-export function sfxDrumroll(on: boolean, sec: number): void {
-  const a = audio(on); if (!a) return;
-  const len = Math.floor(sec * a.sampleRate), buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) { const t = i / a.sampleRate, hit = (t * 24) % 1; d[i] = (Math.random() * 2 - 1) * Math.exp(-hit * 10) * (0.25 + 0.6 * t / sec); }
-  const s = a.createBufferSource(); s.buffer = buf;
-  const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 850; f.Q.value = 0.6;
-  const g = a.createGain(); g.gain.value = 0.55;
-  s.connect(f).connect(g).connect(master!); s.start();
+/** The ceremony's sounds: short recordings under CC0 in public/sfx/ (README there: sources, licence, how they were
+ *  made), about 9 dB quieter than the narrator. They replaced the synthesised drumroll and fanfare. */
+export type Sfx = 'buildup' | 'reveal' | 'buildup-star' | 'reveal-star';
+const SFX: Sfx[] = ['buildup', 'reveal', 'buildup-star', 'reveal-star'];
+const sfxBuffers = new Map<Sfx, Promise<AudioBuffer | null>>();
+
+function sfxBuffer(name: Sfx): Promise<AudioBuffer | null> {
+  let p = sfxBuffers.get(name);
+  if (!p) {
+    p = fetch(`${import.meta.env.BASE_URL}sfx/${name}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((b) => audioOut()?.ctx.decodeAudioData(b) ?? null)
+      .catch(() => { sfxBuffers.delete(name); return null; });   // a failed fetch is tried again next time
+    sfxBuffers.set(name, p);
+  }
+  return p;
 }
 
-/** A short rising fanfare; big: the longer one for first place. */
-export function sfxFanfare(on: boolean, big: boolean): void {
-  const a = audio(on); if (!a) return;
-  const notes: [number, number][] = big ? [[523, 0], [659, 0.14], [784, 0.28], [1047, 0.44], [784, 0.62], [1047, 0.76]] : [[523, 0], [659, 0.12], [784, 0.24], [1047, 0.38]];
-  notes.forEach(([fq, t0], i) => {
-    const o = a.createOscillator(), g = a.createGain(); o.type = 'triangle'; o.frequency.value = fq;
-    const t = a.currentTime + t0;
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.16, t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + (i === notes.length - 1 ? 1 : 0.3));
-    o.connect(g).connect(master!); o.start(t); o.stop(t + 1.1);
+/** Fetches and decodes the ceremony's sounds ahead (about 115 KB), so they start on the beat. */
+export function preloadSfx(): void { SFX.forEach((n) => void sfxBuffer(n)); }
+
+/** Plays one of the ceremony's sounds (on: the sound is on). Not yet loaded: it plays when it is, unless that's more
+ *  than half a second late (it would land on the wrong beat). */
+export function playSfx(on: boolean, name: Sfx): void {
+  if (!on) return;
+  const a = audioOut(); if (!a) return;
+  const asked = performance.now();
+  void sfxBuffer(name).then((buf) => {
+    if (!buf || performance.now() - asked > 500) return;
+    const s = a.ctx.createBufferSource(); s.buffer = buf; s.connect(a.out); s.start();
   });
 }

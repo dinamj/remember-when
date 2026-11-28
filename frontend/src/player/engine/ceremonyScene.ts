@@ -152,7 +152,7 @@ export class CeremonyScene {
     camera.position.set(0, 4.2, 14); this.look.set(0, 1.3, 0);
   }
 
-  /** Before an award: the wide shot, drumroll light sweeping over the line. */
+  /** Before an award: the wide shot, the light sweeping over the line. */
   tease(): void { this.camGoal.set(0, 2.7, 9.6); this.lookGoal.set(0, 1.3, 0); this.sweep = true; }
 
   /** The spotlight and the camera turn to the winner. */
@@ -165,20 +165,22 @@ export class CeremonyScene {
   flyStar(id: string): void {
     const f = this.figs[id]; if (!f) return;
     this.star.visible = true;
-    this.starFly = { t0: performance.now(), from: new THREE.Vector3(f.g.position.x, 8, 0.6), to: new THREE.Vector3(f.g.position.x, f.y0 + 2.9, 0.6) };
+    this.starFly = { t0: this.clock, from: new THREE.Vector3(f.g.position.x, 8, 0.6), to: new THREE.Vector3(f.g.position.x, f.y0 + 2.9, 0.6) };
   }
 
-  /** The star counts: the tally goes up, the winner cheers, confetti. */
-  award(id: string): void {
+  /** The star counts: the tally goes up, the winner cheers, confetti. quiet: only the tally (an award skipped over
+   *  with Next / Previous). */
+  award(id: string, quiet = false): void {
     this.stars[id] = (this.stars[id] || 0) + 1; this.setTally(id);
-    this.cheer[id] = performance.now() + 2600; this.confetti(this.figX(id));
+    if (quiet) return;
+    this.cheer[id] = this.clock + 2600; this.confetti(this.figX(id));
   }
 
   /** The star of the day steps out of the line to the front of the stage, in the middle; the others clap. */
   stepOut(id: string): void {
     const f = this.figs[id]; if (!f) return;
     this.starId = id; this.sweep = false; this.spotGoal = 0;
-    const t0 = performance.now();
+    const t0 = this.clock;
     this.moves.push({ f, from: f.g.position.clone(), to: new THREE.Vector3(0, STAGE_Y, CER_STAR_Z + STAR_FWD), t0, dur: RULES.cerJumpMs });
     // the others make room: they step apart to both sides, so nobody stands behind the pedestal and the star of the day
     //. More of them go left, where the award card doesn't cover the stage.
@@ -187,26 +189,31 @@ export class CeremonyScene {
       const x = i < left ? -(GAP_X + (left - 1 - i) * SIDE_STEP_X) : GAP_X + (i - left) * SIDE_STEP_X, g = this.figs[k].g;
       this.moves.push({ f: this.figs[k], from: g.position.clone(), to: new THREE.Vector3(x, STAGE_Y, CER_LINE_Z), t0, dur: RULES.cerJumpMs });
     });
-    this.cheer[`clap:${id}`] = performance.now() + RULES.cerJumpMs;   // not a figure's id: only makes the others clap meanwhile
+    this.cheer[`clap:${id}`] = this.clock + RULES.cerJumpMs;   // not a figure's id: only makes the others clap meanwhile
     this.camGoal.set(0, 2.9, 10.4); this.lookGoal.set(0, 1.5, 1.2);
   }
 
   /** The pedestal rises under the star of the day and lifts them up: they jump and cheer, confetti, the tally says so. */
   crown(id: string): void {
     const f = this.figs[id]; if (!f) return;
-    this.pedestal.visible = true; this.pedestalT = performance.now();
+    this.pedestal.visible = true; this.pedestalT = this.clock;
     f.y0 = STAGE_Y + PEDESTAL[1];
-    this.cheer[id] = performance.now() + 60000; this.confetti(0); this.setTally(id, true);
+    this.cheer[id] = this.clock + 60000; this.confetti(0); this.setTally(id, true);
     this.camGoal.set(0, 2.6, 10.4); this.lookGoal.set(0, 1.75, 1.6);
   }
 
   private confetti(x: number) {
-    this.confT = performance.now();
+    this.confT = this.clock;
     this.cs.forEach((c) => { c.p.set(x + (Math.random() - 0.5) * 3, 6 + Math.random() * 3, 0.6 + (Math.random() - 0.5) * 3); c.v.set((Math.random() - 0.5) * 1.2, -0.6 - Math.random() * 1.2, (Math.random() - 0.5) * 0.8); });
   }
 
+  /** The stage's own clock (ms), set by each frame: it stops while the ceremony is paused (PlayerEngine.holdCeremony),
+   *  so the confetti, the cheering, the star and the camera hold where they are. */
+  private clock = 0;
+
   /** One frame: spotlight, bulbs, figures, pedestal, star, confetti and the camera (ceremonyFrame). */
   frame(now: number, dt: number, camera: THREE.PerspectiveCamera, fitK: (base: number) => number): void {
+    this.clock = now;
     const still = reduceMotion();
     // spotlight
     this.spotX = this.sweep ? Math.sin(now / 240) * 2.9 : lerp(this.spotX, this.spotGoal, 0.12);

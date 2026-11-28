@@ -57,15 +57,15 @@ export default function Timeline({ M, t, playing, voice, ctl, ceremony }: Props)
   return (
     <div className="card timeline">
       <div className="controls">
-        <button className="ctl" type="button" aria-label="Previous place" onClick={() => ctl?.prevChapter()}>{icon('M6 5v14M19 5l-9 7 9 7z')}</button>
-        <button className="play" type="button" aria-label={playing ? 'Pause walkthrough' : 'Play walkthrough'} onClick={() => ctl?.togglePlay()}>
+        <button className="ctl" type="button" aria-label={ceremony ? 'Previous award' : 'Previous place'} onClick={() => ctl?.prevChapter()}>{icon('M6 5v14M19 5l-9 7 9 7z')}</button>
+        <button className="play" type="button" aria-label={(playing ? 'Pause ' : 'Play ') + (ceremony ? 'ceremony' : 'walkthrough')} onClick={() => ctl?.togglePlay()}>
           <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
             {playing
               ? <><rect x="6" y="5" width="4" height="14" rx="1" fill="#fff" /><rect x="14" y="5" width="4" height="14" rx="1" fill="#fff" /></>
               : <path d="M8 5l12 7-12 7z" fill="#fff" />}
           </svg>
         </button>
-        <button className="ctl" type="button" aria-label="Next place" onClick={() => ctl?.nextChapter()}>{icon('M18 5v14M5 5l9 7-9 7z')}</button>
+        <button className="ctl" type="button" aria-label={ceremony ? 'Next award' : 'Next place'} onClick={() => ctl?.nextChapter()}>{icon('M18 5v14M5 5l9 7-9 7z')}</button>
         <button className="ctl sound" type="button" aria-pressed={voice} aria-label="Sound: narrator voice and effects" onClick={() => ctl?.toggleVoice()}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12" /></svg>
         </button>

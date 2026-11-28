@@ -88,6 +88,8 @@ export interface EpisodeTravel {
   arrive: string;
   /** [lat, lng] */
   pts: [number, number][];
+  /** the narrator's line for the trip (the build's trips step; older episodes have none) */
+  line?: Line;
 }
 
 export interface EpisodePhoto {
@@ -124,6 +126,8 @@ export interface EpisodeAward {
   line: Line;
   /** the Running Gag Star */
   bonus?: boolean;
+  /** the winner's name, called out ("Ben!"; written into the episode, so it's voiced) */
+  reveal?: Line;
 }
 
 /** The ceremony in the episode file: the awards in the order code chose, and the star of the day (the one person with
@@ -135,6 +139,9 @@ export interface EpisodeAwards {
   /** old files only: the ranking; its first place is taken as the star */
   podium?: { person: string; rank: number; stars: number; line: Line }[];
   outro: Line;
+  /** "And the star of the day is…" and the star's name, called out (written into the episode, so they're voiced) */
+  star_intro?: Line;
+  star_reveal?: Line;
 }
 
 export interface EpisodeFile {
@@ -358,6 +365,8 @@ export interface CerAward {
   who: string;
   why: string;
   tease: string;
+  /** the winner's name, called out: "Ben!" */
+  reveal: string;
   line: string;
   /** the proof photo's URL */
   photo: string;
@@ -368,6 +377,9 @@ export interface CerStar {
   who: string;
   /** the names of their awards */
   awards: string[];
+  /** "And the star of the day is…", then their name called out */
+  intro: string;
+  reveal: string;
 }
 
 export interface EpisodeModel {
@@ -383,6 +395,7 @@ export interface EpisodeModel {
   routes: RouteLeg[];
   /** [depart, arrive] per route, minutes */
   legT: [number, number][];
+  /** the narrator's line per route: the episode's trip line, else "10:42. On to …" (older episodes) */
   legLines: string[];
   travels: Travel[];
   allPhotos: PPhoto[];
@@ -501,7 +514,7 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
     const pts = tr.pts.flatMap(metresOf), t0 = T(tr.depart), t1 = T(tr.arrive);
     routes.push({ mode: 'route', pts, label: 'On the way to ' + to, m: tr.m, min: Math.round(t1 - t0) });
     legT.push([t0, t1]);
-    legLines.push(fmt(t0) + '. On to ' + b.label.replace(/^The /, 'the ') + '.');   // the narrator: the long label
+    legLines.push(tr.line?.text || fmt(t0) + '. On to ' + b.label.replace(/^The /, 'the ') + '.');   // older episodes: the long label
     // photos taken on the way (the pipeline's on_the_way, with their GPS): passed where the route comes nearest to them
     const onWay = ep.photos.filter((p) => p.gps && p.on_the_way && p.on_the_way[0] === tr.from && p.on_the_way[1] === tr.to)
       .map((p) => { const [x, z] = metresOf(p.gps!), f = nearestOnRoute(pts, x, z); return { p, x, z, f }; })
@@ -526,16 +539,18 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   const urlOf = (id: string) => allPhotos.find((x) => x.id === id)?.url || (PHOTO[id] ? photoUrl(PHOTO[id]) : '');
   const aw = ep.awards;
   const ceremony: CerAward[] = (aw ? aw.items : []).map((a) => ({ kind: a.bonus || a.id === 'gag' ? 'Bonus: ' + a.name : a.name, who: a.winner, why: a.why,
-    tease: a.tease.text, line: a.line.text, photo: a.photo ? urlOf(a.photo) : '' }));
+    tease: a.tease.text, reveal: a.reveal?.text || (P[a.winner]?.name ?? a.winner) + '!', line: a.line.text, photo: a.photo ? urlOf(a.photo) : '' }));
   const starId = aw ? (aw.star !== undefined ? aw.star : starOf(aw)) : null;
-  const star: CerStar | null = aw && starId && P[starId] ? { who: starId, awards: aw.items.filter((a) => a.winner === starId).map((a) => a.name) } : null;
+  const star: CerStar | null = aw && starId && P[starId] ? { who: starId, awards: aw.items.filter((a) => a.winner === starId).map((a) => a.name),
+    intro: aw.star_intro?.text || 'And the star of the day is…', reveal: aw.star_reveal?.text || P[starId].name + '!' } : null;
 
   const cities = ep.places.map((pl) => (pl.area || '').split(',').pop()!.trim()).filter(Boolean);
   const city = cities.sort((a, b) => cities.filter((c) => c === b).length - cities.filter((c) => c === a).length)[0] ?? null;
 
   // the narrator's clips (the build's voice step), by line text
   const lines: (Line | undefined)[] = [ep.cold_open, ep.closing, ...ep.places.flatMap((pl) => [pl.chapter.intro, ...pl.chapter.stops]),
-    aw?.intro, aw?.outro, ...(aw ? aw.items.flatMap((a) => [a.tease, a.line]) : [])];
+    ...(ep.travels || []).map((tr) => tr.line), aw?.intro, aw?.outro, aw?.star_intro, aw?.star_reveal,
+    ...(aw ? aw.items.flatMap((a) => [a.tease, a.reveal, a.line]) : [])];
   const clips: Record<string, Clip> = {};
   lines.forEach((x) => { if (x?.audio_url && x.text) clips[x.text] = { url: x.audio_url, seconds: x.seconds }; });
 
