@@ -12,7 +12,7 @@ import math
 import pathlib
 import re
 
-from . import REPO, awards, markers, script as S, voice
+from . import REPO, awards, markers, script as S, trips, voice
 from .route import plan_day
 from .script import GENRES
 
@@ -23,6 +23,8 @@ MIN_SECONDS = 3.0        # no photo flashes by faster than this
 POLE_RADIUS = 1.5        # photos taken within this many metres share a pole in the scene
 PEOPLE_PALETTE = REPO / "shared/people-palette.js"
 
+
+STAR_INTRO = "And the star of the day is…"   # the ceremony's last beat, before the star of the day's name
 
 SHORT_MAX = 24           # characters: a place's short name on the map's labels, the place card and the timeline
 _CUT = re.compile(r" (?:in|on|at|near|by) |, | - ")
@@ -178,6 +180,10 @@ def episode(day, genre):
 
     # how they got from place to place (step 0c; free lookups, cached in out/route.json)
     travels = [{k: g[k] for k in ("from", "to", "how", "m", "depart", "arrive", "pts")} for g in plan_day(d["places"], out / "route.json", photos=d["photos"])]
+    trip_lines = trips.cached(day, genre, text) or []   # the narrator's line per trip (step 6a), when written
+    for t, x in zip(travels, trip_lines):
+        if x:
+            t["line"] = line(x)
 
     ep = {
         "version": VERSION,
@@ -198,11 +204,15 @@ def episode(day, genre):
         ep["awards"] = {
             "intro": line(aw["data"]["intro"]),
             "items": [{"id": a["id"], "name": a["name"], "winner": a["winner"], "facts": a["facts"], "photo": a["photo"],
-                       "tease": line(a["tease"]), "why": a["why"], "line": line(a["line"]), "bonus": a.get("bonus", False)}
+                       "tease": line(a["tease"]), "why": a["why"], "line": line(a["line"]), "bonus": a.get("bonus", False),
+                       "reveal": line(f"{names[a['winner']]}!")}   # the winner's name, called out (voiced)
                       for a in aw["awards"]],
             "star": aw["star"],
             "outro": line(aw["data"]["outro"]),
         }
+        if aw["star"]:
+            ep["awards"]["star_intro"] = line(STAR_INTRO)
+            ep["awards"]["star_reveal"] = line(f"{names[aw['star']]}!")
     voice.attach(ep, out, genre)
     ep["day"]["narration_seconds"] = round(sum(x["seconds"] for x in voice.spoken(ep)))
     return ep

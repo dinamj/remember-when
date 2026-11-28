@@ -55,7 +55,7 @@ def test_estimate_berlin_is_free(client, no_network):
     assert r.status_code == 200, r.text
     est = r.json()
     assert est["total"] == 0 and est["paid"] is False
-    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "map", "sortout", "faces", "describe", "venue", "facts", "script", "awards", "voice", "export"]
+    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "map", "sortout", "faces", "describe", "venue", "facts", "script", "awards", "trips", "voice", "export"]
     assert all(s["cached"] and s["calls"] == 0 for s in est["steps"])
     assert est["photos"] == 34 and est["places"] == 3 and est["credits"] == 0
     assert est["warnings"] == ["no TAVILY_API_KEY in .env: the narrator gets no background facts",   # tests never see
@@ -97,7 +97,7 @@ def test_cached_build_of_berlin(client, no_network):
     assert r.json()["status"] in ("queued", "running") and r.json()["paid"] is False
     job = wait_for(client, day_id)
     assert job["status"] == "done", job
-    assert [s["status"] for s in job["steps"]] == ["done"] * 13
+    assert [s["status"] for s in job["steps"]] == ["done"] * 14
     assert job["cost_so_far"] == 0 and job["genre"] == "nature"
     assert {s["key"]: s["detail"] for s in job["steps"]}["describe"] == "25 photos · cached"
     assert episode.stat().st_mtime_ns > before
@@ -134,6 +134,60 @@ def test_blocked_build_stops_on_a_cache_miss(client, no_network):
     assert {s["key"]: s["status"] for s in job["steps"]}["awards"] == "error"
     assert no_network == []
 
+
+
+# ------------------------------------------------------------------ the trip lines
+@needs_berlin_cache
+def test_trip_lines_are_paid_once_then_cached(client, no_network, monkeypatch):
+    """Trip lines missing: the estimate counts one call and their characters for the voice, a free build stops before
+    the call; written once, a build makes no call and the episode stays byte-identical. A changed script line makes
+    new trip lines; a changed photo caption that isn't on a trip doesn't."""
+    import jobs
+    from services import build, gemini, script, trips
+
+    calls = []
+
+    def fake_generate(model, system, parts, schema, thinking="low", retries=3):
+        if gemini.calls_blocked():
+            raise gemini.PaidCallBlocked("blocked")
+        calls.append(parts[0]["text"])
+        n = len(schema["properties"]["trips"]["items"]["properties"]["trip"]["enum"])
+        return {"trips": [{"trip": i + 1, "line": f"Trip {i + 1}, and Ben is still eating."} for i in range(n)]}, {"cost": 0.02, "seconds": 1}
+
+    monkeypatch.setattr(trips, "generate_json", fake_generate)
+    day_id = berlin_day()
+    folder = store.day_dir(day_id)
+    inp = trips.inputs(folder, "nature")
+    assert inp and len(inp["travels"]) == 2
+    if inp["file"].exists():
+        inp["file"].unlink()
+    est = jobs.estimate(folder, "nature")
+    step = {s["key"]: s for s in est["steps"]}["trips"]
+    assert step["calls"] == 1 and step["cost"] == build.COST_TRIPS and est["paid"] is True
+    with gemini.paid_calls_blocked(), pytest.raises(gemini.PaidCallBlocked):   # a free build can't write them
+        build.build(folder, "nature")
+    assert calls == []
+
+    ep = build.build(folder, "nature")
+    assert len(calls) == 1 and [t["line"]["text"] for t in ep["travels"]] == ["Trip 1, and Ben is still eating.", "Trip 2, and Ben is still eating."]
+    assert jobs.estimate(folder, "nature")["paid"] is False
+    episode = folder / "out" / "episode-nature.json"
+    first = episode.read_bytes()
+    with gemini.paid_calls_blocked():
+        build.build(folder, "nature")
+    assert len(calls) == 1 and episode.read_bytes() == first
+
+    # the key: a script line next to a trip changes it; nothing else in the script file does
+    sf = script.cache_file(folder, "nature", "neon")
+    data = json.loads(sf.read_text())
+    key = trips.inputs(folder, "nature")["file"]
+    data["meta"]["seconds"] = 999
+    sf.write_text(json.dumps(data))
+    assert trips.inputs(folder, "nature")["file"] == key
+    data["data"]["chapters"][1]["intro"] += " Ben eats."
+    sf.write_text(json.dumps(data))
+    assert trips.inputs(folder, "nature")["file"] != key
+    assert no_network == []
 
 
 # ------------------------------------------------------------------ the voice (Gradium)

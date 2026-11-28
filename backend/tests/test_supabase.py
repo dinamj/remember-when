@@ -669,7 +669,7 @@ def test_cached_build_of_berlin_on_supabase(api, users, supa, no_network):
     assert r.status_code == 202 and r.json()["paid"] is False, r.text
     job = wait_for(api, day, host)
     assert job["status"] == "done", job
-    assert [s["status"] for s in job["steps"]] == ["done"] * 13 and job["cost_so_far"] == 0
+    assert [s["status"] for s in job["steps"]] == ["done"] * 14 and job["cost_so_far"] == 0
     assert {s["key"]: s["detail"] for s in job["steps"]}["describe"] == "25 photos · cached"
     assert no_network == []
 

@@ -2,9 +2,11 @@
 
     .venv/bin/python backend/cli.py voice testdata/berlin-day --genre sports --allow-paid
 
-Spoken lines (spoken()): the cold open, each place's intro, each stop's line, the closing, and the ceremony's intro,
-outro, teases and award lines. Not spoken: photo captions (shown for photos on the way, as text), award "why" (the
-card's text), and the lines the player makes itself (trips, "Ben!", "And the star of the day is…").
+Spoken lines (spoken()): the cold open, each place's intro, each stop's line, each trip's line (trips.py), the
+closing, and the ceremony's intro, teases, winners' names ("Ben!"), award lines, "And the star of the day is…", the
+star's name and the outro. Not spoken: photo captions (shown for photos on the way, as text), award "why" (the card's
+text), and the player's hints ("Press play to watch …", "Paused").
+A name called out more than once ("Ben!" for two awards and as the star) is one clip: clips are keyed by text.
 
 Cache: out/voice/<key>.ogg (Ogg Opus) and out/voice/<key>.json (text, voice, settings, length, Gradium's text
 segments). The key hashes the text, voice_id, settings, model and format (cache_key), so the same line in the same
@@ -31,7 +33,8 @@ VOICES = {
 }
 PAD = 0.2           # seconds the player stays on a line after its clip ends (the clips already end in ~0.85 s of silence)
 WORKERS = 2         # Gradium's free plan allows 2 sessions at once
-CHARS_PER_EPISODE = 3500   # estimate for a script not written yet: the Berlin and New York days speak 3,100-3,464
+CHARS_PER_EPISODE = 3700   # estimate for a script not written yet: the Berlin and New York days speak 3,100-3,464, plus
+                           # about 200 for the trip lines and the names called out
 
 
 def spoken(ep):
@@ -41,13 +44,14 @@ def spoken(ep):
     for p in ep.get("places", []):
         ch = p.get("chapter") or {}
         out += [ch.get("intro")] + ch.get("stops", [])
+    out += [t.get("line") for t in ep.get("travels", [])]   # played between the places, listed after them
     out.append(ep.get("closing"))
     aw = ep.get("awards")
     if aw:
         out.append(aw.get("intro"))
         for a in aw.get("items", []):
-            out += [a.get("tease"), a.get("line")]
-        out.append(aw.get("outro"))
+            out += [a.get("tease"), a.get("reveal"), a.get("line")]
+        out += [aw.get("star_intro"), aw.get("star_reveal"), aw.get("outro")]
     return [x for x in out if isinstance(x, dict) and (x.get("text") or "").strip()]
 
 

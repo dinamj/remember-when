@@ -37,7 +37,7 @@ import pathlib
 import sys
 
 from services import build as B
-from services import awards, basemap, export, facts, gemini, route, run_day, script, voice
+from services import awards, basemap, export, facts, gemini, route, run_day, script, trips, voice
 from services.script import GENRES, MODELS
 
 
@@ -143,6 +143,24 @@ def cmd_awards(a):
         return 0 if len(awards.run(a.day, genres, a.redo)) == len(genres) else 1
 
     return guarded(a, lambda: B.estimate(a.day, genres, steps=["awards"], redo="awards" if a.redo else None), work)
+
+
+def cmd_trips(a):
+    """The narrator's trip lines (the Neon script must be cached), printed."""
+    genres = genres_of(a.genre)
+
+    def work():
+        for g in genres:
+            res = trips.write(a.day, g, a.redo)
+            if res is None:
+                print(f"{g}: no trips (or no script yet)"); continue
+            took = "cached, no call" if res["cached"] else f"{res['meta']['seconds']} s, ${res['meta']['cost']:.3f}"
+            print(f"{g}: {took}, problems {res['problems'] or 'none'}")
+            for i, x in enumerate(res["lines"], 1):
+                print(f"  {i}. {x}")
+        return 0
+
+    return guarded(a, lambda: B.estimate(a.day, genres, steps=["trips"], redo="trips" if a.redo else None), work)
 
 
 def cmd_voice(a):
@@ -392,6 +410,9 @@ def parser():
     p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
     p.add_argument("--redo", action="store_true", help="write the ceremony again (paid)")
     p.add_argument("--plan", action="store_true", help="only show the awards code picks and who gets them (free, no call)")
+    p = add("trips", cmd_trips, "step 6a: one short narrator line per trip between places, per genre", paid=True)
+    p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
+    p.add_argument("--redo", action="store_true", help="write the trip lines again (paid)")
     p = add("voice", cmd_voice, "step 6b: the narrator's voice, one Gradium clip per line not cached yet (paid, credits)", paid=True)
     p.add_argument("--genre", default="nature", choices=list(GENRES))
     p = add("export", cmd_export, "step 7: the episode file per genre, from the cache (free)")
