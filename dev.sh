@@ -3,7 +3,7 @@
 #   ./dev.sh                   the default backend: Supabase when SUPABASE_URL and DATABASE_URL are set (in the
 #                              environment, else in .env: the hosted project `lore`), otherwise local mode
 #   ./dev.sh --local           local mode: SQLite and day folders in backend/data, no logins
-#   ./dev.sh --supabase-local  the LOCAL Supabase stack (Postgres, Storage, anonymous logins), with the settings from
+#   ./dev.sh --supabase-local  the LOCAL Supabase stack (Postgres, Storage, Auth without Google), with the settings from
 #                              .env.supabase-local; starts the stack first if it isn't running (needs Docker Desktop)
 #   ./dev.sh --lan             also phones on the same Wi-Fi: Vite listens on all interfaces and prints the address for
 #                              phones. In local mode anyone on that network can then open every day on this computer

@@ -12,7 +12,7 @@ function YourDays() {
   const userId = useAccount().account?.userId
   const [days, setDays] = useState<MyDay[] | null>(null)
   useEffect(() => {
-    if (supabaseMode() && !userId) return   // between signing out and the new anonymous login
+    if (supabaseMode() && !userId) return   // signed out: the landing page replaces this screen
     let alive = true
     listMyDays()
       .then((d) => alive && setDays(d))

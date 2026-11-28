@@ -1,7 +1,8 @@
 // Typed client for the FastAPI backend (backend/). In dev, Vite forwards /api to port 8000.
-// Supabase backend: every call carries the login's access token (session.ts); on a 401 the token is refreshed once.
+// Supabase backend: every call carries the login's access token (session.ts); on a 401 the token is refreshed once,
+// and a second 401 means signed out: the app shows the landing page.
 
-import { accessToken, refreshedToken, supabaseMode } from './session.ts'
+import { accessToken, refreshedToken, sessionRefused, supabaseMode } from './session.ts'
 
 const BASE = '/api'
 
@@ -43,10 +44,14 @@ async function send(path: string, init: RequestInit | undefined, token: string |
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res = await send(path, init, await accessToken())
   if (res.status === 401 && supabaseMode()) {
-    // the token ran out or was revoked: one refresh, then give up with a clear message
+    // the token ran out or was revoked: one refresh. Still 401 (signed out elsewhere, or an anonymous login, which the
+    // API refuses): the landing page replaces the screen, so the polling screens stop instead of retrying.
     const token = await refreshedToken()
     if (token) res = await send(path, init, token)
-    if (res.status === 401) throw new ApiError(401, "Your session has run out and couldn't be renewed. Reload the page to continue.")
+    if (res.status === 401) {
+      await sessionRefused()
+      throw new ApiError(401, 'Sign in again to continue.')
+    }
   }
   if (!res.ok) throw await errorFrom(res, path)
   return (await res.json()) as T

@@ -21,8 +21,6 @@
 
 /* account entry in the top bar (Supabase backend): small and quiet */
 .acct { position: relative; display: flex; }
-.acct-btn { border: 1px solid var(--line-2); background: var(--surface); border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600; color: var(--ink); min-height: 30px; }
-.acct-btn:hover, .acct-btn[aria-expanded="true"] { background: var(--surface-2); }
 .acct-avatar { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--accent-soft); color: var(--accent-deep); font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
 .acct-avatar[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
 .acct-card { position: absolute; top: calc(100% + 10px); right: 0; z-index: 20; width: min(300px, calc(100vw - 24px)); padding: 16px; display: flex; flex-direction: column; gap: 12px; border-radius: 16px; box-shadow: 0 10px 30px rgba(35,37,42,0.14); }

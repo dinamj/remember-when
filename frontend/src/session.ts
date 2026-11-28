@@ -1,15 +1,16 @@
 // Which backend the API runs (GET /api/config) and, with Supabase, the login behind every API call.
 //
 // Local backend: no logins; "who am I" per day lives in localStorage (me.ts).
-// Supabase backend: everyone signs in anonymously on their first visit (supabase-js keeps the session in localStorage
-// and refreshes its token), and the API knows the caller from the token: the day JSON says which person is theirs
-// (`me`) and whether they are the host (`is_host`).
+// Supabase backend: sign-in comes first, with Google: without a Google session every URL shows the
+// landing page (screens/Landing.tsx). supabase-js keeps the session in localStorage and refreshes its token, and the
+// API knows the caller from the token: the day JSON says which person is theirs (`me`) and whether they are the host
+// (`is_host`).
 //
-// "Keep my days" (Google): the anonymous login links a Google identity and
-// keeps its user id, so nothing changes on the server. If that Google account is already someone's login (another
-// phone, or before clearing site data), the browser signs in with Google instead and asks the API to move this
-// browser's days over (POST /api/me/merge with the anonymous login's token, kept in sessionStorage meanwhile).
-// The name and email shown come from supabase-js here; the API only ever uses the user id.
+// Old anonymous sessions (from when everyone signed in anonymously first) count as signed out,
+// but are kept: "Continue with Google" links Google to them, so the user id and its days stay. If that Google account
+// is already someone's login (another phone, or before clearing site data), the browser signs in with Google instead
+// and asks the API to move this browser's days over (POST /api/me/merge with the anonymous login's token, kept in
+// sessionStorage meanwhile). The name and email shown come from supabase-js here; the API only ever uses the user id.
 
 import { createClient, type AuthError, type Session, type SupabaseClient } from '@supabase/supabase-js'
 
@@ -26,9 +27,9 @@ export const supabaseMode = () => config.backend === 'supabase'
 
 let starting: Promise<void> | null = null
 
-/** Reads /api/config and, on Supabase, makes sure there is a login: the stored session, else a new anonymous one.
- *  One run at a time (React's StrictMode starts effects twice: two runs would make two anonymous users); after a
- *  failure the next call tries again. */
+/** Reads /api/config and, on Supabase, the stored session (none: the landing page asks to sign in), after finishing
+ *  a return from Google. One run at a time (React's StrictMode starts effects twice, and a Google code works only
+ *  once); after a failure the next call tries again. */
 export function startSession(): Promise<void> {
   starting ??= start().catch((err) => {
     starting = null
@@ -51,7 +52,7 @@ async function start(): Promise<void> {
     throw new StartError('The server runs on Supabase but has no SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY.')
   if (!client) {
     // PKCE: Google sends back a one-time ?code= instead of tokens in the URL. detectSessionInUrl off: start() handles
-    // the return itself (finishGoogle), before an anonymous sign-in could replace the session it needs.
+    // the return itself (finishGoogle), including the second trip to Google that the merge needs.
     client = createClient(config.supabaseUrl, config.publishableKey, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, flowType: 'pkce' },
     })
@@ -64,10 +65,7 @@ async function start(): Promise<void> {
     if (back && (await finishGoogle(client, back))) return new Promise<void>(() => {})   // off to Google
     const { data, error } = await client.auth.getSession()
     if (error) throw error
-    if (data.session) return setAccount(data.session)
-    const signIn = await client.auth.signInAnonymously()
-    if (signIn.error) throw signIn.error
-    setAccount(signIn.data.session)
+    setAccount(data.session)
   } catch (err) {
     // network failures reach us as AuthRetryableFetchError (status 0) or a TypeError
     const status = (err as { status?: number }).status
@@ -90,9 +88,22 @@ export async function refreshedToken(): Promise<string | null> {
   return error ? null : (data.session?.access_token ?? null)
 }
 
+/** Still 401 after the refresh: the login is gone (signed out elsewhere, deleted) or isn't a Google one. Shows the
+ *  landing page, which makes no API calls, so nothing retries. A Google session is dropped from this browser; an
+ *  anonymous one is kept, since "Continue with Google" links Google to it and keeps its days. */
+export async function sessionRefused(): Promise<void> {
+  if (!client) return
+  const { data } = await client.auth.getSession()
+  if (data.session && !data.session.user.is_anonymous) {
+    await client.auth.signOut({ scope: 'local' })
+    setAccount(null)   // also when signing out failed (offline): the landing page, not another round of 401s
+  } else setAccount(data.session)
+}
+
 // ------------------------------------------------------------------ the account in the top bar
 
-/** Who is signed in, for the top bar only (never for a decision: the API decides from the user id). */
+/** Who is signed in, for the landing page and the top bar only (never for a decision: the API decides from the
+ *  token). An anonymous account is an old session from when everyone signed in anonymously: signed out, but kept for linking Google. */
 export type Account = { userId: string; anonymous: boolean; email: string | null; name: string | null }
 type AccountState = { account: Account | null; notice: string | null }
 
@@ -114,14 +125,17 @@ function setAccount(session: Session | null): void {
   update({ account })
 }
 
-/** For useSyncExternalStore: the account (null in the local backend or before start) and a one-line notice after
- *  coming back from Google. */
+/** For useSyncExternalStore: the account (null in the local backend, before start and when signed out) and a
+ *  one-line notice after coming back from Google. */
 export function subscribeAccount(fn: () => void): () => void {
   listeners.add(fn)
   return () => void listeners.delete(fn)
 }
 export const accountState = (): AccountState => state
 export const clearNotice = (): void => update({ notice: null })
+
+/** Signed in with Google (or another real login): the app's screens instead of the landing page. */
+export const signedIn = (a: Account | null): boolean => !!a && !a.anonymous
 
 // ------------------------------------------------------------------ Google sign-in
 
@@ -151,7 +165,7 @@ function readReturn(): Return | null {
   const get = (k: string) => url.searchParams.get(k) ?? hash.get(k)
   const ret = { step, code: get('code'), error: get('error'), errorCode: get('error_code') }
   if (!ret.code && !ret.error && !ret.errorCode) {
-    // e.g. the back button on Google's page: nothing came back, and the anonymous session is still here
+    // e.g. the back button on Google's page: nothing came back, and the session (if any) is as it was
     session(PENDING, null)
     session(FROM_TOKEN, null)
     return null
@@ -179,12 +193,18 @@ function googleError(error: AuthError): string {
   return "Google sign-in didn't start. Try again in a moment."
 }
 
-/** "Keep my days" / "Continue with Google". An anonymous login links Google (same user id, nothing moves). Returns an
- *  error sentence, or null while the browser leaves for Google. */
+/** "Continue with Google" on the landing page. Without a session: a plain Google sign-in. With an old anonymous
+ *  session: link Google to it (same user id, its days stay). Back on this same URL either way (an invite link keeps
+ *  its ?t=). Returns an error sentence, or null while the browser leaves for Google. */
 export async function continueWithGoogle(): Promise<string | null> {
   if (!client) return "Google sign-in isn't available here."
-  session(PENDING, 'link')
-  const { error } = await client.auth.linkIdentity({ provider: 'google', options: { redirectTo: here() } })
+  const { data } = await client.auth.getSession()
+  const link = !!data.session?.user.is_anonymous
+  session(PENDING, link ? 'link' : 'signin')
+  const options = { redirectTo: here() }
+  const { error } = link
+    ? await client.auth.linkIdentity({ provider: 'google', options })
+    : await client.auth.signInWithOAuth({ provider: 'google', options })
   if (!error) return null
   session(PENDING, null)
   return googleError(error)
@@ -224,7 +244,8 @@ async function finishGoogle(c: SupabaseClient, ret: Return): Promise<boolean> {
   return false
 }
 
-/** After signing in with an existing Google account: move the anonymous login's days to it (POST /api/me/merge). */
+/** After signing in with Google: if this browser had an anonymous login whose linking found the Google account
+ *  already in use, move that login's days to it (POST /api/me/merge). A plain sign-in has nothing to move. */
 async function mergeEarlierLogin(c: SupabaseClient): Promise<void> {
   const from = session(FROM_TOKEN)
   session(FROM_TOKEN, null)
@@ -246,13 +267,11 @@ async function mergeEarlierLogin(c: SupabaseClient): Promise<void> {
   else if (moved.days.length) update({ notice: 'The days of this browser are in your Google account now.' })
 }
 
-/** Sign out of Google on this browser only, then a fresh anonymous login (the app always has one). Returns an error
- *  sentence, or null. */
-export async function signOutToAnonymous(): Promise<string | null> {
+/** Sign out on this browser only; the landing page follows. Returns an error sentence, or null. */
+export async function signOut(): Promise<string | null> {
   if (!client) return null
-  await client.auth.signOut({ scope: 'local' })   // 'global' (the default) would sign out every phone
-  const { data, error } = await client.auth.signInAnonymously()
-  if (error) return "Signed out, but couldn't start a new session. Reload the page."
-  setAccount(data.session)
+  const { error } = await client.auth.signOut({ scope: 'local' })   // 'global' (the default) would sign out every phone
+  if (error) return "Couldn't sign out. Try again."
+  setAccount(null)
   return null
 }

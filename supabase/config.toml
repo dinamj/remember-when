@@ -179,10 +179,11 @@ refresh_token_reuse_interval = 10
 # Allow/disallow new user signups to your project. Existing users can still sign in.
 enable_signup = true
 # Allow/disallow anonymous sign-ins to your project.
-# On: everyone signs in anonymously first. On `lore` Robin sets it in the dashboard.
+# On, but the app no longer signs in anonymously (sign-in first with Google): only old anonymous sessions link
+# Google, and the tests need anonymous users for the merge. On `lore` Robin sets it in the dashboard.
 enable_anonymous_sign_ins = true
 # Allow/disallow testing manual linking of accounts
-# On: later, "Keep my days" links an email to the anonymous user. Same setting on `lore` in the dashboard.
+# On: an old anonymous session links Google when it signs in. Same setting on `lore`.
 enable_manual_linking = true
 # Passwords shorter than this value will be rejected as weak. Minimum 6, recommended 8 or more.
 minimum_password_length = 6
@@ -346,7 +347,7 @@ skip_nonce_check = false
 # If enabled, it will allow the user to successfully authenticate when the provider does not return an email address.
 email_optional = false
 
-# Google sign-in ("Keep my days"). Off locally: `supabase start` must work without Google
+# Google sign-in (the only way in). Off locally: `supabase start` must work without Google
 # credentials. To try it on the local stack: a Google OAuth client (type Web) with the redirect URI
 # http://127.0.0.1:54321/auth/v1/callback, both values in the shell that runs `supabase start`, and enabled = true here
 # (not committed). Unset env() values stay as they are; with enabled = false nothing reads them.

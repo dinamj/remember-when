@@ -5,15 +5,15 @@ people.json ({id: {name, pronouns, color}}) and later out/. The database mirrors
 rewritten from the database after every change, so the pipeline can run on the folder unchanged.
 
 With RELIVE_BACKEND=supabase (store.py) the rows live in Postgres and the files in Supabase Storage (files.py), every
-route but palette and genres needs a login (auth.py), and who may do what is decided in open_day() and only_host():
-- create a day: any login, which becomes the day's host;
+route but palette and genres needs a real login (auth.py: Google; an anonymous one gets 401), and who may do what is decided in open_day() and only_host():
+- create a day: any real login, which becomes the day's host;
 - see a day, its photos, episode, map and files: the host and everyone with a person in the day; the join screen also
   with the invite token (?t=). Anyone else gets the same 404 as for a day that doesn't exist;
 - join (add a person): with the invite token, or as the host; one person per login and day;
 - upload photos: only as your own person (403 otherwise);
 - change the day, build it: only the host (403 otherwise). The invite token is only shown to the host.
 - list "your days" (GET /days): only the caller's own, as host or person;
-- move an anonymous login's days to the caller (POST /me/merge): with that login's token (merge_logins).
+- move an old anonymous login's days to the caller (POST /me/merge): with that login's token (merge_logins).
 No people.json in Storage: the build writes it from the rows (step 3).
 """
 import datetime as dt
@@ -334,8 +334,9 @@ class MergeIn(BaseModel):
 
 @router.post("/me/merge")
 def merge_logins(body: MergeIn, who: Caller = Depends(caller)):
-    """After "Keep my days" found the Google account already in use (another phone, cleared site data): the browser
-    signed in with Google and sends the anonymous login it had before (from_token, its access token). That login's
+    """A browser with an old anonymous login (from before sign-in came first) tried to link Google and found
+    the Google account already in use (another phone, cleared site data): the browser signed in with Google and sends
+    the anonymous login it had before (from_token, its access token). The caller is a real login (auth.caller). That login's
     days move to the caller: its people rows and the days it hosts (store_pg.PgRepo.merge_user, one transaction).
 
     from_token is checked like any login token (auth.verified_claims: signature, expiry, audience, issuer), and must

@@ -203,7 +203,7 @@ export default function Room() {
           </>
         ) : (
           <>
-            <span className="muted" style={{ fontSize: 13, minHeight: 56, display: 'flex', alignItems: 'center' }}>
+            <span className="muted buildnote">
               {watchable ? 'The day is built. You can watch it now.' : "The host starts the build when everyone's in."}
             </span>
             {watchable && (

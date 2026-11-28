@@ -3,8 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { addPerson, ApiError } from '../api.ts'
 import { formatDate, joinNames } from '../format.ts'
 import { clearMe, getMe, isHost, setMe } from '../me.ts'
-import { continueWithGoogle, supabaseMode } from '../session.ts'
-import { useAccount } from '../useAccount.ts'
+import { supabaseMode } from '../session.ts'
 import { useDay, usePalette } from '../useDay.ts'
 import DayMissing from './DayMissing.tsx'
 
@@ -32,8 +31,6 @@ export default function Join() {
   const [consent, setConsent] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const anonymous = useAccount().account?.anonymous ?? false
-  const [googleError, setGoogleError] = useState<string | null>(null)
 
   const preview = useMemo(() => (selfie ? URL.createObjectURL(selfie) : null), [selfie])
   useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview])
@@ -212,16 +209,6 @@ export default function Join() {
           <button className="btn primary big" type="submit" disabled={busy || !name.trim() || !chosen}>
             {busy ? 'Joining…' : 'Join and add my photos'}
           </button>
-          {supa && anonymous && (
-            // optional: with Google, this day is also on the guest's other phones (and an earlier login's days come along)
-            <div className="muted" style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', marginTop: -8 }}>
-              Use the app on more than one phone?
-              <button className="linkbtn" type="button" onClick={async () => setGoogleError(await continueWithGoogle())}>
-                Continue with Google
-              </button>
-            </div>
-          )}
-          {googleError && <div className="error" role="alert">{googleError}</div>}
         </form>
         {art}
       </div>

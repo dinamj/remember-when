@@ -51,6 +51,18 @@ const BADGE: Record<Status, { cls: string; text: string }> = {
   offline: { cls: 'bad', text: 'API offline' },
 }
 
+/** The app's mark: a little plinth with a flag (also on the landing page). */
+export function LoreMark() {
+  return (
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+      <rect x="3" y="12" width="24" height="12" rx="4" fill="#b9d39a" />
+      <rect x="3" y="19" width="24" height="5" rx="2.5" fill="#c9ad85" />
+      <rect x="18" y="4" width="2" height="12" fill="#7a5ce6" />
+      <rect x="14" y="3" width="10" height="7" rx="1.5" fill="#7a5ce6" />
+    </svg>
+  )
+}
+
 export default function TopBar() {
   const { pathname } = useLocation()
   const current = stepFor(pathname)
@@ -60,12 +72,7 @@ export default function TopBar() {
   return (
     <header className="topbar">
       <Link className="brand" to="/" aria-label="Lore, start">
-        <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
-          <rect x="3" y="12" width="24" height="12" rx="4" fill="#b9d39a" />
-          <rect x="3" y="19" width="24" height="5" rx="2.5" fill="#c9ad85" />
-          <rect x="18" y="4" width="2" height="12" fill="#7a5ce6" />
-          <rect x="14" y="3" width="10" height="7" rx="1.5" fill="#7a5ce6" />
-        </svg>
+        <LoreMark />
         Lore <small>working name</small>
       </Link>
       <nav className="crumbs" aria-label="Steps">

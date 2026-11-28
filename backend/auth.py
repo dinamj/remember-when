@@ -1,14 +1,16 @@
 """Who is calling: the Supabase Auth login behind a request (Supabase backend only).
 
-The browser signs in with Supabase (anonymously at first) and sends its access token as `Authorization: Bearer
-<token>`. We verify the token ourselves, the server-side equivalent of supabase-js getClaims():
+The browser signs in with Supabase (Google) and sends its access token as `Authorization: Bearer <token>`. We verify the token ourselves, the server-side equivalent of supabase-js getClaims():
 - Asymmetric keys (ES256/RS256; what new projects and the local CLI stack sign with): the signature against the
   project's public keys (SUPABASE_URL/auth/v1/.well-known/jwks.json, cached by PyJWKClient), plus expiry, audience
   "authenticated" and issuer SUPABASE_URL/auth/v1.
 - A project still on the legacy shared secret (HS256): we don't hold that secret, so Supabase Auth checks the token
   (GET /auth/v1/user), which also catches a signed-out session.
 Only the user id (`sub`) is used, never user_metadata (users can edit that themselves). The one other claim read is
-`is_anonymous`, and only to refuse merging days out of a real account (days.merge_logins).
+`is_anonymous`, and only to refuse: an anonymous login gets 401 on every route that needs a login (sign-in comes first,
+with Google), and days.merge_logins only moves days out of an anonymous login, never a real account.
+Old anonymous sessions (from before sign-in with Google came first) still exist in browsers: the app links Google to them, and until then
+the API treats them as signed out.
 
 In the local backend there are no logins: every request is the same anonymous caller with no user id, and the
 access rules in days.py let it do everything, as before.
@@ -36,24 +38,24 @@ def unauthorized(msg: str) -> HTTPException:
 
 
 def caller(authorization: str | None = Header(None)) -> Caller:
-    """FastAPI dependency: the signed-in caller (Supabase backend), or the local backend's caller without a login."""
+    """FastAPI dependency: the signed-in caller (Supabase backend), or the local backend's caller without a login.
+    Supabase: a real login only. An anonymous one is refused like no login at all (the app shows its sign-in page);
+    so is a token without the claim, rather than guessing (Auth always sets it)."""
     if not store.supabase():
         return Caller(None)
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise unauthorized("Sign in first: this needs a login.")
-    return Caller(verify(token.strip()))
+    claims = verified_claims(token.strip())
+    if claims.get("is_anonymous") is not False:
+        raise unauthorized("Sign in with Google first.")
+    return Caller(str(claims["sub"]))
 
 
 def jwks_client(url: str) -> jwt.PyJWKClient:
     if url not in _jwks:
         _jwks[url] = jwt.PyJWKClient(f"{url}/auth/v1/.well-known/jwks.json", cache_keys=True, lifespan=600, timeout=10)
     return _jwks[url]
-
-
-def verify(token: str) -> str:
-    """The user id of a valid Supabase access token; HTTPException 401 otherwise (503 if Auth can't be reached)."""
-    return str(verified_claims(token)["sub"])
 
 
 def verified_claims(token: str) -> dict:

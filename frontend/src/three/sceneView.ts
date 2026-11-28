@@ -4,6 +4,8 @@
 //
 // It sizes to its container (a ResizeObserver) instead of the window, the palette
 // mode and auto-orbit are set by the owner (the page's buttons live in React), and dispose() frees everything.
+// The loop pauses while the tab is hidden or the container is off screen. `ambient` makes a background diorama
+// (the landing page): no controls, cheaper drawing for phones.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -16,7 +18,12 @@ export interface SceneViewOptions {
   palette?: PaletteMode;
   /** called when auto-orbit turns on or off (the button, or reduced motion turning it off) */
   onOrbitChange?: (on: boolean) => void;
+  /** a background diorama that only turns: no drag or zoom (touches scroll the page), pixel ratio at most 1.5,
+   *  30 frames a second, shadows drawn once (light and scene stand still, only the camera moves) */
+  ambient?: boolean;
 }
+
+const AMBIENT_FRAME_MS = 1000 / 30;
 
 // three.js resources a mesh can hold, for dispose()
 const TEXTURE_KEYS = ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'] as const;
@@ -43,10 +50,18 @@ export class SceneView {
   private idleTimer = 0;
   private t = 0;
   private disposed = false;
+  private readonly ambient: boolean;
+  private readonly maxPixelRatio: number;
+  private readonly intersection: IntersectionObserver;
+  private inView = true;
+  private running = false;
+  private lastFrame = -Infinity;
 
   constructor(container: HTMLElement, layout: SceneLayout, opts: SceneViewOptions = {}) {
     this.container = container;
     this.onOrbitChange = opts.onOrbitChange;
+    this.ambient = !!opts.ambient;
+    this.maxPixelRatio = this.ambient ? 1.5 : 2;
     this.reducedMotion = this.reduceMQ.matches;
     const VENUE: Venue = layout.venue && typeof layout.venue === 'object' ? layout.venue : { kind: layout.venue || 'venue', indoor: true, ground: 'floor' };
     const INDOOR = VENUE.indoor !== false;
@@ -56,7 +71,7 @@ export class SceneView {
 
     /* ---------------------------------------------------------------- setup */
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxPixelRatio));
     renderer.setSize(w, h);
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -64,6 +79,10 @@ export class SceneView {
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (this.ambient) {
+      renderer.shadowMap.autoUpdate = false;   // drawn on the first frame, then kept
+      renderer.shadowMap.needsUpdate = true;
+    }
     this.renderer = renderer;
 
     this.labelsEl = document.createElement('div');
@@ -110,7 +129,8 @@ export class SceneView {
     this.camera = camera;
     const target = new THREE.Vector3(0, 0.4, 0);
     {
-      const dist = fitDistance(aspect, camera.fov, R);
+      // ambient: a step further back, so the whole plinth stays in a tall panel while it turns
+      const dist = fitDistance(aspect, camera.fov, R) * (this.ambient ? 1.15 : 1);
       const polar = 0.92, az = -0.38;   // ~37 deg elevation, from behind the audience, a little to the left
       camera.position.set(
         target.x + dist * Math.sin(polar) * Math.sin(az),
@@ -132,6 +152,12 @@ export class SceneView {
     controls.maxPolarAngle = 1.3;
     controls.autoRotateSpeed = 0.55;   // ~110 s per full orbit
     controls.update();
+    if (this.ambient) {
+      // auto-rotate still runs in update(); only the pointer and wheel handling is off, and touches scroll the page
+      controls.enabled = false;
+      renderer.domElement.style.touchAction = 'auto';
+      renderer.domElement.style.pointerEvents = 'none';
+    }
     this.controls = controls;
 
     /* ---------------------------------------------------- auto-orbit logic */
@@ -147,7 +173,14 @@ export class SceneView {
     this.resizeObserver.observe(container);
 
     /* ----------------------------------------------------------------- loop */
-    renderer.setAnimationLoop(this.frame);
+    // only while it can be seen: the tab is visible and the container is on screen
+    document.addEventListener('visibilitychange', this.updateRunning);
+    this.intersection = new IntersectionObserver((entries) => {
+      this.inView = entries.some((e) => e.isIntersecting);
+      this.updateRunning();
+    });
+    this.intersection.observe(container);
+    this.updateRunning();
   }
 
   /** Auto-orbit on or off (the page's orbit button). */
@@ -172,6 +205,8 @@ export class SceneView {
     if (this.disposed) return;
     this.disposed = true;
     this.renderer.setAnimationLoop(null);
+    document.removeEventListener('visibilitychange', this.updateRunning);
+    this.intersection.disconnect();
     clearTimeout(this.idleTimer);
     this.resizeObserver.disconnect();
     this.reduceMQ.removeEventListener('change', this.onMotionPref);
@@ -214,6 +249,14 @@ export class SceneView {
     return { w: Math.max(1, this.container.clientWidth), h: Math.max(1, this.container.clientHeight) };
   }
 
+  private updateRunning = () => {
+    const run = !this.disposed && !document.hidden && this.inView;
+    if (run === this.running) return;
+    this.running = run;
+    if (run) this.clock.getDelta();   // don't count the paused time as one long step
+    this.renderer.setAnimationLoop(run ? this.frame : null);
+  };
+
   private onControlsStart = () => {
     clearTimeout(this.idleTimer);
     this.controls.autoRotate = false;
@@ -236,12 +279,21 @@ export class SceneView {
     this.camera.aspect = aspect;
     this.camera.fov = fovFor(aspect);
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxPixelRatio));
     this.renderer.setSize(w, h);
     this.labelRenderer.setSize(w, h);
+    if (!this.running) this.draw();   // paused off screen: still show the new size when it comes back
   }
 
-  private frame = () => {
+  private frame = (time: number) => {
+    if (this.ambient) {
+      if (time - this.lastFrame < AMBIENT_FRAME_MS - 2) return;   // 30 fps is plenty for a slow turn
+      this.lastFrame = time;
+    }
+    this.draw();
+  };
+
+  private draw() {
     const { camera, built, reducedMotion } = this;
     const dt = Math.min(this.clock.getDelta(), 0.1);
     if (!reducedMotion) this.t += dt;
@@ -252,7 +304,7 @@ export class SceneView {
     this.controls.update(dt);
     this.renderer.render(this.scene, camera);
     this.labelRenderer.render(this.scene, camera);
-  };
+  }
 }
 
 /* ------------------------------------------------------------ camera fit */

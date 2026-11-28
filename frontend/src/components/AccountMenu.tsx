@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { initials } from '../format.ts'
-import { clearNotice, continueWithGoogle, signOutToAnonymous } from '../session.ts'
+import { clearNotice, signedIn, signOut } from '../session.ts'
 import { useAccount } from '../useAccount.ts'
 
-/** Top bar, Supabase backend only: "Keep my days" for an anonymous login (link Google), or the Google account with
- *  "Sign out". Small on purpose: the app is not about accounts. */
+/** Top bar, Supabase backend only: the Google account's initials, a card with name, email and "Sign out", and once a
+ *  notice after coming back from Google. Small on purpose: the app is not about accounts. Signing in happens on the
+ *  landing page (screens/Landing.tsx). */
 export default function AccountMenu() {
   const { account, notice } = useAccount()
   const navigate = useNavigate()
@@ -35,63 +36,35 @@ export default function AccountMenu() {
     }
   }, [shown, close])
 
-  if (!account) return null
-
-  async function onGoogle() {
-    setBusy(true)
-    setError(null)
-    clearNotice()
-    const err = await continueWithGoogle()   // on success the browser leaves for Google
-    if (err) {
-      setError(err)
-      setBusy(false)
-    }
-  }
+  if (!account || !signedIn(account)) return null
 
   async function onSignOut() {
     setBusy(true)
     setError(null)
-    const err = await signOutToAnonymous()
+    const err = await signOut()   // the landing page follows: the app shows it without a Google session
     setBusy(false)
     if (err) return setError(err)
     setOpen(false)
-    navigate('/')
+    navigate('/')   // signing in again starts at Home, not at the day that was open
   }
 
   const label = account.name ?? account.email ?? 'Google account'
   return (
     <div className="acct" ref={box}>
-      {account.anonymous ? (
-        <button className="acct-btn" type="button" aria-expanded={shown} onClick={() => (shown ? close() : setOpen(true))}>
-          Keep <span className="long">my </span>days
-        </button>
-      ) : (
-        <button className="acct-avatar" type="button" aria-expanded={shown} aria-label={`Signed in as ${label}`} title={label} onClick={() => (shown ? close() : setOpen(true))}>
-          {initials(label) || 'G'}
-        </button>
-      )}
+      <button className="acct-avatar" type="button" aria-expanded={shown} aria-label={`Signed in as ${label}`} title={label} onClick={() => (shown ? close() : setOpen(true))}>
+        {initials(label) || 'G'}
+      </button>
       {shown && (
-        <div className="acct-card card" role="dialog" aria-label={account.anonymous ? 'Keep my days' : 'Your account'}>
+        <div className="acct-card card" role="dialog" aria-label="Your account">
           {notice && <p className="acct-notice">{notice}</p>}
-          {account.anonymous ? (
-            <>
-              <p>Sign in with Google to find your days on another phone.</p>
-              <button className="btn primary" type="button" onClick={onGoogle} disabled={busy}>
-                {busy ? 'Opening Google…' : 'Continue with Google'}
-              </button>
-            </>
-          ) : (
-            <>
-              <p>
-                {account.name && <b>{account.name}</b>}
-                {account.name && account.email && <br />}
-                {account.email && <span className="muted">{account.email}</span>}
-              </p>
-              <button className="btn" type="button" onClick={onSignOut} disabled={busy}>
-                {busy ? 'Signing out…' : 'Sign out'}
-              </button>
-            </>
-          )}
+          <p>
+            {account.name && <b>{account.name}</b>}
+            {account.name && account.email && <br />}
+            {account.email && <span className="muted">{account.email}</span>}
+          </p>
+          <button className="btn" type="button" onClick={onSignOut} disabled={busy}>
+            {busy ? 'Signing out…' : 'Sign out'}
+          </button>
           {error && <div className="error" role="alert">{error}</div>}
         </div>
       )}

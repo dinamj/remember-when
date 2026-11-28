@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Route, Routes } from 'react-router-dom'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import './App.css'
 import TopBar from './components/TopBar.tsx'
 import Build from './screens/Build.tsx'
@@ -7,12 +7,14 @@ import Create from './screens/Create.tsx'
 import DevMap from './dev/DevMap.tsx'
 import DevScene from './dev/DevScene.tsx'
 import Join from './screens/Join.tsx'
+import Landing from './screens/Landing.tsx'
 import NotFound from './screens/NotFound.tsx'
 import Player from './screens/Player.tsx'
 import Room from './screens/Room.tsx'
-import { startSession } from './session.ts'
+import { signedIn, startSession, supabaseMode } from './session.ts'
+import { useAccount } from './useAccount.ts'
 
-/** The backend's config and, on Supabase, the anonymous login, before any screen calls the API. */
+/** The backend's config and, on Supabase, the stored login (and a return from Google), before any screen calls the API. */
 function useStart(): { ready: boolean; error: string | null; retry: () => void } {
   const [state, setState] = useState<{ ready: boolean; error: string | null }>({ ready: false, error: null })
   const run = useCallback(() => {
@@ -27,6 +29,11 @@ function useStart(): { ready: boolean; error: string | null; retry: () => void }
 
 export default function App() {
   const start = useStart()
+  const { account } = useAccount()
+  const { pathname } = useLocation()
+  // Supabase: sign-in comes first, on every URL; an old anonymous session counts as signed out (session.ts). The dev
+  // pages stay open (suggestion, Claude): they call no API, and the local stack has no Google to sign in with.
+  if (start.ready && supabaseMode() && !signedIn(account) && !pathname.startsWith('/dev/')) return <Landing />
   return (
     <div className="app">
       <TopBar />

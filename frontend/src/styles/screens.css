@@ -41,6 +41,8 @@
 .teaser { background: var(--ink); color: #f6f3ee; border-radius: 18px; padding: 16px 18px; display: flex; gap: 14px; align-items: flex-start; }
 .teaser .who { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #c9bcf7; margin-bottom: 4px; }
 .buildbar { position: sticky; bottom: 0; margin-top: 22px; background: rgba(244,241,235,0.92); backdrop-filter: blur(8px); border-top: 1px solid var(--line); padding: 14px 0; display: flex; align-items: center; gap: 16px; justify-content: flex-end; flex-wrap: wrap; }
+/* as tall as the big button next to it, so the line sits level with it */
+.buildnote { font-size: 13px; min-height: 56px; display: flex; align-items: center; }
 
 /* narrator style (genre) picker */
 .genres { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
@@ -106,8 +108,13 @@
   .drop { flex-wrap: wrap; padding: 16px; gap: 12px; }
   .drop .btn { width: 100%; }
   .thumbs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .buildbar { justify-content: stretch; gap: 10px; }
+  /* Phone: the bar stacks (line, then full-width buttons), so keep it short and opaque. See-through with a blur, the
+     cards scrolling under it showed as a grey smear. A short fade above the bar softens
+     what scrolls under it; at the end of the page it only covers the empty gap (margin-top). */
+  .buildbar { justify-content: stretch; gap: 10px; padding: 10px 0 14px; margin-top: 28px; background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; border-top: 0; }
+  .buildbar::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 24px; background: linear-gradient(to bottom, transparent, var(--bg)); pointer-events: none; }
   .buildbar .btn { flex: 1 1 100%; }
+  .buildbar .buildnote { min-height: 0; }
   .build { padding: 20px 16px; }
   .build .card { padding: 20px; }
   .steps li { grid-template-columns: 28px minmax(0, 1fr); }
