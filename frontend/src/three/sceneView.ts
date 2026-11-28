@@ -5,13 +5,15 @@
 // It sizes to its container (a ResizeObserver) instead of the window, the palette
 // mode and auto-orbit are set by the owner (the page's buttons live in React), and dispose() frees everything.
 // The loop pauses while the tab is hidden or the container is off screen. `ambient` makes a background diorama
-// (the landing page): no controls, cheaper drawing for phones.
+// (the landing page): no controls, cheaper drawing for phones. `lite` is the cheaper drawing with the controls on
+// (the Build screen's example to play with).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { createSceneKit, type BuiltScene, type SceneKit, type SceneLayout, type Venue } from './sceneKit.ts';
 import type { PaletteMode } from './scenePalettes.ts';
+import { attachWheelZoom } from './wheelZoom.ts';
 
 export interface SceneViewOptions {
   /** colour mode right after the build */
@@ -21,6 +23,12 @@ export interface SceneViewOptions {
   /** a background diorama that only turns: no drag or zoom (touches scroll the page), pixel ratio at most 1.5,
    *  30 frames a second, shadows drawn once (light and scene stand still, only the camera moves) */
   ambient?: boolean;
+  /** cheaper drawing with drag and zoom kept: pixel ratio at most 1.5, shadows drawn once (only the camera moves).
+   *  `ambient` implies it. */
+  lite?: boolean;
+  /** outdoor light of the late afternoon: a lower, warmer sun from the side and a warmer sky fill (the Build
+   *  screen's example). Indoor places ignore it. */
+  lateDay?: boolean;
 }
 
 const AMBIENT_FRAME_MS = 1000 / 30;
@@ -29,6 +37,7 @@ const AMBIENT_FRAME_MS = 1000 / 30;
 const TEXTURE_KEYS = ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'] as const;
 
 export class SceneView {
+  private removeWheelZoom?: () => void;
   readonly kit: SceneKit;
   readonly built: BuiltScene;
   readonly venue: Venue;
@@ -61,7 +70,8 @@ export class SceneView {
     this.container = container;
     this.onOrbitChange = opts.onOrbitChange;
     this.ambient = !!opts.ambient;
-    this.maxPixelRatio = this.ambient ? 1.5 : 2;
+    const lite = this.ambient || !!opts.lite;
+    this.maxPixelRatio = lite ? 1.5 : 2;
     this.reducedMotion = this.reduceMQ.matches;
     const VENUE: Venue = layout.venue && typeof layout.venue === 'object' ? layout.venue : { kind: layout.venue || 'venue', indoor: true, ground: 'floor' };
     const INDOOR = VENUE.indoor !== false;
@@ -79,7 +89,7 @@ export class SceneView {
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    if (this.ambient) {
+    if (lite) {
       renderer.shadowMap.autoUpdate = false;   // drawn on the first frame, then kept
       renderer.shadowMap.needsUpdate = true;
     }
@@ -108,11 +118,16 @@ export class SceneView {
     // Fixed indoor light: a soft key light from high up in front of the stage, a hemisphere fill,
     // the room environment for reflections, and a gentle warm spot on the stage.
     const R = Math.max(...layout.plinth.size) / 2 + 1;   // radius of the model, for shadows and camera
-    const hemi = INDOOR ? new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 0.8) : new THREE.HemisphereLight(0xdfeeff, 0x9a8f78, 0.9);
+    const late = !INDOOR && !!opts.lateDay;
+    // late day: the player's golden-hour colours (player/engine/lights.ts: sun #ffa860-ish, sky fill #ffe0c4)
+    const hemi = INDOOR ? new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 0.8)
+      : late ? new THREE.HemisphereLight(0xffe0c4, 0x9a7f66, 0.8) : new THREE.HemisphereLight(0xdfeeff, 0x9a8f78, 0.9);
     scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(INDOOR ? 0xfff6ea : 0xfff0dc, INDOOR ? 2.6 : 2.9);
-    key.position.set(INDOOR ? -9 : -14, 22, INDOOR ? 15 : 10);
+    const key = new THREE.DirectionalLight(INDOOR ? 0xfff6ea : late ? 0xffb874 : 0xfff0dc, INDOOR ? 2.6 : late ? 2.7 : 2.9);
+    // late day: the sun low in the west, so shadows run long across the plinth
+    if (late) key.position.set(-17, 14, 7);
+    else key.position.set(INDOOR ? -9 : -14, 22, INDOOR ? 15 : 10);
     key.target.position.set(0, 0, 0);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -145,13 +160,14 @@ export class SceneView {
     controls.dampingFactor = 0.06;
     controls.enablePan = false;
     controls.rotateSpeed = 0.7;
-    controls.zoomSpeed = 0.8;
     controls.minDistance = 7;
     controls.maxDistance = 80;
     controls.minPolarAngle = 0.2;
     controls.maxPolarAngle = 1.3;
     controls.autoRotateSpeed = 0.55;   // ~110 s per full orbit
     controls.update();
+    // wheel and trackpad zoom of our own (three/wheelZoom.ts: OrbitControls' was far too slow on a trackpad)
+    if (!this.ambient) this.removeWheelZoom = attachWheelZoom(controls, camera, renderer.domElement);
     if (this.ambient) {
       // auto-rotate still runs in update(); only the pointer and wheel handling is off, and touches scroll the page
       controls.enabled = false;
@@ -205,6 +221,7 @@ export class SceneView {
     if (this.disposed) return;
     this.disposed = true;
     this.renderer.setAnimationLoop(null);
+    this.removeWheelZoom?.();
     document.removeEventListener('visibilitychange', this.updateRunning);
     this.intersection.disconnect();
     clearTimeout(this.idleTimer);

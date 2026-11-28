@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { health } from '../api.ts'
 import AccountMenu from './AccountMenu.tsx'
 
 const STEPS = [
@@ -27,33 +25,6 @@ function stepFor(pathname: string): StepKey | null {
   return null
 }
 
-type Status = 'checking' | 'ok' | 'db' | 'offline'
-
-function useApiHealth(intervalMs = 10_000): Status {
-  const [status, setStatus] = useState<Status>('checking')
-  useEffect(() => {
-    let alive = true
-    const check = () =>
-      health()
-        .then((h) => alive && setStatus(h.ok && h.db === 'ok' ? 'ok' : 'db'))
-        .catch(() => alive && setStatus('offline'))
-    check()
-    const id = window.setInterval(check, intervalMs)
-    return () => {
-      alive = false
-      window.clearInterval(id)
-    }
-  }, [intervalMs])
-  return status
-}
-
-const BADGE: Record<Status, { cls: string; text: string }> = {
-  checking: { cls: '', text: 'API …' },
-  ok: { cls: 'ok', text: 'API ok' },
-  db: { cls: 'bad', text: 'API db error' },
-  offline: { cls: 'bad', text: 'API offline' },
-}
-
 /** The app's mark: a little plinth with a flag (also on the landing page). */
 export function LoreMark() {
   return (
@@ -71,7 +42,6 @@ export default function TopBar() {
   const current = stepFor(pathname)
   const currentIndex = STEPS.findIndex((s) => s.key === current)
   const dayId = pathname.match(/^\/d\/([^/]+)/)?.[1] ?? null
-  const badge = BADGE[useApiHealth()]
 
   return (
     <header className="topbar">
@@ -103,9 +73,6 @@ export default function TopBar() {
         </Link>
       )}
       <span className="spacer" />
-      <span className={`health ${badge.cls}`} role="status" title="Checks /api/health every 10 s">
-        {badge.text}
-      </span>
       <AccountMenu />
     </header>
   )

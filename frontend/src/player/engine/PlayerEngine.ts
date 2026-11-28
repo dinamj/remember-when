@@ -20,6 +20,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createSceneKit, type SceneKit } from '../../three/sceneKit.ts';
+import { attachWheelZoom } from '../../three/wheelZoom.ts';
 import { isTravelling, personWhere, type EpisodeModel, type PPhoto, type PPole } from '../episode.ts';
 import { RULES } from '../rules.ts';
 import { clamp, ease, reduceMotion } from '../util.ts';
@@ -101,6 +102,7 @@ export class PlayerEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
+  private readonly removeWheelZoom: () => void;
   private readonly kit: SceneKit;
   private readonly mk = new MeshKit();
   private readonly texLoader = new THREE.TextureLoader();
@@ -152,6 +154,8 @@ export class PlayerEngine {
     controls.enableDamping = true; controls.dampingFactor = 0.08; controls.maxPolarAngle = 1.42; controls.minDistance = 3; controls.maxDistance = 90;
     controls.addEventListener('start', this.onControlsStart);
     this.controls = controls;
+    // wheel and trackpad zoom of our own (three/wheelZoom.ts: OrbitControls' was far too slow on a trackpad)
+    this.removeWheelZoom = attachWheelZoom(controls, camera, canvas);
 
     // our prop and figure catalog, one kit per engine so dispose() can free its materials
     this.kit = createSceneKit();
@@ -659,6 +663,7 @@ export class PlayerEngine {
     this.renderer.setAnimationLoop(null);
     if (this.tween) { const r = this.tween.res; this.tween = null; r(); }
     this.resizeObserver.disconnect();
+    this.removeWheelZoom();
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('click', this.onClick);
     this.controls.removeEventListener('start', this.onControlsStart);

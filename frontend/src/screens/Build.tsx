@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, getBuild, getGenres, startBuild, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
 import { plural } from '../format.ts'
+import lake from '../dev/examples/berlin-lake.json'
 import { amHost as callerIsHost } from '../me.ts'
+import type { SceneLayout } from '../three/sceneKit.ts'
+import { SceneView } from '../three/sceneView.ts'
 import { useDay } from '../useDay.ts'
 import DayMissing from './DayMissing.tsx'
 
@@ -26,7 +29,9 @@ const DONE_LINE = 'Script finished. I am very proud of it.'
 const ERROR_LINE = 'I have lost my place. This is not part of the show.'
 
 /** 3 Build: start the build of the day's genre, then its live progress per step.
- *  No prices here, nor anywhere in the UI: the server log prints each build's estimate. */
+ *  No prices here, nor anywhere in the UI: the server log prints each build's estimate.
+ *  Desktop: an example diorama to play with on the left, the card with the steps on the right. Phone:
+ *  the card first, the diorama under it. */
 export default function Build() {
   const dayId = useParams().dayId ?? ''
   const navigate = useNavigate()
@@ -101,6 +106,7 @@ export default function Build() {
   if (!shown) {
     return (
       <section className="build">
+        <ExampleDiorama />
         <div className="card">
           <div className="eyebrow">{amHost ? 'Ready to build' : 'Waiting for the host'}</div>
           <h1 style={{ fontSize: 32 }}>{day.name}</h1>
@@ -146,15 +152,17 @@ export default function Build() {
 
   return (
     <section className="build">
+      <ExampleDiorama />
       <div className="card">
         <div className="eyebrow">{done ? 'Your day is ready' : failed ? 'The build stopped' : 'Building your day'}</div>
         <h1 style={{ fontSize: 32 }}>{day.name}</h1>
         <ol className="steps">
-          {shown.steps.map((s) => (
-            <li key={s.key} className={stepClass(s)}>
+          {stages(shown.steps).map((st) => (
+            <li key={st.label} className={stepClass(st)}>
               <span className="ic" aria-hidden="true" />
-              <span>{s.label}</span>
-              <span className="res">{s.detail}</span>
+              <span className="txt">
+                <span className="name">{st.label}</span>
+              </span>
             </li>
           ))}
         </ol>
@@ -202,8 +210,53 @@ export default function Build() {
   )
 }
 
-function stepClass(s: BuildStep): string | undefined {
-  return { pending: undefined, running: 'doing', done: 'done', error: 'error', skipped: 'skipped' }[s.status]
+function stepClass(s: { status: BuildStep['status'] }): string | undefined {
+  return { pending: undefined, running: 'doing', done: 'done', error: 'error', skipped: 'done' }[s.status]
+}
+
+/** What the user sees of the build (the pipeline's 11 steps and their details are for developers):
+ *  four stages in the pipeline's order, each done, running or waiting. The API still reports every step. */
+const STAGES: { label: string; keys: BuildStepKey[] }[] = [
+  { label: 'Finding where you went', keys: ['places', 'names', 'route', 'map'] },
+  { label: 'Looking at your photos', keys: ['sortout', 'faces', 'describe'] },
+  { label: 'Rebuilding the places', keys: ['venue'] },
+  { label: 'Writing the story', keys: ['script', 'awards', 'export'] },
+]
+
+function stages(steps: BuildStep[]): { label: string; status: BuildStep['status'] }[] {
+  return STAGES.map(({ label, keys }) => {
+    const mine = steps.filter((s) => keys.includes(s.key))
+    const st = mine.map((s) => s.status)
+    const finished = (x: BuildStep['status']) => x === 'done' || x === 'skipped'
+    const status: BuildStep['status'] = st.includes('error') ? 'error'
+      : mine.length > 0 && st.every(finished) ? 'done'
+      : st.includes('running') || (st.some(finished) && st.includes('pending')) ? 'running'
+      : 'pending'
+    return { label, status }
+  })
+}
+
+/** The lake of the Berlin test day (the grill by the water, as on the landing page) to turn and zoom while the build
+ *  runs. Without its photo markers; the name tags are hidden in CSS. Light like the landing page's: pixel ratio at most
+ *  1.5, shadows drawn once, paused while hidden or off screen (SceneView). */
+const EXAMPLE: SceneLayout = { ...(lake as unknown as SceneLayout), photos: [] }
+
+function ExampleDiorama() {
+  const stage = useRef<HTMLDivElement>(null)
+
+  // one view per mount, freed on unmount (StrictMode mounts twice)
+  useEffect(() => {
+    const view = new SceneView(stage.current!, EXAMPLE, { lite: true, lateDay: true })
+    // touches: a vertical swipe still scrolls the page (phones), a sideways drag turns, two fingers zoom
+    const canvas = stage.current!.querySelector('canvas')
+    if (canvas) canvas.style.touchAction = 'pan-y'
+    return () => view.dispose()
+  }, [])
+
+  return (
+    <div className="build-stage" ref={stage}>
+    </div>
+  )
 }
 
 function Narrator({ line }: { line: string }) {
