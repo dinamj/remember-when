@@ -11,6 +11,7 @@ Storage is plain HTTP to Supabase's Storage API with the secret key (httpx, alre
 (upload, download, HEAD, sign, delete/list), so no extra client library and no version to keep in step with it.
 """
 import os
+from contextlib import contextmanager
 
 import httpx
 
@@ -68,10 +69,27 @@ class SupabaseFiles:
         """(bucket, key) of a day-relative path."""
         if not safe_rel(rel) or not safe_rel(day_id):
             raise ValueError(f"not a path inside the day: {rel!r}")
-        return ("builds" if rel.startswith("out/") else "photos"), f"{day_id}/{rel}"
+        return ("builds" if rel == "out" or rel.startswith("out/") else "photos"), f"{day_id}/{rel}"
 
-    def _http(self) -> httpx.Client:
-        return httpx.Client(timeout=30, headers=self.headers)
+    @contextmanager
+    def _http(self):
+        """A client for one call, or the shared one inside session()."""
+        if getattr(self, "_shared", None) is not None:
+            yield self._shared
+            return
+        with httpx.Client(timeout=30, headers=self.headers) as http:
+            yield http
+
+    @contextmanager
+    def session(self):
+        """One connection pool for many calls (also from worker threads: httpx.Client is thread-safe), e.g. copying a
+        whole day."""
+        with httpx.Client(timeout=60, headers=self.headers, limits=httpx.Limits(max_connections=16)) as http:
+            self._shared = http
+            try:
+                yield self
+            finally:
+                self._shared = None
 
     def create_day(self, day_id: str) -> None:
         pass   # buckets have no folders to make
@@ -136,23 +154,39 @@ class SupabaseFiles:
             for bucket, keys in by_bucket.items():
                 http.request("DELETE", f"{self.base}/object/{bucket}", json={"prefixes": keys}).raise_for_status()
 
+    def _keys(self, http: httpx.Client, bucket: str, prefix: str) -> dict[str, dict]:
+        """Every object under prefix in the bucket, recursively: {key: its metadata (eTag, size, mimetype, ...)}."""
+        found, folders = {}, [prefix]
+        while folders:
+            folder, offset = folders.pop(), 0
+            while True:
+                r = http.post(f"{self.base}/object/list/{bucket}", json={"prefix": folder, "limit": 1000, "offset": offset})
+                r.raise_for_status()
+                items = r.json()
+                for item in items:
+                    key = f"{folder}/{item['name']}"
+                    if item.get("id"):
+                        found[key] = item.get("metadata") or {}
+                    else:
+                        folders.append(key)
+                if len(items) < 1000:
+                    break
+                offset += len(items)
+        return found
+
+    def list(self, day_id: str, folder: str) -> dict[str, dict]:
+        """The day's files under a day-relative folder ("out", "photos"), recursively: {day-relative path: metadata}.
+        metadata["eTag"] is the file's MD5 in quotes (for files uploaded in one piece, as ours are)."""
+        bucket, key = self.where(day_id, folder)
+        with self._http() as http:
+            return {k[len(day_id) + 1:]: meta for k, meta in self._keys(http, bucket, key).items()}
+
     def delete_day(self, day_id: str) -> None:
         """Every file of the day in both buckets (tests and tools)."""
         if not safe_rel(day_id):
             raise ValueError(day_id)
         with self._http() as http:
             for bucket in ("photos", "builds"):
-                keys, folders = [], [day_id]
-                while folders:
-                    prefix, offset = folders.pop(), 0
-                    while True:
-                        r = http.post(f"{self.base}/object/list/{bucket}", json={"prefix": prefix, "limit": 1000, "offset": offset})
-                        r.raise_for_status()
-                        items = r.json()
-                        for item in items:
-                            (keys if item.get("id") else folders).append(f"{prefix}/{item['name']}")
-                        if len(items) < 1000:
-                            break
-                        offset += len(items)
+                keys = list(self._keys(http, bucket, day_id))
                 for i in range(0, len(keys), 500):
                     http.request("DELETE", f"{self.base}/object/{bucket}", json={"prefixes": keys[i:i + 500]}).raise_for_status()

@@ -12,9 +12,18 @@ ever wrong the build stops with an error instead of spending money. A paid build
 button sends it; the UI never shows prices), so no other caller spends by accident. Every build start prints its
 estimate to the server log, the only place the app's costs show.
 
-Supabase backend (store.py): only the host may ask for an estimate or build, and both answer 501 until the build job
-downloads and uploads the day folder. The progress, episode and map routes work:
-the episode and map come from the builds bucket (<day>/out/...), with signed URLs for the photos.
+Supabase backend (store.py): only the host may ask for an estimate or build. Both download
+the day into a temporary folder first (dayfolder.Workdir: photos, selfies, people.json from the rows, out/ from the
+builds bucket), so the estimate and the paid-call guard work exactly as on a local day folder. The build job then
+uploads the out/ files the build added or changed (also after a failed build: results already paid for stay cached)
+and deletes the folder. The episode and map come from the builds bucket, with signed URLs for the photos.
+
+Interrupted jobs: a job that is queued or running when its server stops would block the day for good (at most one
+active job per day). Local backend: one server, so recover() at startup marks them as errors. Supabase backend:
+several API instances may share the database, so a job counts as interrupted only when its updated_at is older than
+STALE_SECONDS. A running instance bumps updated_at every HEARTBEAT_SECONDS while its job waits or runs (progress saves
+bump it too), so only a job whose instance is gone gets that old. Checked at startup and whenever a day's build is
+started or polled.
 """
 import contextlib
 import json
@@ -30,7 +39,8 @@ from pydantic import BaseModel
 import files as storage
 import store
 from auth import Caller, caller
-from days import GENRES, not_on_supabase, only_host, open_day
+from dayfolder import Workdir
+from days import GENRES, only_host, open_day
 from services import build, gemini
 from services.build import STEPS
 
@@ -41,12 +51,19 @@ router = APIRouter()
 _run_lock = threading.Lock()
 _start_lock = threading.Lock()
 
+# Supabase backend: 30 s heartbeats, and 5 minutes without one counts as interrupted. Ten missed heartbeats in a row
+# (a database blip, a slow link to the hosted project) don't fail a live build; a crashed instance's job frees its day
+# within 5 minutes. Much shorter would risk failing a live build; much longer leaves the Build screen stuck.
+HEARTBEAT_SECONDS = 30
+STALE_SECONDS = 300
+
 
 # ------------------------------------------------------------------ estimate
-def estimate(day_id: str, genre: str) -> dict:
-    """What a build would cost, from the cache files on disk (services.build.estimate). No model call, no network."""
+def estimate(folder, genre: str) -> dict:
+    """What a build would cost, from the cache files in the day folder (services.build.estimate). No model call, no
+    network."""
     try:
-        est = build.estimate(store.day_dir(day_id), [genre])
+        est = build.estimate(folder, [genre])
     except build.NoPhotos as exc:
         raise HTTPException(422, str(exc))
     return {"genre": genre, **est}
@@ -82,10 +99,13 @@ def save(job_id: str, progress: dict, status: str | None = None, error: str | No
         r.update_job(job_id, progress, status=status, error=error)
 
 
-def recover() -> None:
-    """On startup: a job that was queued or running when the server stopped will never finish."""
+def recover(day_id: str | None = None) -> None:
+    """Mark jobs that will never finish as errors ("interrupted"). Local backend, at startup: every queued or running
+    job (one server, and it just started). Supabase backend: only jobs without a heartbeat for STALE_SECONDS, of one
+    day or all; jobs other instances are running stay as they are."""
+    supa = store.supabase()
     with store.repo() as r, r.tx():
-        for job in r.active_jobs():
+        for job in (r.stale_jobs(STALE_SECONDS, day_id) if supa else r.active_jobs()):
             progress = job["progress"]
             for s in progress.get("steps", []):
                 if s["status"] == "running":
@@ -93,10 +113,35 @@ def recover() -> None:
             r.update_job(job["id"], progress, status="error", error="interrupted")
 
 
+@contextlib.contextmanager
+def heartbeat(job_id: str):
+    """Supabase backend: bump the job's updated_at every HEARTBEAT_SECONDS while the block runs (see recover)."""
+    if not store.supabase():
+        yield
+        return
+    stop = threading.Event()
+
+    def beat():
+        while not stop.wait(HEARTBEAT_SECONDS):
+            try:
+                with store.repo() as r:
+                    r.touch_job(job_id)
+            except Exception as exc:   # a missed beat is fine; STALE_SECONDS allows for several
+                print(f"[build] heartbeat of job {job_id} failed: {exc}", flush=True)
+
+    t = threading.Thread(target=beat, name=f"heartbeat-{job_id}", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+
+
 # ------------------------------------------------------------------ the job
-def run_job(job_id: str, day_id: str, genre: str, blocked: bool) -> None:
-    """The build, in a background thread. blocked: run inside gemini.paid_calls_blocked() (a free build)."""
-    folder = store.day_dir(day_id)
+def run_job(job_id: str, day_id: str, genre: str, blocked: bool, work: Workdir | None = None) -> None:
+    """The build, in a background thread. blocked: run inside gemini.paid_calls_blocked() (a free build). work: the
+    day's folder (dayfolder.Workdir), which this job then owns and closes; by default it is opened here (Supabase: the
+    download)."""
     progress = new_progress(genre, blocked)
     by_key = {s["key"]: s for s in progress["steps"]}
 
@@ -114,28 +159,41 @@ def run_job(job_id: str, day_id: str, genre: str, blocked: bool) -> None:
             s["detail"] = f"{s['detail']}: {info['failed'][0]}"
         save(job_id, progress)
 
-    with _run_lock:
-        t0 = time.time()
-        save(job_id, progress, status="running")
-        try:
-            with gemini.paid_calls_blocked() if blocked else contextlib.nullcontext():
-                build.build(folder, genre, on_step=on_step)
+    try:
+        with heartbeat(job_id), _run_lock:
+            t0 = time.time()
+            save(job_id, progress, status="running")
+            error = None
+            try:
+                if work is None:
+                    work = Workdir(day_id)
+                with gemini.paid_calls_blocked() if blocked else contextlib.nullcontext():
+                    build.build(work.path, genre, on_step=on_step)
+            except Exception as exc:  # report it on the Build screen; the traceback goes to the server log
+                traceback.print_exc()
+                error = str(exc) or type(exc).__name__
+                if isinstance(exc, gemini.PaidCallBlocked):   # the estimate said all cached, but a step wanted a model call
+                    print(f"[build {day_id}] stopped before a paid call: {error}. Nothing was spent.", flush=True)
+                    error = f"Stopped before an unexpected model call: {error}. Try again."
+            try:
+                # Supabase: upload what the build changed in out/, after a failure too (results already paid for)
+                saved = work.save() if work is not None else None
+                if saved and (saved["uploaded"] or saved["deleted"]):
+                    print(f"[build {day_id}] job {job_id}: uploaded {len(saved['uploaded'])} out/ files, "
+                          f"deleted {len(saved['deleted'])}", flush=True)
+            except Exception as exc:
+                traceback.print_exc()
+                error = error or f"Couldn't save the build's results: {exc}"
             for s in progress["steps"]:
-                if s["status"] == "pending":
+                if error is None and s["status"] == "pending":
                     s["status"] = "skipped"
-            progress["seconds"] = round(time.time() - t0, 1)
-            save(job_id, progress, status="done")
-        except Exception as exc:  # report it on the Build screen; the traceback goes to the server log
-            traceback.print_exc()
-            for s in progress["steps"]:
-                if s["status"] == "running":
+                if error is not None and s["status"] == "running":
                     s["status"] = "error"
             progress["seconds"] = round(time.time() - t0, 1)
-            msg = str(exc) or type(exc).__name__
-            if isinstance(exc, gemini.PaidCallBlocked):   # the estimate said all cached, but a step wanted a model call
-                print(f"[build {day_id}] stopped before a paid call: {msg}. Nothing was spent.", flush=True)
-                msg = f"Stopped before an unexpected model call: {msg}. Try again."
-            save(job_id, progress, status="error", error=msg)
+            save(job_id, progress, status="error" if error else "done", error=error)
+    finally:
+        if work is not None:
+            work.close()
 
 
 # ------------------------------------------------------------------ routes
@@ -162,33 +220,48 @@ def host_day(day_id: str, who: Caller, what: str) -> dict:
 @router.post("/days/{day_id}/build/estimate")
 def build_estimate(day_id: str, who: Caller = Depends(caller)):
     day = host_day(day_id, who, "build the day")
-    if store.supabase():
-        raise not_on_supabase("Building")
-    return estimate(day_id, checked_genre(day))
+    with Workdir(day_id) as work:   # Supabase: a download of the day, deleted afterwards
+        return estimate(work.path, checked_genre(day))
+
+
+def refuse_if_building(r, day_id: str) -> None:
+    last = r.latest_job(day_id)
+    if last is not None and last["status"] in ("queued", "running"):
+        raise HTTPException(409, {"message": "This day is already being built.", "job": job_out(last)})
 
 
 @router.post("/days/{day_id}/build", status_code=202)
 def start_build(day_id: str, body: BuildIn | None = None, who: Caller = Depends(caller)):
     body = body or BuildIn()
     day = host_day(day_id, who, "build the day")
-    if store.supabase():
-        raise not_on_supabase("Building")
     genre = checked_genre(day)
-    with _start_lock, store.repo() as r:
-        last = r.latest_job(day_id)
-        if last is not None and last["status"] in ("queued", "running"):
-            raise HTTPException(409, {"message": "This day is already being built.", "job": job_out(last)})
-        est = estimate(day_id, genre)
-        if est["total"] > 0 and not body.confirm_paid:
-            raise HTTPException(409, {"message": f"This build calls Gemini and costs about ${est['total']:.2f}. "
-                                                 "Confirm to build.", "estimate": est})
-        job_id = secrets.token_hex(6)
-        blocked = est["total"] == 0
-        log_estimate(day_id, job_id, est)
-        with r.tx():
-            r.insert_job(job_id, day_id, new_progress(genre, blocked))
-        row = r.job(job_id)
-    threading.Thread(target=run_job, args=(job_id, day_id, genre, blocked), name=f"build-{day_id}", daemon=True).start()
+    if store.supabase():
+        recover(day_id)   # a job whose instance is gone doesn't block the day
+        with store.repo() as r:
+            refuse_if_building(r, day_id)   # before the download
+    work = Workdir(day_id)   # Supabase: download the day; the job owns the folder from here on
+    try:
+        with _start_lock, store.repo() as r:
+            refuse_if_building(r, day_id)
+            est = estimate(work.path, genre)
+            if est["total"] > 0 and not body.confirm_paid:
+                raise HTTPException(409, {"message": f"This build calls Gemini and costs about ${est['total']:.2f}. "
+                                                     "Confirm to build.", "estimate": est})
+            job_id = secrets.token_hex(6)
+            blocked = est["total"] == 0
+            try:
+                with r.tx():
+                    r.insert_job(job_id, day_id, new_progress(genre, blocked))
+            except store.Conflict:   # Postgres: another instance started a build of this day at the same moment
+                refuse_if_building(r, day_id)
+                raise HTTPException(409, {"message": "This day is already being built."})
+            log_estimate(day_id, job_id, est)
+            row = r.job(job_id)
+        threading.Thread(target=run_job, args=(job_id, day_id, genre, blocked, work), name=f"build-{day_id}",
+                         daemon=True).start()
+    except BaseException:
+        work.close()
+        raise
     return job_out(row)
 
 
@@ -196,6 +269,9 @@ def start_build(day_id: str, body: BuildIn | None = None, who: Caller = Depends(
 def build_progress(day_id: str, who: Caller = Depends(caller)):
     with store.repo() as r:
         open_day(r, day_id, who)
+    if store.supabase():
+        recover(day_id)   # so the Build screen shows a job whose instance is gone as interrupted
+    with store.repo() as r:
         row = r.latest_job(day_id)
     return None if row is None else job_out(row)   # null, not 404: the build screen polls this before the first build
 

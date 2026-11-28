@@ -19,8 +19,7 @@ VERSION = "0.1"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     store.init()
-    if not store.supabase():   # Supabase: builds come in step 3, and with them recovering their jobs
-        jobs.recover()
+    jobs.recover()   # Supabase: only jobs without a heartbeat for a while (another instance may run the others)
     yield
 
 

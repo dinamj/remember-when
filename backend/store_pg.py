@@ -202,6 +202,17 @@ class PgRepo:
     def active_jobs(self) -> list[dict]:
         return [self._job(r) for r in self._all("SELECT * FROM jobs WHERE status IN ('queued', 'running')")]
 
+    def stale_jobs(self, seconds: int, day_id: str | None = None) -> list[dict]:
+        """Queued or running jobs whose updated_at is older than seconds (no heartbeat: their API instance is gone;
+        jobs.recover), locked until the transaction ends. Postgres only: the local backend has one server."""
+        sql = ("SELECT * FROM jobs WHERE status IN ('queued', 'running') AND updated_at < now() - %s * interval '1 second'"
+               + (" AND day_id = %s" if day_id else "") + " FOR UPDATE SKIP LOCKED")
+        return [self._job(r) for r in self._all(sql, (seconds, day_id) if day_id else (seconds,))]
+
+    def touch_job(self, job_id: str) -> None:
+        """The heartbeat of a job this instance is running (jobs.heartbeat)."""
+        self.conn.execute("UPDATE jobs SET updated_at = now() WHERE id = %s AND status IN ('queued', 'running')", (job_id,))
+
     def insert_job(self, job_id: str, day_id: str, progress: dict) -> None:
         self.conn.execute("INSERT INTO jobs (id, day_id, kind, status, progress) VALUES (%s, %s, 'build', 'queued', %s)",
                           (job_id, day_id, Jsonb(progress)))

@@ -10,6 +10,8 @@
     .venv/bin/python backend/cli.py eval testdata/berlin-day                     # compare with manifest.json
     .venv/bin/python backend/cli.py build testdata/berlin-day --genre nature     # what the app's Build button runs
     .venv/bin/python backend/cli.py estimate testdata/berlin-day --genre nature  # what a build would cost
+    .venv/bin/python backend/cli.py pull <day id> /tmp/day                      # a Supabase day into a local folder
+    .venv/bin/python backend/cli.py push /tmp/day <day id>                      # its new or changed out/ files back
 
 Every command calls the same service functions as the app's build job (services/), with the same cache in <day>/out/.
 
@@ -17,8 +19,13 @@ Money: paid Gemini calls are blocked by default. Every command runs inside gemin
 cache entry stops the command with an error instead of spending money. Commands that may call Gemini (run-day, script,
 awards, build) take --allow-paid: the CLI then prints the cost estimate and asks for "y" before it calls anything
 (--yes skips the question). With an estimate of $0.00 it runs blocked anyway.
+
+pull and push copy a day between the Supabase backend and a local folder, e.g. for a paid build from the terminal
+(pull, build --allow-paid, push). They read DATABASE_URL, SUPABASE_URL and SUPABASE_SECRET_KEY from the environment.
 """
 import argparse
+import json
+import os
 import pathlib
 import sys
 
@@ -164,6 +171,102 @@ def cmd_estimate(a):
     return 0
 
 
+# ------------------------------------------------------------------ Supabase days
+def supabase_env():
+    """Point store.py at the Supabase backend, with the settings from the environment."""
+    os.environ["RELIVE_BACKEND"] = "supabase"
+    import store_pg
+
+    store_pg.check_config()
+
+
+def cmd_pull(a):
+    """A Supabase day into a new folder in the pipeline's layout (dayfolder.pull)."""
+    import dayfolder
+    import store
+
+    supabase_env()
+    with store.repo() as r:
+        day = r.day(a.day_id)
+    if day is None:
+        print(f"No day with id {a.day_id!r}.", file=sys.stderr)
+        return 1
+    try:
+        pulled = dayfolder.pull(a.day_id, a.folder)
+    except (ValueError, FileNotFoundError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    (a.folder / dayfolder.PULLED).write_text(json.dumps({"day": a.day_id, "out": pulled}, indent=1) + "\n")
+    n = sum(1 for _ in (a.folder / "photos").glob("*/*"))
+    print(f"{a.folder}: {day['name']!r} ({a.day_id}), genre {day['genre']}: {n} photos, {len(pulled)} out/ files")
+    print(f"Next: cli.py estimate {a.folder} --genre {day['genre']}, then build, then cli.py push {a.folder} {a.day_id}")
+    return 0
+
+
+def cmd_push(a):
+    """The folder's new or changed out/ files to a Supabase day, and the photos it doesn't have yet."""
+    import dayfolder
+    import days
+    import files
+    import jobs
+    import store
+
+    supabase_env()
+    mark_file = a.folder / dayfolder.PULLED
+    mark = json.loads(mark_file.read_text()) if mark_file.is_file() else None
+    if mark and mark.get("day") != a.day_id:
+        print(f"{a.folder} was pulled from day {mark.get('day')!r}, not {a.day_id!r}. Nothing was pushed.", file=sys.stderr)
+        return 1
+    jobs.recover(a.day_id)
+    with store.repo() as r:
+        day = r.day(a.day_id)
+        if day is None:
+            print(f"No day with id {a.day_id!r}.", file=sys.stderr)
+            return 1
+        last = r.latest_job(a.day_id)
+        if last is not None and last["status"] in ("queued", "running"):
+            print("The app is building this day right now. Push when it's done.", file=sys.stderr)
+            return 1
+        people = {p["id"] for p in r.people(a.day_id)}
+        known = {p["file"] for p in r.photos(a.day_id)}
+    fs = files.SupabaseFiles()
+
+    # photos the day doesn't have yet (as stored in the folder), with their rows and 640 px copies
+    added, skipped = [], []
+    for path in sorted((a.folder / "photos").glob("*/*")):
+        rel = path.relative_to(a.folder).as_posix()
+        pid = path.parent.name
+        if path.suffix.lower() not in (".jpg", ".jpeg") or rel in known:
+            continue
+        if pid not in people:
+            skipped.append(f"{rel} (no person {pid!r} in the day)")
+            continue
+        data = path.read_bytes()
+        with days._lock, store.repo() as r:
+            if days.free_supabase_name(r, a.day_id, pid, path.name, data, data) != path.name:
+                skipped.append(f"{rel} (already in the day, or its name is taken)")
+                continue
+            fs.put(a.day_id, rel, data)
+            thumb = days.small_copy(data, files.THUMB_W)
+            if thumb:
+                fs.put(a.day_id, files.thumb_rel(rel), thumb)
+            with r.tx():
+                days.insert_photo(r, a.day_id, pid, path.name, data)
+        added.append(rel)
+
+    # out/: compared with what Storage has now (its MD5s); deleted remotely only what was pulled and is gone here
+    remote = {rel: dayfolder.etag_md5(meta) for rel, meta in fs.list(a.day_id, "out").items()}
+    deletable = {rel: h for rel, h in (mark or {}).get("out", {}).items() if remote.get(rel) == h}
+    res = dayfolder.push_out(a.day_id, a.folder, remote, deletable)
+    if mark is not None:   # what Storage has now, for the next push's deletions
+        mark["out"] = dayfolder.out_files(a.folder)
+        mark_file.write_text(json.dumps(mark, indent=1) + "\n")
+    print(f"{a.day_id}: {len(added)} photos added, {len(res['uploaded'])} out/ files uploaded, {len(res['deleted'])} deleted")
+    for line in skipped:
+        print("  skipped:", line)
+    return 0
+
+
 # ------------------------------------------------------------------ arguments
 def parser():
     ap = argparse.ArgumentParser(prog="cli.py", description="The photo pipeline on a day folder. Paid Gemini calls are blocked unless --allow-paid.")
@@ -200,13 +303,23 @@ def parser():
     p.add_argument("--genre", default="nature", choices=list(GENRES))
     p = add("estimate", cmd_estimate, "what a build would cost, from the cache files (no calls)")
     p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
+
+    p = sub.add_parser("pull", help="a Supabase day into a new local folder: photos, selfies, people.json, out/")
+    p.add_argument("day_id", help="the day's id")
+    p.add_argument("folder", type=pathlib.Path, help="a new or empty folder")
+    p.set_defaults(fn=cmd_pull)
+    p = sub.add_parser("push", help="a folder's new or changed out/ files (and photos the day lacks) to a Supabase day")
+    p.add_argument("folder", type=pathlib.Path, help="the day folder, usually one made by pull")
+    p.add_argument("day_id", help="the day's id")
+    p.set_defaults(fn=cmd_push)
     return ap
 
 
 def main(argv=None):
     a = parser().parse_args(argv)
-    if not a.day.is_dir():
-        print(f"No day folder at {a.day}", file=sys.stderr)
+    folder = a.folder if a.cmd == "push" else getattr(a, "day", None)
+    if folder is not None and not folder.is_dir():
+        print(f"No day folder at {folder}", file=sys.stderr)
         return 1
     try:
         return a.fn(a) or 0

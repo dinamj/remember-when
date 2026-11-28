@@ -232,9 +232,9 @@ def test_only_the_host_changes_or_builds(api, users, supa):
 
     r = api.patch(base, json={"name": "Picnic", "genre": "sports"}, headers=h(host))
     assert r.status_code == 200 and (r.json()["name"], r.json()["genre"]) == ("Picnic", "sports")
-    # the host gets as far as the build, which isn't on Supabase yet (step 3); nothing was queued
-    assert api.post(base + "/build/estimate", headers=h(host)).status_code == 501
-    assert api.post(base + "/build", json={"confirm_paid": True}, headers=h(host)).status_code == 501
+    # the host gets as far as the estimate, which needs photos; nothing was queued
+    assert api.post(base + "/build/estimate", headers=h(host)).status_code == 422
+    assert api.post(base + "/build", json={"confirm_paid": True}, headers=h(host)).status_code == 422
     assert db(supa, "SELECT count(*) FROM jobs WHERE day_id = %s", (day["id"],))[0][0] == 0
 
 
@@ -344,3 +344,153 @@ def test_duplicate_photo_by_sha256(api, users, supa):
     assert [(i, s) for i, s in rows] == [(i, hashlib.sha256(fs.read(day["id"], f"photos/{i}")).hexdigest()) for i, _ in rows]
     assert [i for i, _ in rows] == ["ben/a-2.jpg", "ben/a.jpg"]
     assert not fs.exists(day["id"], "photos/ben/b.jpg") and not fs.exists(day["id"], "photos/mia/c.jpg")
+
+
+# ------------------------------------------------------------------ the build (step 3)
+def import_berlin(c, host) -> dict:
+    """The Berlin import on Supabase, with its ceremony cached (conftest.ceremony_or_stand_in, through a pull and push
+    if testdata lacks it)."""
+    from conftest import ceremony_or_stand_in
+    from dayfolder import Workdir
+    from services import awards, gemini
+
+    r = c.post("/api/days/import/berlin", headers=h(host))
+    assert r.status_code == 201, r.text
+    day = r.json()
+    with gemini.paid_calls_blocked():
+        cached = awards.inputs(BERLIN, "nature")["file"].exists()
+    if not cached:
+        with Workdir(day["id"]) as w:
+            if ceremony_or_stand_in(w.path):
+                w.save()
+    return day
+
+
+def wait_for(c, day, user, timeout=180):
+    import time
+
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        job = c.get(f"/api/days/{day['id']}/build", headers=h(user)).json()
+        if job["status"] in ("done", "error"):
+            return job
+        time.sleep(0.2)
+    raise AssertionError("the build didn't finish")
+
+
+def add_job(supa, day_id, status, age_seconds=0, running_step=None) -> str:
+    """A job row as another API instance would leave it, last updated age_seconds ago."""
+    import secrets
+
+    import jobs
+
+    job_id = secrets.token_hex(6)
+    progress = jobs.new_progress("nature", True)
+    if running_step is not None:
+        progress["steps"][running_step]["status"] = "running"
+    db(supa, "INSERT INTO jobs (id, day_id, status, progress, updated_at) VALUES (%s, %s, %s, %s::jsonb, "
+             "now() - %s * interval '1 second') RETURNING id", (job_id, day_id, status, json.dumps(progress), age_seconds))
+    return job_id
+
+
+def no_work_left():
+    import store
+
+    work = store.data_dir() / "work"
+    return not work.exists() or not any(work.iterdir())
+
+
+needs_berlin_cache = pytest.mark.skipif(not (BERLIN / "out" / "day.json").is_file(), reason="testdata/berlin-day/out missing")
+
+
+@needs_berlin_cache
+def test_cached_build_of_berlin_on_supabase(api, users, supa, no_network):
+    """The imported Berlin day builds for $0.00 with Gemini blocked, from a download of the day, and the build
+    uploads nothing: every out/ file in Storage is the testdata file, untouched (same MD5 and time)."""
+    import dayfolder
+    import files
+
+    host = users["host"]
+    day = import_berlin(api, host)
+    assert day["host_person"] == "mia" and day["built"] is True and "warning" not in day
+    people = db(supa, "SELECT id, user_id::text, name, pronouns, color FROM people WHERE day_id = %s ORDER BY seq", (day["id"],))
+    profiles = json.loads((BERLIN / "people.json").read_text())
+    assert [(i, n, p, c) for i, _, n, p, c in people] == [(k, v["name"], v["pronouns"], v["color"]) for k, v in profiles.items()]
+    assert {i: u for i, u, *_ in people} == {"mia": host["id"], "jonas": None, "ben": None, "lea": None}
+    fs = files.SupabaseFiles()
+    stored = fs.list(day["id"], "photos")
+    assert all(dayfolder.etag_md5(stored[f"photos/{p.parent.name}/{p.name}"]) == dayfolder.md5(p.read_bytes())
+               for p in (BERLIN / "photos").glob("*/*.jpg"))   # as stored: the descriptions are keyed by these bytes
+    assert len(fs.list(day["id"], "thumbs")) == len(stored)
+
+    before = fs.list(day["id"], "out")
+    assert {rel: dayfolder.etag_md5(m) for rel, m in before.items()} == dayfolder.out_files(BERLIN)
+
+    est = api.post(f"/api/days/{day['id']}/build/estimate", headers=h(host)).json()
+    assert est["total"] == 0 and all(s["cached"] for s in est["steps"]) and (est["photos"], est["places"]) == (34, 3)
+    r = api.post(f"/api/days/{day['id']}/build", json={}, headers=h(host))
+    assert r.status_code == 202 and r.json()["paid"] is False, r.text
+    job = wait_for(api, day, host)
+    assert job["status"] == "done", job
+    assert [s["status"] for s in job["steps"]] == ["done"] * 11 and job["cost_so_far"] == 0
+    assert {s["key"]: s["detail"] for s in job["steps"]}["describe"] == "25 photos · cached"
+    assert no_network == []
+
+    after = fs.list(day["id"], "out")
+    changed = sorted(rel for rel in before.keys() | after.keys() if before.get(rel) != after.get(rel))
+    # nothing else uploaded or deleted: same eTag, size and time for every file. Only the script review page (for
+    # reading, not a cache) is rewritten for what this build ran, titled with the day folder's name, as locally
+    assert changed == ["out/script/review.html"]
+    assert f"Script review: {day['id']}".encode() in fs.read(day["id"], "out/script/review.html")
+    assert no_work_left()
+    ep = api.get(f"/api/days/{day['id']}/episode", headers=h(host)).json()
+    assert ep["day"]["genre"] == "nature" and len(ep["places"]) == 3 and "token=" in ep["photos"][0]["url"]
+
+
+@needs_berlin_cache
+def test_blocked_build_stops_on_a_cache_miss_on_supabase(api, users, supa, no_network):
+    """If the estimate were wrong, a free build on Supabase errors instead of calling Gemini."""
+    import files
+    import jobs
+
+    host = users["host"]
+    day = import_berlin(api, host)
+    fs = files.SupabaseFiles()
+    ceremony = [rel for rel in fs.list(day["id"], "out/awards/cache") if rel.split("/")[-1].startswith("nature.")]
+    assert ceremony
+    fs.delete(day["id"], ceremony)   # the awards call is now uncached
+    job_id = add_job(supa, day["id"], "queued")
+    jobs.run_job(job_id, day["id"], "nature", blocked=True)   # downloads the day itself
+    job = api.get(f"/api/days/{day['id']}/build", headers=h(host)).json()
+    assert job["status"] == "error" and "Stopped before an unexpected model call" in job["error"]
+    assert {s["key"]: s["status"] for s in job["steps"]}["awards"] == "error"
+    assert no_network == [] and no_work_left()
+
+
+def test_second_build_while_one_runs(api, users, supa):
+    """A day with a queued or running build can't start another (paying twice); nothing is downloaded for it."""
+    host = users["host"]
+    day = make_day(api, host)
+    join(api, day, host, "Mia", "fuchsia", host="true")
+    upload(api, day, host, "mia", ("a.jpg", BEN_PHOTO.read_bytes()))
+    running = add_job(supa, day["id"], "running", running_step=0)
+    r = api.post(f"/api/days/{day['id']}/build", json={"confirm_paid": True}, headers=h(host))
+    assert r.status_code == 409 and r.json()["detail"]["job"]["id"] == running
+    assert db(supa, "SELECT count(*) FROM jobs WHERE day_id = %s", (day["id"],))[0][0] == 1
+    assert no_work_left()
+
+
+def test_stale_job_recovery_spares_fresh_jobs(api, users, supa):
+    """With several API instances, recovery only fails jobs whose instance stopped sending heartbeats."""
+    import jobs
+
+    host = users["host"]
+    fresh_day, stale_day = make_day(api, host, "Fresh"), make_day(api, host, "Stale")
+    fresh = add_job(supa, fresh_day["id"], "running", age_seconds=jobs.HEARTBEAT_SECONDS * 2, running_step=3)
+    stale = add_job(supa, stale_day["id"], "running", age_seconds=jobs.STALE_SECONDS + 60, running_step=3)
+    jobs.recover()
+    rows = dict(db(supa, "SELECT id, status FROM jobs WHERE id IN (%s, %s)", (fresh, stale)))
+    assert rows == {fresh: "running", stale: "error"}
+    got = api.get(f"/api/days/{stale_day['id']}/build", headers=h(host)).json()
+    assert got["error"] == "interrupted" and got["steps"][3]["status"] == "error"
+    assert api.get(f"/api/days/{fresh_day['id']}/build", headers=h(host)).json()["status"] == "running"

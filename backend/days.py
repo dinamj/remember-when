@@ -23,6 +23,7 @@ import shutil
 import string
 import threading
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -224,10 +225,6 @@ def new_day_id(r, name: str) -> str:
         day_id = f"{base}-{''.join(secrets.choice(alphabet) for _ in range(4))}"
         if r.day(day_id) is None and (store.supabase() or not store.day_dir(day_id).exists()):
             return day_id
-
-
-def not_on_supabase(what: str) -> HTTPException:
-    return HTTPException(501, f"{what} isn't on Supabase yet.")
 
 
 # ------------------------------------------------------------------ palette and genres
@@ -551,12 +548,12 @@ def day_file(day_id: str, path: str, w: int | None = None, who: Caller = Depends
 @router.post("/days/import/berlin", status_code=201)
 def import_berlin(who: Caller = Depends(caller)):
     """A copy of testdata/berlin-day as a new day: photos, selfies, people.json and the cached results in out/ (so the
-    build costs nothing). Never raw/ or refs/ (internal reference photos)."""
-    if store.supabase():
-        raise not_on_supabase("The Berlin import")
+    build costs nothing). Never raw/ or refs/ (internal reference photos). Supabase backend: import_berlin_supabase."""
     if not (BERLIN / "photos").is_dir() or not (BERLIN / "people.json").is_file():
         raise HTTPException(500, "testdata/berlin-day is missing its photos or people.json.")
     profiles = json.loads((BERLIN / "people.json").read_text())
+    if store.supabase():
+        return import_berlin_supabase(who, profiles)
     with _lock, store.repo() as r:
         with r.tx():
             day_id = new_day_id(r, "Berlin test day")
@@ -589,3 +586,63 @@ def import_berlin(who: Caller = Depends(caller)):
         if not has_out:
             out["warning"] = "testdata/berlin-day/out is missing, so building this day will make paid calls."
         return out
+
+
+def import_berlin_supabase(who: Caller, profiles: dict) -> dict:
+    """The Berlin import into Postgres and Storage. Photos and selfies go up as stored (no shrinking: the cached
+    descriptions are keyed by the photos' bytes), with 640 px copies for the player, and out/ goes to the builds bucket
+    as it is. The caller becomes the host as in the local backend, where the import makes Mia the host: the day's
+    host_user, and Mia's person is theirs. The other three have no login. The build writes people.json from the rows in
+    the layout of testdata's file (dayfolder.people_json_text), so building the day costs nothing."""
+    import dayfolder
+
+    if not who.user_id:
+        raise HTTPException(401, "Sign in first: this needs a login.")
+    photos = [path for path in sorted((BERLIN / "photos").glob("*/*"))
+              if path.suffix.lower() in (".jpg", ".jpeg") and path.parent.name in profiles]
+    data = {path: path.read_bytes() for path in photos}
+    times = sorted((t for t in (exif_of(b).get("time") for b in data.values()) if t), key=lambda t: t.timestamp())
+    date = times[0].date().isoformat() if times else BERLIN_DATE
+    host = "mia" if "mia" in profiles else next(iter(profiles), None)
+    selfies = {pid: BERLIN / "selfies" / f"{pid}.jpg" for pid in profiles if (BERLIN / "selfies" / f"{pid}.jpg").is_file()}
+    out_dir = BERLIN / "out"
+    has_out = out_dir.is_dir()
+
+    items = []
+    for path, b in data.items():
+        rel = f"photos/{path.parent.name}/{path.name}"
+        items.append((rel, b, "image/jpeg"))
+    for pid, path in selfies.items():
+        items.append((f"selfies/{pid}.jpg", path, "image/jpeg"))
+    if has_out:
+        for rel in dayfolder.out_files(BERLIN):
+            items.append((rel, BERLIN / rel, dayfolder.content_type(rel)))
+
+    with store.repo() as r:
+        day_id = new_day_id(r, "Berlin test day")
+    fs = storage.SupabaseFiles()
+    try:
+        with ThreadPoolExecutor(dayfolder.WORKERS) as ex:   # the 640 px copies (OpenCV lets go of the GIL)
+            thumbs = list(ex.map(lambda path: small_copy(data[path], storage.THUMB_W), photos))
+        items += [(storage.thumb_rel(f"photos/{path.parent.name}/{path.name}"), t, "image/jpeg")
+                  for path, t in zip(photos, thumbs) if t]
+        dayfolder.put_many(fs, day_id, items)
+        with _lock, store.repo() as r:
+            with r.tx():
+                r.insert_day(day_id, "Berlin test day", date, DEFAULT_GENRE, host_user=who.user_id,
+                             invite_token=secrets.token_urlsafe(24))
+                for pid, p in profiles.items():
+                    r.insert_person(day_id, pid, p.get("name") or pid.capitalize(), p.get("pronouns") or None,
+                                    p.get("color"), f"selfies/{pid}.jpg" if pid in selfies else None, True,
+                                    user_id=who.user_id if pid == host else None)
+                for path in photos:
+                    insert_photo(r, day_id, path.parent.name, path.name, data[path])
+                if host:
+                    r.update_day(day_id, host_person=host)
+            out = day_out(r, day_id, Access(r.day(day_id), r.person_of_user(day_id, who.user_id), True))
+    except BaseException:
+        fs.delete_day(day_id)
+        raise
+    if not has_out:
+        out["warning"] = "testdata/berlin-day/out is missing, so building this day will make paid calls."
+    return out
