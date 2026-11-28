@@ -102,7 +102,8 @@ def test_added_photos_dont_get_other_photos_results(berlin, no_network):
         retimed_copy(berlin / src, berlin / new, f"2026:07:18 {t}")
 
     calls = {s["key"]: s["calls"] for s in build.estimate(berlin, [GENRE])["steps"]}
-    assert (calls["describe"], calls["venue"], calls["script"], calls["awards"]) == (2, 0, 1, 1)
+    # describe: the 2 new photos, their possible third round (2) and the day's 11 third rounds (the outfits may change)
+    assert (calls["describe"], calls["venue"], calls["script"], calls["awards"]) == (15, 0, 1, 1)
 
     # the same pictures: give the new files their source's description, then run steps 0-4 with paid calls blocked
     out = berlin / "out"
@@ -175,6 +176,33 @@ def test_outfits_and_rounds():
     assert ([p["id"] for p in first], [p["id"] for p in second]) == (["p1"], ["p2", "p4"])
 
 
+def test_third_round_and_clothes_check():
+    """Round 3: a photo with a face match is asked again with the outfits of the people its first call didn't name,
+    only when that call saw anyone else; decided from the cached file alone (the estimate runs no face matching).
+    The code check keeps the face-matched names and drops a name whose clothes are someone else's outfit, even of a
+    person face matching found there, and a name given to two people."""
+    from services import describe
+    outfits = [("Ben", "leaf", "sand"), ("Jonas", "blue", "denim"), ("Mia", "honey", "sand")]
+    names = ["Ben", "Jonas", "Mia", "Lea"]
+    first = {"data": {"people": [{"name": "Ben"}], "strangers": 2}, "meta": {"cost": 0.0025}}
+    assert run_day.third_round(first, outfits, names) == (outfits[1:], "call")
+    asked = {"data": first["data"], "meta": {"outfits": describe.outfit_text(outfits[1:])}, "first": first}
+    assert run_day.third_round(asked, outfits, names) == (outfits[1:], None)   # cached
+    assert run_day.third_round(asked, outfits[:2], names) == (outfits[1:2], "call")   # Mia's outfit dropped out of the list
+    assert run_day.third_round(asked, outfits[:1], names) == ([], "restore")   # nobody left to ask about: back to round 1, free
+    alone = {"data": {"people": [{"name": "Ben"}], "strangers": 0}, "meta": {}}
+    assert run_day.third_round(alone, outfits, names) == ([], None)   # the first call saw nobody else
+    second = {"data": {"people": [{"name": "Mia", "by": "clothes"}], "strangers": 3}, "meta": {"outfits": "x"}}
+    assert run_day.third_round(second, outfits, names) == ([], None)   # round 2: face matching found nobody here
+
+    q = lambda name, shirt, legs: {"name": name, "shirt": shirt, "legs": legs}
+    data = {"strangers": 1, "people": [q("Ben", "leaf", "sand"), q("Jonas", "blue", "denim"), q("Mia", "leaf", "sand")]}
+    kept = describe.keep_by_clothes(data, outfits, by_face={"Ben"})["people"]
+    assert [(k["name"], k.get("by")) for k in kept] == [("Ben", None), ("Jonas", "clothes")] and data["strangers"] == 2
+    data = {"strangers": 0, "people": [q("Jonas", "blue", "denim"), q("Jonas", "navy", "denim")]}
+    assert describe.keep_by_clothes(data, outfits)["people"] == [] and data["strangers"] == 2
+
+
 @needs_berlin_cache
 def test_estimate_counts_descriptions_made_with_other_outfits(berlin, no_network, monkeypatch):
     """Money: a photo without a face match is described with the day's outfits and records them; when the outfits
@@ -202,10 +230,11 @@ def test_estimate_counts_descriptions_made_with_other_outfits(berlin, no_network
     calls = lambda: {s["key"]: s["calls"] for s in build.estimate(berlin, [GENRE])["steps"]}
     assert (calls()["describe"], calls()["venue"], calls()["script"], calls()["awards"]) == (1, 0, 1, 1)
 
-    # a photo still to describe may change the outfits: every description with a record counts then
+    # a photo still to describe may change the outfits: every description with a record counts then (2), the photo
+    # itself (1), its possible third round (1) and every third round already made (10 of the day's 11; the moved one is the 11th)
     moved = run_day.describe_file(out, matched)
     moved.rename(moved.with_suffix(".moved"))
-    assert calls()["describe"] == 3
+    assert calls()["describe"] == 14
     moved.with_suffix(".moved").rename(moved)
 
     # the build makes exactly that call, with the outfits; the code keeps only a clear match

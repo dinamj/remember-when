@@ -63,6 +63,10 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
       is a hash of the file. Sort out (blur, bursts) runs here too, on the photos themselves. A description that records
       the outfit list it was made with (the second round, run_day.needs_describe) is due again when the day's list
       (run_day.cached_outfits) differs; while any photo is still to describe, every such description counts.
+      The third round (run_day.third_round, decided from the cached file alone, like the run) counts a call per photo
+      it is due for; while any photo is still to describe, every photo it could be due for, and one more call per
+      photo still to describe (it may need one). Never too few, sometimes too many. A restore (free) still makes day.json
+      change, so the script and awards count then.
     - venue: out/venue/<venue.cache_key>.json per site (places from photos.group_places; revisits share a site), keyed
       by the photos sent, the names and the map lookup (out/places-osm.json; a place not looked up yet is uncached).
     - script: script.cache_file, keyed by the day text from day.json and the layouts; awards: awards.cache_file, keyed
@@ -97,15 +101,25 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
         p["id"] = f"p{i + 1:02d}"
     people = run_day.people_of(folder)[0]
     describe_todo = [p for p in pics if p["analyze"] and run_day.needs_describe(out, p, redo=redo)]
+    # the third round (run_day.third_round): a photo described now may be asked again (with two people or more)
+    third_calls, restores = len(describe_todo) if len(people) > 1 else 0, 0
     if redo != "describe":
         # the second round redoes a description made with another outfit list than the day's (run_day.needs_describe).
         # Which round a photo is in needs face matching, which the estimate doesn't run: every description that records
         # an outfit list counts as second round (a photo matched since then keeps its description: never too few). With
         # a photo still to describe, the outfits may change: then all of them count.
+        now = None if describe_todo else run_day.cached_outfits(out, pics, people.values())
         recorded = [p for p in pics if p["analyze"] and p not in describe_todo and run_day.outfits_of(out, p) is not None]
-        if recorded:
-            now = None if describe_todo else outfit_text(run_day.cached_outfits(out, pics, people.values()))
-            describe_todo += [p for p in recorded if now is None or run_day.outfits_of(out, p) != now]
+        describe_todo += [p for p in recorded if now is None or run_day.outfits_of(out, p) != outfit_text(now)]
+        # the third round decides from the cached file alone, as the run does. With the outfits still open, as if every
+        # person had one (any photo it could ask again counts), else exactly the photos it is due for.
+        maybe = [(n, "?", "?") for n in people.values()]
+        for p in pics:
+            c = run_day.load_describe(out, p) if p["analyze"] and p not in describe_todo else None
+            if c:
+                _, act = run_day.third_round(c, maybe if now is None else now, people.values())
+                third_calls += act == "call"
+                restores += act == "restore"
     described = {p["key"] for p in pics if p["analyze"] or run_day.describe_file(out, p).exists()}   # after describe
     osm = placenames.cached(places, out / "places-osm.json")
     sites = list(dict.fromkeys(pl["site"] for pl in places))
@@ -122,7 +136,7 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
             then = json.loads((out / "day-inputs.json").read_text())["key"]
         except (OSError, ValueError, KeyError):
             then = None
-        day_now = not describe_todo and not venue_todo and then == run_day.inputs_key(folder, pics, described, venue_keys)
+        day_now = not describe_todo and not third_calls and not restores and not venue_todo and then == run_day.inputs_key(folder, pics, described, venue_keys)
     # background facts (Tavily): a search still to make changes the day text, so the script and awards count as calls
     warnings, facts_todo = [], 0
     if "facts" in steps:
@@ -151,7 +165,7 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
                     trips_todo.append(g); trips_unwritten[g] = n or 0
             else:
                 trips_todo.append(g)
-    todo = {"describe": (len(describe_todo), COST_DESCRIBE_PHOTO), "venue": (len(venue_todo), COST_VENUE_PLACE),
+    todo = {"describe": (len(describe_todo) + third_calls, COST_DESCRIBE_PHOTO), "venue": (len(venue_todo), COST_VENUE_PLACE),
             "facts": (facts_todo, facts.COST_SEARCH),
             "script": (len(script_todo), COST_SCRIPT), "awards": (len(awards_todo), COST_AWARDS),
             "trips": (len(trips_todo), COST_TRIPS)}

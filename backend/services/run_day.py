@@ -4,10 +4,11 @@
     .venv/bin/python backend/cli.py run-day testdata/berlin-day --redo venue    # rerun from a step: describe, venue
 
 Steps: 0 places (EXIF), their name candidates (OpenStreetMap), the routes and the map, 1 sort out (blur, bursts), 2 faces, 3 describe (Gemini Flash per photo,
-in two rounds: the photos with a face match, then the others with the day's outfits, describe_rounds), 4 venue (Gemini Neon per place, with where each person was in each photo).
+in rounds: the photos with a face match, then with the day's outfits the others and those where the first call saw
+more people than face matching found, describe_rounds and third_round), 4 venue (Gemini Neon per place, with where each person was in each photo).
 
 Paid results are cached by their input, never by photo or place id (those follow time order and shift when photos are
-added): out/describe/<photo key>.json (a round-2 one also records the outfit list it was made with, outfits_of),
+added): out/describe/<photo key>.json (a round-2 or round-3 one also records the outfit list it was made with, outfits_of, third_round),
 out/venue/<venue.cache_key>.json. out/day-inputs.json records what day.json and
 the layouts were made from (inputs_key), so the estimate can tell whether the script's input would change.
 """
@@ -95,22 +96,53 @@ def day_outfits(descs, names):
     return [w for w in worn if same[w[1:]] == 1]
 
 
+def load_describe(out, photo):
+    """The cached describe file of a photo ({data, meta} and, after a third round, first), or None."""
+    f = describe_file(out, photo)
+    return json.loads(f.read_text()) if f.exists() else None
+
+
+def first_round(c):
+    """The first call's description in a cached describe file: the file itself, or what the third round kept of it."""
+    return c.get("first") or c
+
+
 def cached_outfits(out, photos, names):
-    """day_outfits from the cached descriptions of the photos the describe step looks at (analyze), in photo order.
-    The run calls it after the first round, the estimate on the cache as it is: the same list when nothing is missing."""
-    return day_outfits([json.loads(describe_file(out, p).read_text())["data"] for p in photos
-                        if p["analyze"] and describe_file(out, p).exists()], names)
+    """day_outfits from the cached descriptions of the photos the describe step looks at (analyze), in photo order; for
+    a photo the third round asked again, its first call's description. The run calls it after the first round, the
+    estimate on the cache as it is: the same list when nothing is missing."""
+    return day_outfits([first_round(c)["data"] for p in photos if p["analyze"] and (c := load_describe(out, p))], names)
 
 
 def outfits_of(out, photo):
-    """The outfit list (describe.outfit_text, '' for none) a cached description was made with: recorded by the second
-    round. None for the first round's and for those made before naming by clothes, which stay valid."""
-    return json.loads(describe_file(out, photo).read_text())["meta"].get("outfits")
+    """The outfit list (describe.outfit_text, '' for none) a cached second-round description was made with. None for
+    the first and third rounds' and for those made before naming by clothes, which stay valid."""
+    c = json.loads(describe_file(out, photo).read_text())
+    return None if "first" in c else c["meta"].get("outfits")
+
+
+def third_round(c, outfits, names):
+    """The third describe round for a photo with a face match ("any time someone wasn't identified, we
+    should consult the clothes"): asked again with the outfits of the group members its first call didn't name, when
+    that call saw anyone else (strangers). Decided from the cached file c alone, so the estimate (no face matching) and
+    the run agree. outfits: the day's (day_outfits); names: the group's names.
+    Returns (the outfits for the call, what to do): "call" (no third-round call yet, or one with another list),
+    "restore" (one was made, but none is due now: back to the first call's description, free) or None."""
+    if "first" not in c and "outfits" in c["meta"]:
+        return [], None   # a second-round description: face matching found nobody here
+    d = first_round(c)["data"]
+    named = {q["name"] for q in d.get("people", [])} & set(names)
+    own = [o for o in outfits if o[0] not in named] if named and d.get("strangers") else []
+    made = c["meta"].get("outfits") if "first" in c else None
+    if own:
+        return own, None if made == outfit_text(own) else "call"
+    return [], "restore" if "first" in c else None
 
 
 def needs_describe(out, photo, outfits=None, redo=None):
-    """Whether the describe step calls Gemini for this photo: no cached description (or redo), or for the second round
-    (outfits: today's outfit_text) one made with another outfit list. Old descriptions without a record stay valid."""
+    """Whether the describe step calls Gemini for this photo in the first or second round: no cached description (or
+    redo), or for the second round (outfits: today's outfit_text) one made with another outfit list. Old descriptions
+    without a record stay valid. The third round is third_round."""
     if redo == "describe" or not describe_file(out, photo).exists():
         return True
     if outfits is None:
@@ -349,25 +381,37 @@ def run(day, redo=None, on_step=None):
     print("faces matched:", matched)
     step("faces", "done", f"{matched} faces matched")
 
-    # 3: describe (Flash, cached per photo: by the photo file's content, not its id). Two rounds: the photos where face
-    # matching found someone of the group, then the others with the outfits the first round saw (day_outfits). A thread
-    # pool per round; the second waits for the first.
+    # 3: describe (Flash, cached per photo: by the photo file's content, not its id). Round 1: the photos where face
+    # matching found someone of the group. Then with the outfits round 1 saw (day_outfits), in one batch: round 2, the
+    # others; round 3, the round-1 photos whose call saw more people than it could name (third_round). A thread pool
+    # per batch; the second waits for the first.
     first, second = describe_rounds(photos, faces)
+    unmatched = {p["id"] for p in second}
     todo = [p for p in first if needs_describe(out, p, redo=redo)]
     total = len(todo) + sum(needs_describe(out, p, redo=redo) for p in second)   # at least; outfit changes come on top
     step("describe", "running", f"0/{total} photos" if total else "cached", cost=0.0)
     done, failed = 0, []
 
-    def describe_round(batch, outfits=None):
+    def describe_round(batch, outfits=()):
+        """batch: [(photo, the outfits its prompt lists, or None for round 1)]. outfits: the day's, for the code check."""
         nonlocal done
-        text = None if outfits is None else outfit_text(outfits)
 
-        def run_describe(p):
-            data, meta = describe(day, p, faces[p["id"]], people, outfits or ())
-            jdump(describe_file(out, p), {"data": data, "meta": meta if text is None else {**meta, "outfits": text}})
+        def run_describe(p, own):
+            if own is None:   # round 1
+                data, meta = describe(day, p, faces[p["id"]], people)
+                jdump(describe_file(out, p), {"data": data, "meta": meta})
+                return p["id"], meta
+            data, meta = describe(day, p, faces[p["id"]], people, own, check=outfits)
+            meta = {**meta, "outfits": outfit_text(own)}
+            if p["id"] in unmatched:
+                jdump(describe_file(out, p), {"data": data, "meta": meta})
+            else:   # round 3: keeps the first call's description, and uses the new one only if it named someone more
+                was = first_round(load_describe(out, p))
+                more = any(q.get("by") == "clothes" for q in data.get("people", []))
+                jdump(describe_file(out, p), {"data": data if more else was["data"], "meta": meta, "first": was})
             return p["id"], meta
         with concurrent.futures.ThreadPoolExecutor(8) as ex:
-            for f in concurrent.futures.as_completed([ex.submit(run_describe, p) for p in batch]):
+            for f in concurrent.futures.as_completed([ex.submit(run_describe, p, own) for p, own in batch]):
                 try:
                     i, meta = f.result(); report["cost"] += meta["cost"]
                 except Exception as e:
@@ -377,14 +421,22 @@ def run(day, redo=None, on_step=None):
                 done += 1
                 step("describe", "running", f"{done}/{total} photos", cost=report["cost"])
 
-    describe_round(todo)
+    describe_round([(p, None) for p in todo])
     outfits = cached_outfits(out, photos, people.values())
-    todo2 = [p for p in second if needs_describe(out, p, outfit_text(outfits), redo)]
+    todo2 = [(p, outfits) for p in second if needs_describe(out, p, outfit_text(outfits), redo)]
+    for p in first:
+        c = load_describe(out, p)
+        own, act = third_round(c, outfits, people.values()) if c else ([], None)
+        if act == "call":
+            todo2.append((p, own))
+        elif act == "restore":   # free: the first call's description is still in the file
+            jdump(describe_file(out, p), c["first"])
     total = len(todo) + len(todo2)
     if outfits and todo2:
-        print("outfits for the photos without a face match:", outfit_text(outfits))
+        print("outfits:", outfit_text(outfits), f"for {sum(p['id'] in unmatched for p, _ in todo2)} photos without a face match "
+              f"and {sum(p['id'] not in unmatched for p, _ in todo2)} with more people than face matching found")
     describe_round(todo2, outfits)
-    todo += todo2
+    todo += [p for p, _ in todo2]
     n_analyze = len(first) + len(second)
     desc = {p["id"]: json.loads(describe_file(out, p).read_text()) for p in photos if describe_file(out, p).exists()}
     print(f"described {len(todo)} photos now, {len(desc)} in total; Flash cost this run ${report['cost']:.3f}")
