@@ -9,12 +9,13 @@ Both the app (jobs.py) and the CLI (cli.py build / estimate) call these, so they
 import json
 import pathlib
 
-from . import awards, basemap, export, facts, photos, placenames, run_day, script, sortout, trips, venue, voice
+from . import awards, basemap, export, facts, photos, placenames, render, review, run_day, script, sortout, trips, venue, voice
 from .describe import outfit_text
 
 # USD per unit, rough figures measured on the Berlin test day (CLAUDE.md, "Paid API calls"). The one place they live.
 COST_DESCRIBE_PHOTO = 0.0025   # gemini-3.8-flash, one call per photo that goes on to the AI steps
 COST_VENUE_PLACE = 0.11        # gemini-4-neon, one call per site (a revisit shares its first visit's site)
+COST_REVIEW_ROUND = 0.11       # gemini-4-neon, one call per review round; at most review.ROUNDS per site
 COST_SCRIPT = 0.045            # gemini-4-neon, one call per genre (Flash costs less; counted the same, to be safe)
 COST_AWARDS = 0.04             # gemini-4-neon, one call per genre
 COST_TRIPS = 0.03              # gemini-4-neon, one small call per genre (the trip lines; $0.022-0.033 on the Berlin day)
@@ -30,6 +31,7 @@ STEPS = [
     ("faces", "Matching faces to selfies"),
     ("describe", "Understanding what happened"),
     ("venue", "Rebuilding the places in 3D"),
+    ("review", "Checking the 3D places"),
     ("facts", "Looking up the places"),
     ("script", "Writing the narrator script"),
     ("awards", "Picking the awards"),
@@ -38,7 +40,7 @@ STEPS = [
     ("export", "Putting the episode together"),
 ]
 LABELS = dict(STEPS)
-PAID_STEPS = ("describe", "venue", "facts", "script", "awards", "trips", "voice")
+PAID_STEPS = ("describe", "venue", "review", "facts", "script", "awards", "trips", "voice")
 
 
 class NoPhotos(ValueError):
@@ -69,6 +71,8 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
       change, so the script and awards count then.
     - venue: out/venue/<venue.cache_key>.json per site (places from photos.group_places; revisits share a site), keyed
       by the photos sent, the names and the map lookup (out/places-osm.json; a place not looked up yet is uncached).
+    - review: out/review/<review.cache_key>.json per site, keyed by the venue result it reviews; counts review.ROUNDS
+      calls per uncached site, or none (with a warning) where nothing can render (render.available: Cloud Run).
     - script: script.cache_file, keyed by the day text from day.json and the layouts; awards: awards.cache_file, keyed
       by the award facts and the Neon script's gags. When run-day runs first and would change day.json (anything
       uncached above, or out/day-inputs.json differs from the current inputs), every script and ceremony counts as a
@@ -126,6 +130,19 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
     venue_keys = {s: venue.cache_key(run_day.site_photos(pics, places, s, described), people, osm.get(s)) for s in sites}
     venue_todo = [s for s in sites if redo in ("describe", "venue") or s not in osm
                   or not run_day.venue_file(out, venue_keys[s]).exists()]
+    # the visual review: cached by the venue result it reviews (review.cache_key), so a venue still to make means a
+    # review to make too. Counted as review.ROUNDS calls (the most it makes). None where nothing can render: it skips.
+    review_todo, warnings = 0, []
+    if "review" in steps:
+        no_render = render.available()
+        if no_render:
+            warnings.append(f"no scene renderer here ({no_render}): the 3D places of new venues are not checked")
+        for s in sites:
+            vf = run_day.venue_file(out, venue_keys[s])
+            done = s not in venue_todo and vf.exists() and redo != "review" and review.cache_file(
+                out, review.cache_key(venue_keys[s], json.loads(vf.read_text())["data"])).exists()
+            if not done and not no_render:
+                review_todo += review.ROUNDS
 
     # script and awards read day.json: is it the one run-day would write now?
     runs_day = bool(steps & {"places", "describe", "venue"})
@@ -138,7 +155,7 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
             then = None
         day_now = not describe_todo and not third_calls and not restores and not venue_todo and then == run_day.inputs_key(folder, pics, described, venue_keys)
     # background facts (Tavily): a search still to make changes the day text, so the script and awards count as calls
-    warnings, facts_todo = [], 0
+    facts_todo = 0
     if "facts" in steps:
         if not facts.enabled():
             warnings.append("no TAVILY_API_KEY in .env: the narrator gets no background facts")
@@ -166,6 +183,7 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
             else:
                 trips_todo.append(g)
     todo = {"describe": (len(describe_todo) + third_calls, COST_DESCRIBE_PHOTO), "venue": (len(venue_todo), COST_VENUE_PLACE),
+            "review": (review_todo, COST_REVIEW_ROUND),
             "facts": (facts_todo, facts.COST_SEARCH),
             "script": (len(script_todo), COST_SCRIPT), "awards": (len(awards_todo), COST_AWARDS),
             "trips": (len(trips_todo), COST_TRIPS)}

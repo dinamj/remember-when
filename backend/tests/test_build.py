@@ -55,7 +55,7 @@ def test_estimate_berlin_is_free(client, no_network):
     assert r.status_code == 200, r.text
     est = r.json()
     assert est["total"] == 0 and est["paid"] is False
-    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "map", "sortout", "faces", "describe", "venue", "facts", "script", "awards", "trips", "voice", "export"]
+    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "map", "sortout", "faces", "describe", "venue", "review", "facts", "script", "awards", "trips", "voice", "export"]
     assert all(s["cached"] and s["calls"] == 0 for s in est["steps"])
     assert est["photos"] == 34 and est["places"] == 3 and est["credits"] == 0
     assert est["warnings"] == ["no TAVILY_API_KEY in .env: the narrator gets no background facts",   # tests never see
@@ -97,7 +97,7 @@ def test_cached_build_of_berlin(client, no_network):
     assert r.json()["status"] in ("queued", "running") and r.json()["paid"] is False
     job = wait_for(client, day_id)
     assert job["status"] == "done", job
-    assert [s["status"] for s in job["steps"]] == ["done"] * 14
+    assert [s["status"] for s in job["steps"]] == ["done"] * 15
     assert job["cost_so_far"] == 0 and job["genre"] == "nature"
     assert {s["key"]: s["detail"] for s in job["steps"]}["describe"] == "25 photos · cached"
     assert episode.stat().st_mtime_ns > before

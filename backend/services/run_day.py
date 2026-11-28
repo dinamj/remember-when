@@ -5,7 +5,8 @@
 
 Steps: 0 places (EXIF), their name candidates (OpenStreetMap), the routes and the map, 1 sort out (blur, bursts), 2 faces, 3 describe (Gemini Flash per photo,
 in rounds: the photos with a face match, then with the day's outfits the others and those where the first call saw
-more people than face matching found, describe_rounds and third_round), 4 venue (Gemini Neon per place, with where each person was in each photo).
+more people than face matching found, describe_rounds and third_round), 4 venue (Gemini Neon per place, with where each person was in each photo; then the placement fixes, placement.py),
+4b review (render each place, Gemini Neon patches it, review.py).
 
 Paid results are cached by their input, never by photo or place id (those follow time order and shift when photos are
 added): out/describe/<photo key>.json (a round-2 or round-3 one also records the outfit list it was made with, outfits_of, third_round),
@@ -20,7 +21,7 @@ import json
 import math
 import pathlib
 
-from . import basemap, markers, placement
+from . import basemap, markers, placement, review
 from . import photos as P
 from . import sortout as S
 from .catalog import BUILT
@@ -454,7 +455,7 @@ def run(day, redo=None, on_step=None):
     described = {p["key"] for p in photos if p["id"] in desc}
     sent = {s: site_photos(photos, places, s, described) for s in visits}
     keys = {s: venue_key(sent[s], people, osm.get(s)) for s in visits}
-    venues = {}
+    venues, stored, venue_meta = {}, {}, {}
     step("venue", "running", f"0/{len(visits)} places", cost=0.0)
     def run_venue(site):
         pl = next(q for q in places if q["id"] == site)
@@ -464,11 +465,14 @@ def run(day, redo=None, on_step=None):
         if cached:
             c = json.loads(f.read_text())   # cheap: no API call
             data, meta = remap(c["data"], c["meta"], ids_now)
+            stored[site] = c["data"]
         else:
             data, meta = venue_call(day, pl, [(p, desc[p["id"]]["data"]) for p in sent[site]], pid, faces, people, osm.get(site))
             jdump(f, {"data": data, "meta": {**meta, "photo_keys": ids_now}})
+            stored[site] = json.loads(f.read_text())["data"]   # as stored, the review's key
         jdump(out / f"venue-{site}.json", {"data": data, "meta": meta})
         venues[site] = data
+        venue_meta[site] = meta
         for v in visits[site]:
             jdump(out / f"layout-{v}.json", to_layout(data, v, ctx))
         return site, meta, cached
@@ -517,4 +521,37 @@ def run(day, redo=None, on_step=None):
     print("wrote", out / "day.json")
     step("venue", "done", f"{len(visits)} places · " + (f"{called} built now" if called else "cached")
          + (f" · {len(failed)} failed" if failed else ""), cost=report["cost"] - describe_cost, cached=not called and not failed, failed=failed)
+
+    # 4b: visual review per site (review.py): render the first visit's scene, Neon compares it with the photos and
+    # returns patches, at most 2 rounds; cached by the venue result in out/review/. The patches go on every visit's
+    # layout. Without a renderer (Cloud Run) an uncached review skips; a failed one leaves the layouts as they are.
+    review_cost, reviewed, notes = 0.0, 0, []
+    step("review", "running", f"0/{len(stored)} places", cost=0.0)
+
+    def run_review(site):
+        lay = {v: json.loads((out / f"layout-{v}.json").read_text()) for v in visits[site]}
+        shown = [(i, day / ctx["photos"][i]["file"]) for i in venue_meta[site].get("images", []) if i in ctx["photos"]]
+        rounds, cost, status = review.review(out, review.cache_key(keys[site], stored[site]), lay[visits[site][0]], shown,
+                                             redo=redo in ("describe", "venue", "review"))
+        for v in visits[site]:
+            for line in review.apply_rounds(lay[v], rounds):
+                print(f"  review {v}: {line}")
+            jdump(out / f"layout-{v}.json", lay[v])
+        return site, rounds, cost, status
+    with concurrent.futures.ThreadPoolExecutor(max(1, len(stored))) as ex:
+        for n, f in enumerate(concurrent.futures.as_completed([ex.submit(run_review, s) for s in stored]), 1):
+            try:
+                site, rounds, cost, status = f.result()
+                review_cost += cost; reviewed += status == "reviewed"
+                print(f"review {site}: {status}, {len(rounds)} rounds, {sum(map(len, rounds))} patches" + (f", ${cost:.3f}" if cost else ""))
+                if status.startswith("no renderer"):
+                    notes.append(status)
+            except Exception as e:
+                reraise_blocked(e)
+                print("review FAILED:", str(e)[:300])
+                notes.append("failed: " + str(e)[:200])
+            step("review", "running", f"{n}/{len(stored)} places", cost=review_cost)
+    report["cost"] += review_cost
+    step("review", "done", f"{len(stored)} places · " + (f"{reviewed} reviewed now" if reviewed else "cached")
+         + (f" · {notes[0]}" if notes else ""), cost=review_cost, cached=not reviewed)
     return report

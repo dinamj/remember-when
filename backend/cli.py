@@ -92,7 +92,7 @@ def cmd_run_day(a):
         run_day.run(a.day, a.redo, on_step=lambda key, status, info: failed.extend(info.get("failed") or []))
         return 1 if failed else 0
 
-    return guarded(a, lambda: B.estimate(a.day, [], steps=["describe", "venue"], redo=a.redo), work)
+    return guarded(a, lambda: B.estimate(a.day, [], steps=["describe", "venue", "review"], redo=a.redo), work)
 
 
 def cmd_facts(a):
@@ -399,7 +399,7 @@ def parser():
         return p
 
     p = add("run-day", cmd_run_day, "steps 0-4: places, names, route, map, sort out, faces, describe, venue", paid=True)
-    p.add_argument("--redo", choices=["describe", "venue"], help="ignore cached results from this step on (paid)")
+    p.add_argument("--redo", choices=["describe", "venue", "review"], help="ignore cached results from this step on (paid)")
     add("facts", cmd_facts, "step 5a: background facts per place for the narrator, one Tavily search each (paid, credits)",
         paid=True)
     p = add("script", cmd_script, "step 5: the narrator's script per genre, and out/script/review.html", paid=True)
