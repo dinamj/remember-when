@@ -11,6 +11,7 @@ export const PLAYER_RULES = {
   tripFlyInMs: 2000,        // draft: camera flies down to the start of the route
   tripSettleMs: 900,        // draft: after arriving, before entering the place
   followFarOverM: 4000,     // draft: routes longer than this are followed from higher up
+  wayPopMs: 280,            // draft: a photo taken on the way: its map pin pops this long as the group passes it (the trip doesn't stop)
   // places and photos
   enterPlaceFlyMs: 2000,    // draft: camera flies from the map into a place
   showMapFlyMs: 1400,       // draft: back out to the map

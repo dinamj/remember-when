@@ -112,6 +112,8 @@ def export(day, genre):
                        "people": sorted(inside), "caption": desc.get("caption"), "blurry": p["blurry"],
                        "burst": p.get("burst"), "burst_best": p.get("burst_best"), "camera_at": camera_at.get(p["id"]),
                        "zone": zone.get(p["id"])})
+        if p.get("on_the_way") and p.get("gps"):
+            ph_out[-1]["gps"] = [round(v, 6) for v in p["gps"]]   # no scene to sit in: the player shows it on the map
 
     # people
     colours = person_colours(names, d.get("colors", {}))

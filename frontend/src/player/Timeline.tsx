@@ -17,7 +17,8 @@ type Props = {
 }
 
 /** Controls (previous, play, next, sound, narrator style) and the chapter bar with the sky of the day, photo dots and
- *  the playhead. */
+ *  the playhead. The photos taken on the way sit on their trip as dots in
+ *  the photographer's colour, where the group passes them; clicking one opens it. */
 export default function Timeline({ M, t, playing, voice, ctl, onGenre }: Props) {
   const { DAY } = M
   const chaptersRef = useRef<HTMLDivElement>(null)
@@ -35,7 +36,8 @@ export default function Timeline({ M, t, playing, voice, ctl, onGenre }: Props) 
       ...M.travels.map((g, i) => ({ key: 'travel' + i, from: g.from, to: g.to, label: '', color: undefined, travel: true })),
     ].map((c) => ({ ...c, left: pc(c.from), width: 'calc(' + pc(c.to) + ' - ' + pc(c.from) + ')' }))
     const dots = M.allPhotos.map((ph) => ({ key: ph.id, left: pc(ph.time) }))
-    return { ticks, sky: 'linear-gradient(90deg,' + stops.join(',') + ')', chaps, dots }
+    const way = M.wayPhotos.map((ph) => ({ ph, left: pc(ph.way!.t), color: M.P[ph.by]?.color, label: 'Photo on the way by ' + (M.P[ph.by]?.name ?? ph.by) + ' · ' + ph.t }))
+    return { ticks, sky: 'linear-gradient(90deg,' + stops.join(',') + ')', chaps, dots, way }
   }, [M, DAY])
 
   // drag anywhere on the bar to move through the day
@@ -72,6 +74,10 @@ export default function Timeline({ M, t, playing, voice, ctl, onGenre }: Props) 
               aria-current={String(t >= c.from && t <= c.to) as 'true' | 'false'}>{c.label}</div>
           ))}
           {fixed.dots.map((d) => <span key={d.key} className="pdot" style={{ left: d.left }} />)}
+          {fixed.way.map((d) => (
+            <button key={d.ph.id} type="button" className="pdot way" style={{ left: d.left, background: d.color }} aria-label={d.label} title={d.label}
+              onPointerDown={(e) => e.stopPropagation()} onClick={() => ctl?.clickWayPhoto(d.ph)} />
+          ))}
         </div>
         <div className="playhead" style={{ left: pct(t) }} />
       </div>

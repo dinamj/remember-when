@@ -1,15 +1,15 @@
 /* The map of the day: real Berlin from OpenStreetMap (public/berlin-map.json), painted in the scene colours.
    Overview texture for the whole area, sharper patches with small streets around the places, real buildings near
    them, forest trees by the lake, the places as small dioramas from the scene kit, the routes between them as dots,
-   and the people as round avatars. */
+   the photos taken on the way as small framed pins along them, and the people as round avatars. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SceneKit } from '../../three/sceneKit.ts';
-import { legAt, U, type BerlinMap, type EpisodeModel, type PPerson, type PPlace, type RouteLeg } from '../episode.ts';
+import { legAt, U, type BerlinMap, type EpisodeModel, type PPerson, type PPhoto, type PPlace, type RouteLeg } from '../episode.ts';
 import { RULES } from '../rules.ts';
 import { clamp, fmt } from '../util.ts';
 import { lightRig, type LightRig } from './lights.ts';
-import { canvasTex, dotTexture, MeshKit, pillSprite, rng } from './textures.ts';
+import { canvasTex, dotTexture, MeshKit, photoPin, pillSprite, rng } from './textures.ts';
 
 export interface MapLeg extends RouteLeg {
   v: THREE.Vector3[];
@@ -21,11 +21,28 @@ export interface MapLeg extends RouteLeg {
 
 export interface MapTile { pl: PPlace; group: THREE.Group; plinth: THREE.Mesh; lbl: THREE.Sprite; badge: THREE.Sprite }
 
+/** A photo taken on the way: its pin on the map. */
+export interface WayPin {
+  ph: PPhoto;
+  pin: THREE.Sprite;
+  /** the pin's scale at rest */
+  pinScale: THREE.Vector2;
+  /** popped: its photo is open in the panel */
+  on: boolean;
+  /** when it popped, and when the group last passed it in the walkthrough (performance.now) */
+  since: number;
+  passed: number;
+}
+
+/** the pin's height, as a fraction of the view height (the avatars are 0.042 across) */
+const PIN_H = 0.046;
+
 export interface MapScene {
   scene: THREE.Scene;
   rig: LightRig;
   tiles: MapTile[];
   legs: MapLeg[];
+  pins: WayPin[];
   avatars: { p: PPerson; s: THREE.Sprite }[];
   big: number;
   groupPos: THREE.Vector3;
@@ -140,6 +157,11 @@ export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapS
     pts.renderOrder = 4; scene.add(pts);
     return { ...leg, ...base, dots: pts, nDots: dots.length };
   });
+  // photos taken on the way: a pin where each was taken, in the photographer's colour
+  const pins: WayPin[] = M.wayPhotos.map((ph) => {
+    const pin = photoPin(ph.thumb || ph.url, M.P[ph.by]?.color || '#7a5ce6', PIN_H); pin.position.set(ph.way!.x, 0.3, ph.way!.z); pin.userData.way = ph.id; scene.add(pin);
+    return { ph, pin, pinScale: new THREE.Vector2(pin.scale.x, pin.scale.y), on: false, since: 0, passed: -Infinity };
+  });
   // stations on the way
   const st = Object.values(BM.stations).map((p) => new THREE.Vector3(p[0] / U, 0.3, p[1] / U));
   const stPts = new THREE.Points(new THREE.BufferGeometry().setFromPoints(st), new THREE.PointsMaterial({ size: 11, sizeAttenuation: false, map: dotTexture('#ffffff', '#2f9a52'), transparent: true, alphaTest: 0.4, depthWrite: false }));
@@ -158,5 +180,5 @@ export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapS
   // the middle of all places' bounding box, so places far apart (the lake, 16 km west) are all in view
   const xs = PLACES.map((p) => p.map.x), zs = PLACES.map((p) => p.map.z);
   const mid = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2 + 4);
-  return { scene, rig, tiles, legs, avatars, big: 60, groupPos: new THREE.Vector3(), curLeg: null, home: { pos: mid.clone().add(new THREE.Vector3(0, 300, 190)), target: mid } };
+  return { scene, rig, tiles, legs, pins, avatars, big: 60, groupPos: new THREE.Vector3(), curLeg: null, home: { pos: mid.clone().add(new THREE.Vector3(0, 300, 190)), target: mid } };
 }

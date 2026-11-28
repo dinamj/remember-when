@@ -45,6 +45,43 @@ export function nameTag(text: string, color: string | undefined, h?: number): TH
   const hh = h || 0.26; sp.scale.set(hh * c.width / c.height, hh, 1); sp.renderOrder = 10; return sp;
 }
 
+/** Draws an image into a box, cropped to fill it (object-fit: cover), with rounded corners. */
+function drawCover(g: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number, r: number | number[]) {
+  const iw = img.naturalWidth, ih = img.naturalHeight; if (!iw || !ih) return;
+  const k = Math.max(w / iw, h / ih), sw = w / k, sh = h / k;
+  g.save(); g.beginPath(); g.roundRect(x, y, w, h, r); g.clip();
+  g.drawImage(img, (iw - sw) / 2, (ih - sh) * 0.4, sw, sh, x, y, w, h);   // a bit above centre: faces
+  g.restore();
+}
+
+const loadImage = (src: string, done: (img: HTMLImageElement) => void) => {
+  if (!src) return;
+  const img = new Image(); img.decoding = 'async'; img.onload = () => done(img); img.src = src;
+};
+
+/** A photo taken on the way, on the map: a small framed thumbnail in the photographer's colour on a short pin, the same
+ *  size at any distance (h: fraction of the view height). Its tip (the sprite's centre) stands on the spot. The frame
+ *  stays light until the photo has loaded. */
+export function photoPin(src: string, color: string, h: number): THREE.Sprite {
+  const W = 112, H = 124, m = 8, fw = W - 2 * m, fh = 82, tip = H - 4;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const draw = (img?: HTMLImageElement) => {
+    g.clearRect(0, 0, W, H);
+    g.save(); g.shadowColor = 'rgba(35,37,42,0.28)'; g.shadowBlur = 6; g.shadowOffsetY = 2;
+    g.fillStyle = color; g.beginPath(); g.roundRect(m, m, fw, fh, 14);
+    g.moveTo(W / 2 - 11, m + fh - 1); g.lineTo(W / 2, tip - 6); g.lineTo(W / 2 + 11, m + fh - 1); g.fill(); g.restore();
+    g.fillStyle = '#efeafd'; g.beginPath(); g.roundRect(m + 6, m + 6, fw - 12, fh - 12, 9); g.fill();
+    if (img) drawCover(g, img, m + 6, m + 6, fw - 12, fh - 12, 9);
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(W / 2, tip - 3, 4, 0, 7); g.fill();
+    g.fillStyle = color; g.beginPath(); g.arc(W / 2, tip - 3, 2.4, 0, 7); g.fill();
+    t.needsUpdate = true;
+  };
+  draw(); loadImage(src, draw);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true, sizeAttenuation: false }));
+  s.scale.set(h * W / H, h, 1); s.center.set(0.5, 0); s.renderOrder = 11; return s;
+}
+
 export function dotTexture(fill: string, ring?: string): THREE.CanvasTexture {
   return canvasTex(64, 64, (g) => { g.beginPath(); g.arc(32, 32, 28, 0, 7); g.fillStyle = ring || fill; g.fill(); if (ring) { g.beginPath(); g.arc(32, 32, 17, 0, 7); g.fillStyle = fill; g.fill(); } });
 }

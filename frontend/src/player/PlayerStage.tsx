@@ -31,6 +31,7 @@ export default function PlayerStage({ M, onGenre }: { M: EpisodeModel; onGenre: 
     const e = new PlayerEngine(stageRef.current!, M, {
       onPlaceClick: (id) => c.clickPlace(id),
       onPoleClick: (pole) => c.clickPole(pole),
+      onWayPhotoClick: (ph) => c.clickWayPhoto(ph),
       onHover: (h) => c.setHover(h),
       onUserMove: () => c.userMoved(),
     })

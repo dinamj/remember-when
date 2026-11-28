@@ -22,7 +22,9 @@ export interface EngineEvents {
   onPlaceClick?: (placeId: string) => void;
   /** a photo pole was clicked */
   onPoleClick?: (pole: PPole) => void;
-  /** the pointer is over a place or a pole (the tooltip), or over nothing (null); x, y relative to the stage */
+  /** a photo taken on the way was clicked on the map */
+  onWayPhotoClick?: (ph: PPhoto) => void;
+  /** the pointer is over a place, a pole or a photo on the way (the tooltip), or over nothing (null); x, y relative to the stage */
   onHover?: (h: { text: string; x: number; y: number } | null) => void;
   /** the user started turning or zooming the camera */
   onUserMove?: () => void;
@@ -33,6 +35,8 @@ interface Tween { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: T
 const TEXTURE_KEYS = ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'] as const;
 const FOLLOW_NEAR = new THREE.Vector3(0, 13, 15), FOLLOW_FAR = new THREE.Vector3(0, 48, 54);
 const UP = new THREE.Vector3(0, 1, 0);
+/** photos on the way show on the map from this close (map units of 50 m), fading out until PIN_FADE_FAR */
+const PIN_FADE_NEAR = 60, PIN_FADE_FAR = 100;
 
 export class PlayerEngine {
   /** 'map', a place id or 'ceremony' */
@@ -108,6 +112,8 @@ export class PlayerEngine {
   /* ------------------------------------------------------------ time of day */
   /** The playhead moved: light of every scene, avatars and route progress on the map. */
   setTime(t: number): void {
+    // the walkthrough's group passes a photo taken on the way: its pin gives a short bump (the trip doesn't stop)
+    if (this.follow) { const now = performance.now(); this.map.pins.forEach((w) => { if (this.t < w.ph.way!.t && t >= w.ph.way!.t) w.passed = now; }); }
     this.t = t;
     this.updateAvatars();
     this.light('map', t);
@@ -242,18 +248,29 @@ export class PlayerEngine {
   /** Orbit controls on or off. They stay off during a flight, unless force (pause turns them on at once). */
   setControlsEnabled(on: boolean, force = false): void { this.controls.enabled = on && (force || !this.tween) && this.active !== 'ceremony'; }
 
+  /** The photo taken on the way that is open in the panel: its pin pops and stays larger (null: none). */
+  popWayPhoto(id: string | null): void {
+    const now = performance.now();
+    this.map.pins.forEach((w) => { const on = w.ph.id === id; if (on && !w.on) w.since = now; w.on = on; });
+  }
+
   /** The pole whose photo is open grows and glows (null: none). */
   highlightPole(pole: PPole | null): void {
     Object.values(this.places).forEach((S) => S.poles.forEach((p) => { const on = !!pole && p.po === pole; p.fm.emissiveIntensity = on ? 0.8 : 0.15; p.hl = on; }));
   }
 
   /* ------------------------------------------------------------ picking */
-  private pick(e: PointerEvent | MouseEvent): { pole?: number; place?: string } | null {
+  private pick(e: PointerEvent | MouseEvent): { pole?: number; place?: string; way?: PPhoto } | null {
     if (this.active === 'ceremony') return null;
     const r = this.canvas.getBoundingClientRect();
     this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const objs = this.active === 'map' ? this.map.tiles.flatMap((t) => [t.group, t.plinth]) : this.places[this.active].poles.map((p) => p.g);
+    if (this.active === 'map') {
+      // the pins are drawn over everything, so they win over the tiles behind them
+      const pin = this.raycaster.intersectObjects(this.map.pins.filter((w) => w.pin.visible).map((w) => w.pin), false)[0];
+      if (pin) return { way: this.map.pins.find((w) => w.pin === pin.object)!.ph };
+    }
     const hits = this.raycaster.intersectObjects(objs, true);
     for (const h of hits) { if (h.object.userData.pole !== undefined) return { pole: h.object.userData.pole }; if (h.object.userData.place) return { place: h.object.userData.place }; }
     return null;
@@ -266,7 +283,8 @@ export class PlayerEngine {
     if (!h) { this.events.onHover?.(null); return; }
     const r = this.stage.getBoundingClientRect();
     let text: string;
-    if (h.pole !== undefined) { const po = this.places[this.active].pl.poles[h.pole]; text = 'Pole ' + (h.pole + 1) + ' · ' + po.title + ' · ' + po.photos.length + ' photos'; }
+    if (h.way) text = h.way.caption || 'Photo by ' + (this.M.P[h.way.by]?.name ?? h.way.by) + ' · ' + h.way.t;
+    else if (h.pole !== undefined) { const po = this.places[this.active].pl.poles[h.pole]; text = 'Pole ' + (h.pole + 1) + ' · ' + po.title + ' · ' + po.photos.length + ' photos'; }
     else { const pl = this.M.places.find((p) => p.id === h.place)!; text = 'Go to ' + pl.name; }
     this.events.onHover?.({ text, x: e.clientX - r.left, y: e.clientY - r.top });
   };
@@ -275,7 +293,8 @@ export class PlayerEngine {
     if (this.tween) return;
     const h = this.pick(e); if (!h) return;
     this.events.onHover?.(null);
-    if (h.pole !== undefined) this.events.onPoleClick?.(this.places[this.active].pl.poles[h.pole]);
+    if (h.way) this.events.onWayPhotoClick?.(h.way);
+    else if (h.pole !== undefined) this.events.onPoleClick?.(this.places[this.active].pl.poles[h.pole]);
     else if (h.place) this.events.onPlaceClick?.(h.place);
   };
 
@@ -315,6 +334,7 @@ export class PlayerEngine {
     controls.update();
     // the sun and its shadow box follow what you look at
     if (S.rig.off) { S.rig.sun.position.copy(controls.target).add(S.rig.off); S.rig.sun.target.position.copy(controls.target); }
+    if (this.active === 'map') this.animatePins(now);
     if ('poles' in S) {
       const still = reduceMotion();
       S.poles.forEach((p) => {
@@ -333,6 +353,20 @@ export class PlayerEngine {
     this.renderer.render(S.scene, camera);
     this.onFrame?.(this.canvas);
   };
+
+  // photos on the way: the pin of the open photo bounces up and stays a bit larger, over the avatars; a pin the group
+  // passes in the walkthrough gives a short bump. Seen from far away (the whole day), the pins fade out: they'd only
+  // clutter the place labels.
+  private animatePins(now: number) {
+    const still = reduceMotion();
+    this.map.pins.forEach((w) => {
+      const near = w.on ? 1 : clamp((PIN_FADE_FAR - this.camera.position.distanceTo(w.pin.position)) / (PIN_FADE_FAR - PIN_FADE_NEAR), 0, 1);
+      w.pin.visible = near > 0.01; (w.pin.material as THREE.SpriteMaterial).opacity = near;
+      const f = still ? 1 : clamp((now - w.since) / RULES.wayPopMs, 0, 1), fp = (now - w.passed) / RULES.wayPopMs;
+      const k = w.on ? 1 + 0.35 * ease(f) + (still ? 0 : 0.3 * Math.sin(Math.PI * f)) : 1 + (still || fp < 0 || fp > 1 ? 0 : 0.35 * Math.sin(Math.PI * fp));
+      w.pin.scale.set(w.pinScale.x * k, w.pinScale.y * k, 1); w.pin.renderOrder = w.on || k > 1 ? 13 : 11;
+    });
+  }
 
   /* ------------------------------------------------------------ dispose */
   /** Stops the loop and frees the renderer, every scene's geometries, materials and textures, listeners and the canvas. */

@@ -5,7 +5,9 @@ const chevron = (d: string) => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 )
 
-/** The photo of a pole, on the right of the stage (a bottom sheet on phones). */
+/** The photo of a pole, on the right of the stage (a bottom sheet on phones). A trip's
+ *  photos taken on the way come as one pole too (pole.travel set): titled by the trip, with their caption instead of a
+ *  narrator line. */
 export default function PhotoPanel({ M, photo, ctl }: { M: EpisodeModel; photo: { pole: PPole; k: number }; ctl: PlayerController | null }) {
   const { pole, k } = photo
   const ph = pole.photos[k]
@@ -14,7 +16,7 @@ export default function PhotoPanel({ M, photo, ctl }: { M: EpisodeModel; photo: 
     <aside className="card photo-panel" aria-label="Photo">
       <header>
         <div>
-          <h2>{'Pole ' + (pole.index + 1) + ' · ' + pole.title}</h2>
+          <h2>{pole.travel != null ? pole.title : 'Pole ' + (pole.index + 1) + ' · ' + pole.title}</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{'Photo ' + (k + 1) + ' of ' + pole.photos.length + ' · by ' + name(ph.by) + ' · ' + ph.t}</div>
         </div>
         <button className="iconbtn" type="button" aria-label="Close photo" onClick={() => ctl?.panelClose()}>
@@ -34,7 +36,9 @@ export default function PhotoPanel({ M, photo, ctl }: { M: EpisodeModel; photo: 
           </button>
         ))}
       </div>
-      <div className="narr"><div className="who">Narrator</div><div style={{ lineHeight: 1.5 }}>{'“' + ph.line + '”'}</div></div>
+      {ph.way
+        ? <div className="narr"><div className="who">Taken on the way</div><div style={{ lineHeight: 1.5 }}>{ph.caption}</div></div>
+        : <div className="narr"><div className="who">Narrator</div><div style={{ lineHeight: 1.5 }}>{'“' + ph.line + '”'}</div></div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {ph.people.map((id) => (
           <span key={id} className="chip"><span className="dot" style={{ background: M.P[id]?.color }} />{name(id)}</span>

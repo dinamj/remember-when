@@ -3,7 +3,7 @@
 // ceremony and the share screen.
 // click handlers of the player), with the same order, timings (PLAYER_RULES) and cancel tokens. It drives the three.js
 // engine and publishes a snapshot that the React components render (subscribe / getSnapshot, for useSyncExternalStore).
-import type { EpisodeModel, PPole } from './episode.ts';
+import type { EpisodeModel, PPhoto, PPole } from './episode.ts';
 import { placeAt } from './episode.ts';
 import type { PlayerEngine } from './engine/PlayerEngine.ts';
 import { canRecord, EpisodeRecorder, slugify } from './recorder.ts';
@@ -176,14 +176,19 @@ export class PlayerController {
   openPhoto(pole: PPole, k: number): void {
     const ph = pole.photos[k];
     this.set({ photo: { pole, k } });
-    this.engine?.highlightPole(pole);
-    if (!this.ui.playing) this.setSubtitle('Narrator', ph.line);
+    this.engine?.highlightPole(ph.way ? null : pole);
+    this.engine?.popWayPhoto(ph.way ? ph.id : null);
+    if (!this.ui.playing) { if (ph.way) this.setSubtitle(this.photoBy(ph), ph.caption || ''); else this.setSubtitle('Narrator', ph.line); }
   }
 
   closePhoto(): void {
     if (this.ui.photo) this.set({ photo: null });
     this.engine?.highlightPole(null);
+    this.engine?.popWayPhoto(null);
   }
+
+  /** The subtitle's label for a photo taken on the way, which has its caption instead of a narrator line. */
+  private photoBy(ph: PPhoto) { return 'Photo by ' + (this.M.P[ph.by]?.name ?? ph.by); }
 
   private syncViewToTime() {
     clearTimeout(this.syncTimer);
@@ -203,6 +208,15 @@ export class PlayerController {
 
   clickPole(pole: PPole): void { this.pause(); this.setTime(pole.photos[0].time); this.openPhoto(pole, 0); }
 
+  /** A photo taken on the way (its pin on the map, or its dot on the timeline): the group where the route passes it,
+   *  the camera down to it, and the photo in the panel with the trip's other photos. */
+  clickWayPhoto(ph: PPhoto): void {
+    if (!ph.way) return;
+    this.pause(); clearTimeout(this.syncTimer); this.setTime(ph.way.t);
+    const open = () => { if (this.disposed) return; this.openPhoto(ph.pole, ph.k); void this.E.flyToRoute(ph.way!.t); };
+    if (this.ui.view !== 'map') void this.showMap().then(open); else open();
+  }
+
   clickPlace(id: string): void {
     const pl = this.M.places.find((p) => p.id === id); if (!pl) return;
     this.pause(); this.setTime(pl.from + 5); void this.enterPlace(pl.id);
@@ -217,7 +231,9 @@ export class PlayerController {
   panelClose(): void { this.pause(); this.closePhoto(); }
   panelGo(k: number): void {
     const p = this.ui.photo; if (!p || k < 0 || k >= p.pole.photos.length) return;
-    this.pause(); this.openPhoto(p.pole, k);
+    this.pause();
+    const ph = p.pole.photos[k]; if (ph.way) this.setTime(ph.way.t);   // a trip's photos: the group moves along with them
+    this.openPhoto(p.pole, k);
   }
 
   togglePlay(): void { if (this.ui.playing) this.pause(); else void this.play(); }
@@ -302,7 +318,8 @@ export class PlayerController {
     }
   }
 
-  // Google-Earth-style trip: the camera dives to the start and follows the group along the real route
+  // Google-Earth-style trip: the camera dives to the start and follows the group along the real route. It flies over
+  // the photos taken on the way without stopping (their pins pop as the group passes).
   private async travelTour(tok: number, gi: number): Promise<boolean> {
     const G = this.M.travels[gi];
     await this.E.flyToRoute(Math.max(this.ui.t, G.from + 0.5)); if (tok !== this.token) return false;

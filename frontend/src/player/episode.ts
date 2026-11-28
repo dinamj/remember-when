@@ -11,7 +11,7 @@
 import { getDay } from '../api.ts';
 import type { SceneLayout, Vec2, Venue } from '../three/sceneKit.ts';
 import { MASTER_PALETTE } from '../three/palette.ts';
-import { fmt, T } from './util.ts';
+import { clamp, fmt, T } from './util.ts';
 
 /* ================================================================ the episode file */
 /** A narrator line and how long the player stays on it. */
@@ -105,6 +105,8 @@ export interface EpisodePhoto {
   burst_best?: boolean | null;
   camera_at: Vec2 | null;
   zone: string | null;
+  /** [lat, lng], only on photos taken on the way (they have no scene, so the player shows them on the map) */
+  gps?: [number, number] | null;
 }
 
 export interface EpisodeAward {
@@ -235,6 +237,11 @@ export interface PPhoto {
   people: string[];
   line: string;
   seconds: number;
+  /** what the photo shows (the per-photo call), shown for photos on the way, which have no narrator line */
+  caption?: string;
+  /** a photo taken on the way: where it was taken on the map (map units), how far along its route the group passes
+   *  it (0..1, the route point nearest to it) and when (minutes of the day, by that fraction) */
+  way?: { x: number; z: number; f: number; t: number };
   /** the photo, for the panel */
   url: string;
   /** a small version, for the poles and the panel's thumbnails */
@@ -251,6 +258,8 @@ export interface PPole {
   photos: PPhoto[];
   index: number;
   place: PPlace;
+  /** the photos taken on the way of this trip (index into travels), shown on the map instead of on a pole */
+  travel?: number;
 }
 
 export interface PPlace {
@@ -285,6 +294,8 @@ export interface Travel {
   a: PPlace;
   b: PPlace;
   legs: [number, number];
+  /** the photos taken on the way, in the order the route passes them, as one pole for the photo panel (null: none) */
+  way: PPole | null;
 }
 
 /** One award of the ceremony. */
@@ -323,6 +334,8 @@ export interface EpisodeModel {
   legLines: string[];
   travels: Travel[];
   allPhotos: PPhoto[];
+  /** the photos taken on the way, all trips */
+  wayPhotos: PPhoto[];
   photoCount: number;
   ceremony: CerAward[];
   ranking: CerRank[];
@@ -394,14 +407,31 @@ export function adaptEpisode(loaded: LoadedEpisode, map: BerlinMap): EpisodeMode
   const metresOf = (ll: [number, number]) => { const m = toMap(ll[0], ll[1]); return [m.x * U, m.z * U]; };
   const placeById = Object.fromEntries(places.map((p) => [p.id, p]));
   const travels: Travel[] = [], routes: RouteLeg[] = [], legT: [number, number][] = [], legLines: string[] = [];
-  (ep.travels || []).forEach((tr) => {
+  (ep.travels || []).forEach((tr, gi) => {
     const a = placeById[tr.from], b = placeById[tr.to], to = b.name.replace(/^The /, 'the ');
-    routes.push({ mode: 'route', pts: tr.pts.flatMap(metresOf), label: 'On the way to ' + to, m: tr.m, min: Math.round(T(tr.arrive) - T(tr.depart)) });
-    legT.push([T(tr.depart), T(tr.arrive)]);
-    legLines.push(fmt(T(tr.depart)) + '. On to ' + to + '.');
-    travels.push({ from: a.to, to: b.from, a, b, legs: [routes.length - 1, routes.length - 1] });
+    const pts = tr.pts.flatMap(metresOf), t0 = T(tr.depart), t1 = T(tr.arrive);
+    routes.push({ mode: 'route', pts, label: 'On the way to ' + to, m: tr.m, min: Math.round(t1 - t0) });
+    legT.push([t0, t1]);
+    legLines.push(fmt(t0) + '. On to ' + to + '.');
+    // photos taken on the way (the pipeline's on_the_way, with their GPS): passed where the route comes nearest to them
+    const onWay = ep.photos.filter((p) => p.gps && p.on_the_way && p.on_the_way[0] === tr.from && p.on_the_way[1] === tr.to)
+      .map((p) => { const [x, z] = metresOf(p.gps!), f = nearestOnRoute(pts, x, z); return { p, x, z, f }; })
+      .sort((u, v) => u.f - v.f || T(u.p.time) - T(v.p.time));
+    let way: PPole | null = null;
+    if (onWay.length) {
+      const votes: Record<string, number> = {}; onWay.forEach((w) => { votes[w.p.by] = (votes[w.p.by] || 0) + 1; });
+      way = { at: [0, 0], by: Object.keys(votes).sort((u, v) => votes[v] - votes[u])[0], title: 'On the way to ' + to, photos: [], index: 0, place: a, travel: gi };
+      const pole = way;
+      pole.photos = onWay.map(({ p, x, z, f }, k) => {
+        const url = photoUrl(p);
+        return { id: p.id, t: p.time, time: T(p.time), by: p.by, cam: [0, 0, 0], look: [0, 0, 0], people: p.people, line: '', seconds: 0, caption: p.caption || '',
+          way: { x: x / U, z: z / U, f, t: t0 + f * (t1 - t0) }, url, thumb: p.thumb || url, pole, k } satisfies PPhoto;
+      });
+    }
+    travels.push({ from: a.to, to: b.from, a, b, legs: [routes.length - 1, routes.length - 1], way });
   });
   const allPhotos = places.flatMap((pl) => pl.poles.flatMap((po) => po.photos));
+  const wayPhotos = travels.flatMap((g) => g.way?.photos ?? []);
 
   // the award ceremony: awards in the episode's order; the podium worst first (4th place and below stand beside it)
   const urlOf = (id: string) => allPhotos.find((x) => x.id === id)?.url || (PHOTO[id] ? photoUrl(PHOTO[id]) : '');
@@ -410,10 +440,23 @@ export function adaptEpisode(loaded: LoadedEpisode, map: BerlinMap): EpisodeMode
   const ranking: CerRank[] = (ep.awards ? ep.awards.podium : []).slice().reverse().map((r) => ({ who: r.person, place: r.rank, line: r.line.text, stars: r.stars }));
 
   return { ep, genre: loaded.genre, genres: loaded.genres, dayName: loaded.dayName || ep.day.title, map, people, P, DAY, places, routes, legT, legLines, travels, allPhotos,
-    photoCount: ep.photos.length, ceremony, ranking, seconds: ep.day.narration_seconds ?? 0 };
+    wayPhotos, photoCount: ep.photos.length, ceremony, ranking, seconds: ep.day.narration_seconds ?? 0 };
 }
 
 /* ================================================================ derived, pure */
+/** How far along a route (flat [x, z, ...], metres) its point nearest to (x, z) is: 0 at the start, 1 at the end. */
+export function nearestOnRoute(pts: number[], x: number, z: number): number {
+  let best = Infinity, at = 0, run = 0;
+  for (let k = 2; k < pts.length; k += 2) {
+    const ax = pts[k - 2], az = pts[k - 1], dx = pts[k] - ax, dz = pts[k + 1] - az, len = Math.hypot(dx, dz);
+    const s = len ? clamp(((x - ax) * dx + (z - az) * dz) / (len * len), 0, 1) : 0;
+    const d = Math.hypot(ax + dx * s - x, az + dz * s - z);
+    if (d < best) { best = d; at = run + s * len; }
+    run += len;
+  }
+  return run ? at / run : 0;
+}
+
 export function placeAt(M: EpisodeModel, t: number): PPlace | null {
   return M.places.find((pl) => t >= pl.from && t <= pl.to) || null;
 }
