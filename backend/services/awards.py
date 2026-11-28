@@ -203,7 +203,7 @@ def ceremony(day, genre, redo=False):
     out = day / "out" / "awards"; out.mkdir(parents=True, exist_ok=True)
     f = out / f"{genre}.json"
     if f.exists() and not redo:
-        return json.loads(f.read_text())
+        return {**json.loads(f.read_text()), "cached": True}
     d = json.loads((day / "out" / "day.json").read_text())
     people, pron = d["people"], d.get("pronouns", {})
     rows = facts(d)
@@ -260,7 +260,8 @@ def run(day, genres, redo=False):
             try:
                 r = f.result()
                 results[g] = r
-                print(f"{g}: {r['meta']['seconds']} s, ${r['meta']['cost']:.3f}, eligible {len(r['eligible'])}, "
+                took = "cached, no call" if r.get("cached") else f"{r['meta']['seconds']} s, ${r['meta']['cost']:.3f}"
+                print(f"{g}: {took}, eligible {len(r['eligible'])}, "
                       f"given {[(c['name'], c['winner']) for c in r['awards']]}, problems {r['problems'] or 'none'}")
             except Exception as e:
                 if isinstance(e, PaidCallBlocked):   # the guard: stop, don't skip

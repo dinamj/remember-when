@@ -179,7 +179,7 @@ def check(script, d):
 def write_script(day, genre, model_key, text, photo_ids, place_ids, names, d, redo=False):
     f = day / "out" / "script" / f"{genre}.{model_key}.json"
     if f.exists() and not redo:
-        return json.loads(f.read_text())
+        return {**json.loads(f.read_text()), "cached": True}
     label, style = GENRES[genre]
     system = SYSTEM.format(genre=f"{label}. {style}")
     data, meta = generate_json(MODELS[model_key], system, [{"text": text + "\n\nWrite the episode."}],
@@ -282,7 +282,8 @@ def run(day, genres, model="neon", redo=False, on_step=None):
                 results[(g, m)] = r
                 if (g, m) in called:
                     cost += r["meta"]["cost"]
-                print(f"{g}.{m}: {r['meta']['seconds']} s, ${r['meta']['cost']:.3f}, gags {[x['gag'] for x in r['data']['running_gags']]}, problems {r['problems'] or 'none'}")
+                took = "cached, no call" if r.get("cached") else f"{r['meta']['seconds']} s, ${r['meta']['cost']:.3f}"
+                print(f"{g}.{m}: {took}, gags {[x['gag'] for x in r['data']['running_gags']]}, problems {r['problems'] or 'none'}")
             except Exception as e:
                 if isinstance(e, PaidCallBlocked):   # the app's guard: stop, don't skip
                     raise
