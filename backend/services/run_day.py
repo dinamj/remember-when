@@ -19,7 +19,7 @@ import json
 import math
 import pathlib
 
-from . import basemap, markers
+from . import basemap, markers, placement
 from . import photos as P
 from . import sortout as S
 from .catalog import BUILT
@@ -270,12 +270,14 @@ def to_layout(v, place, ctx=None):
     props.sort(key=depth)
     people, notes = layout_people(v, place, ctx) if ctx else ([], [])
     props = blocks_to_types(props, people)
+    moves = placement.fix(props, people, v["plinth"]["size"])   # props over the edge or clearly overlapping
     pn = v.get("place_name") or {}
     return {"name": pn.get("label"), "venue": v["venue"], "plinth": v["plinth"], "edges": v.get("edges", []), "zones": v.get("zones", []), "props": props,
             "photos": [{"at": at, "h": 2.2} for at in markers.nudge([ph["camera_at"] for ph in v["photos"] if ph.get("camera_at")],
                                                                    [f["at"] for f in people], v["plinth"]["size"])],
             "people": people,
-            "_meta": {"place": place, "unbuilt_types": sorted({q["type"] for q in props} - BUILT), "people_notes": notes}}
+            "_meta": {"place": place, "unbuilt_types": sorted({q["type"] for q in props} - BUILT), "people_notes": notes,
+                      **({"placement": moves} if moves else {})}}
 
 
 def run(day, redo=None, on_step=None):
@@ -428,8 +430,11 @@ def run(day, redo=None, on_step=None):
                 print(f"venue {i}" + (f" (also {', '.join(visits[i][1:])})" if len(visits[i]) > 1 else "")
                       + (": cached, no call" if cached else f": {meta['seconds']} s, ${meta['cost']:.3f}, images {meta.get('images')}"))
                 for v in visits[i]:
-                    for n in json.loads((out / f"layout-{v}.json").read_text())["_meta"]["people_notes"]:
+                    m = json.loads((out / f"layout-{v}.json").read_text())["_meta"]
+                    for n in m["people_notes"]:
                         print(f"  people {v}: {n}")
+                    for n in m.get("placement", []):
+                        print(f"  placement {v}: {n}")
             except Exception as e:
                 reraise_blocked(e)
                 print("venue FAILED:", str(e)[:300])
