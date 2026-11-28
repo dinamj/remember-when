@@ -195,7 +195,8 @@ def who(p, d, faces, names):
     out = [f"taken by {names[p['uploader']]}"]
     for q in d.get("people", []):
         pid = next((k for k, v in names.items() if v == q["name"]), None)
-        out.append(f"{q['name']} {q['doing']}" + (f" (face {face_at[pid]})" if pid in face_at else ""))
+        out.append(f"{q['name']} {q['doing']}" + (f" (face {face_at[pid]})" if pid in face_at else "")
+                   + (" (recognised by clothes)" if q.get("by") == "clothes" else ""))
     return "; ".join(out)
 
 

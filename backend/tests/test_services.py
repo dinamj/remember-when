@@ -10,7 +10,7 @@ import pytest
 
 import cli
 from conftest import ceremony_or_stand_in
-from services import build, gemini, photos, run_day
+from services import build, gemini, photos, run_day, sortout
 from services.keys import file_key
 
 REPO = Path(__file__).resolve().parents[2]
@@ -139,6 +139,81 @@ def test_faces_stored_at_upload_match_as_on_the_photo(berlin, no_network):
         for f, g in zip(now, was):
             assert f["box"] == pytest.approx(g["box"], abs=0.0015)
             assert f["sims"] == pytest.approx(g["sims"], abs=0.002)
+    assert no_network == []
+
+
+def test_outfits_and_rounds():
+    """The second describe round's inputs: which photos go to which round, and the outfit vote. People whose outfits
+    can't be told apart, or who lack a shirt or legs colour, are left out; names the second round gave (by clothes)
+    never count, so its own results can't change the list it was made with."""
+    person = lambda name, shirt, legs=None, **kw: {"name": name, "shirt": shirt, "legs": legs, **kw}
+    descs = [{"people": [person("Mia", "honey", "sand"), person("Ben", "blue", "denim"), person("Lea", "coral")]},
+             {"people": [person("Mia", "yellow", "sand"), person("Jonas", "blue", "denim")]},
+             {"people": [person("Mia", "honey")]},
+             {"people": [person("Mia", "red", "red", by="clothes"), person("Mia", "red", "red", by="clothes"),
+                         person("Lea", "coral", "denim", by="clothes")]},
+             None]
+    assert run_day.day_outfits(descs, ["Mia", "Ben", "Jonas", "Lea"]) == [("Mia", "honey", "sand")]
+    assert run_day.day_outfits(descs[:1], ["Mia", "Ben", "Lea"]) == [("Ben", "blue", "denim"), ("Mia", "honey", "sand")]
+
+    pics = [{"id": "p1", "analyze": True}, {"id": "p2", "analyze": True}, {"id": "p3", "analyze": False}, {"id": "p4", "analyze": True}]
+    faces = {"p1": [{"person": None}, {"person": "mia", "match": "probable"}], "p2": [{"person": None}], "p3": [{"person": "ben"}]}
+    first, second = run_day.describe_rounds(pics, faces)
+    assert ([p["id"] for p in first], [p["id"] for p in second]) == (["p1"], ["p2", "p4"])
+
+
+@needs_berlin_cache
+def test_estimate_counts_descriptions_made_with_other_outfits(berlin, no_network, monkeypatch):
+    """Money: a photo without a face match is described with the day's outfits and records them; when the outfits
+    change, it is due again, and the estimate must say so before the build spends it. The Berlin day's descriptions
+    predate this and record nothing, so they stay cached (test_estimate_berlin_is_free, the byte-identical build)."""
+    from services import describe
+
+    out = berlin / "out"
+    pics = photos.load_day(berlin)
+    photos.group_places(pics)
+    sortout.sort_out(pics, berlin)
+    by_file = {p["file"]: p for p in pics}
+    stale, current = by_file["photos/jonas/PXL_20260718_080305037.jpg"], by_file["photos/mia/IMG_4111.JPG"]   # no face match
+    matched = by_file["photos/mia/IMG_4103.JPG"]   # Mia, Jonas and Ben by face
+    people = run_day.people_of(berlin)[0]
+    today = describe.outfit_text(run_day.cached_outfits(out, pics, people.values()))
+    assert today == "Ben: leaf shirt, sand legs; Jonas: blue shirt, denim legs; Lea: coral shirt, denim legs; Mia: honey shirt, sand legs"
+
+    def record(p, outfits):
+        f = run_day.describe_file(out, p)
+        c = json.loads(f.read_text())
+        f.write_text(json.dumps({**c, "meta": {**c["meta"], "outfits": outfits}}))
+    record(stale, "Ben: green shirt, sand legs")   # made when the day's outfits were different
+    record(current, today)
+    calls = lambda: {s["key"]: s["calls"] for s in build.estimate(berlin, [GENRE])["steps"]}
+    assert (calls()["describe"], calls()["venue"], calls()["script"], calls()["awards"]) == (1, 0, 1, 1)
+
+    # a photo still to describe may change the outfits: every description with a record counts then
+    moved = run_day.describe_file(out, matched)
+    moved.rename(moved.with_suffix(".moved"))
+    assert calls()["describe"] == 3
+    moved.with_suffix(".moved").rename(moved)
+
+    # the build makes exactly that call, with the outfits; the code keeps only a clear match
+    sent = []
+
+    def fake(model, system, parts, schema):
+        sent.append((system, parts[-1]["text"], schema["properties"]["people"]["items"]["properties"]["name"]["enum"]))
+        data = json.loads(run_day.describe_file(out, stale).read_text())["data"]
+        return {**data, "strangers": 2, "people": [
+            {"name": "Ben", "doing": "walks ahead", "eating": True, "drinking": False, "eyes_closed_or_looking_away": True, "shirt": "green", "legs": "sand"},
+            {"name": "Mia", "doing": "waves", "eating": False, "drinking": False, "eyes_closed_or_looking_away": False, "shirt": "blue", "legs": "denim"}]}, {"cost": 0.0025}
+    monkeypatch.setattr(describe, "generate_json", fake)
+    with gemini.paid_calls_blocked():   # anything but the faked describe call raises
+        run_day.run(berlin)
+    assert len(sent) == 1
+    system, text, names = sent[0]
+    assert system == describe.SYSTEM_BY_CLOTHES and "- Mia: honey shirt, sand legs" in text and names == ["Ben", "Jonas", "Lea", "Mia"]
+    c = json.loads(run_day.describe_file(out, stale).read_text())
+    assert c["meta"]["outfits"] == today
+    assert [(q["name"], q["by"]) for q in c["data"]["people"]] == [("Ben", "clothes")] and c["data"]["strangers"] == 3   # Mia wore Jonas's outfit
+    assert calls()["describe"] == 0   # no surprise reruns
     assert no_network == []
 
 

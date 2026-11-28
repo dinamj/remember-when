@@ -3,11 +3,12 @@
     .venv/bin/python backend/cli.py run-day testdata/berlin-day                 # all steps, cached
     .venv/bin/python backend/cli.py run-day testdata/berlin-day --redo venue    # rerun from a step: describe, venue
 
-Steps: 0 places (EXIF), their name candidates (OpenStreetMap), the routes and the map, 1 sort out (blur, bursts), 2 faces, 3 describe (Gemini Flash per photo),
-4 venue (Gemini Neon per place, with where each person was in each photo).
+Steps: 0 places (EXIF), their name candidates (OpenStreetMap), the routes and the map, 1 sort out (blur, bursts), 2 faces, 3 describe (Gemini Flash per photo,
+in two rounds: the photos with a face match, then the others with the day's outfits, describe_rounds), 4 venue (Gemini Neon per place, with where each person was in each photo).
 
 Paid results are cached by their input, never by photo or place id (those follow time order and shift when photos are
-added): out/describe/<photo key>.json, out/venue/<venue.cache_key>.json. out/day-inputs.json records what day.json and
+added): out/describe/<photo key>.json (a round-2 one also records the outfit list it was made with, outfits_of),
+out/venue/<venue.cache_key>.json. out/day-inputs.json records what day.json and
 the layouts were made from (inputs_key), so the estimate can tell whether the script's input would change.
 """
 import collections
@@ -22,7 +23,7 @@ from . import basemap, markers
 from . import photos as P
 from . import sortout as S
 from .catalog import BUILT
-from .describe import describe
+from .describe import describe, outfit_text
 from .faces import FaceMatcher
 from .gemini import PaidCallBlocked
 from .keys import file_key, key_of
@@ -51,6 +52,57 @@ def people_of(day):
 
 def describe_file(out, photo):
     return out / "describe" / f"{photo['key']}.json"
+
+
+def describe_rounds(photos, faces):
+    """The photos the describe step looks at (analyze), in two rounds: (photos where face matching found someone of the
+    group, sure or probable; the others). faces: {photo id: FaceMatcher rows}."""
+    todo = [p for p in photos if p["analyze"]]
+    seen = lambda p: any(r.get("person") for r in faces.get(p["id"], []))
+    return [p for p in todo if seen(p)], [p for p in todo if not seen(p)]
+
+
+def vote(descs, name, part, by_face=False):
+    """The most common value of part ('shirt' or 'legs') for the person called name in the descriptions descs (data
+    dicts or None), or None. by_face: leave out people the per-photo call named by their clothes."""
+    votes = collections.Counter(q.get(part) for d in descs for q in (d or {}).get("people", [])
+                                if q["name"] == name and q.get(part) and not (by_face and q.get("by")))
+    return votes.most_common(1)[0][0] if votes else None
+
+
+def day_outfits(descs, names):
+    """The group's clothes that day for the describe step's second round: [(name, shirt, legs)], sorted by name, voted
+    over the people face matching found (vote, by_face). Left out: anyone without both a shirt and a legs colour, and
+    everyone whose outfit is the same as someone else's (they can't be told apart). descs: the description data of the
+    photos the step looks at; the second round's own names never count, so its results can't change the list."""
+    worn = [(n, vote(descs, n, "shirt", by_face=True), vote(descs, n, "legs", by_face=True)) for n in sorted(names)]
+    worn = [w for w in worn if w[1] and w[2]]
+    same = collections.Counter(w[1:] for w in worn)
+    return [w for w in worn if same[w[1:]] == 1]
+
+
+def cached_outfits(out, photos, names):
+    """day_outfits from the cached descriptions of the photos the describe step looks at (analyze), in photo order.
+    The run calls it after the first round, the estimate on the cache as it is: the same list when nothing is missing."""
+    return day_outfits([json.loads(describe_file(out, p).read_text())["data"] for p in photos
+                        if p["analyze"] and describe_file(out, p).exists()], names)
+
+
+def outfits_of(out, photo):
+    """The outfit list (describe.outfit_text, '' for none) a cached description was made with: recorded by the second
+    round. None for the first round's and for those made before naming by clothes, which stay valid."""
+    return json.loads(describe_file(out, photo).read_text())["meta"].get("outfits")
+
+
+def needs_describe(out, photo, outfits=None, redo=None):
+    """Whether the describe step calls Gemini for this photo: no cached description (or redo), or for the second round
+    (outfits: today's outfit_text) one made with another outfit list. Old descriptions without a record stay valid."""
+    if redo == "describe" or not describe_file(out, photo).exists():
+        return True
+    if outfits is None:
+        return False
+    made_with = outfits_of(out, photo)
+    return made_with is not None and made_with != outfits
 
 
 def venue_file(out, key):
@@ -105,12 +157,9 @@ def layout_people(v, place, ctx):
     was_here = {pid for pid in ctx["people"] for i in here if in_photo(ctx, i, pid)}
     notes, people = [], []
 
-    def vote(pid, part):
+    def colour(pid, part):   # what they wore here, else that day
         name = ctx["people"][pid]
-        local = [q.get(part) for i in here for q in (ctx["desc"].get(i) or {}).get("people", []) if q["name"] == name and q.get(part)]
-        day = [q.get(part) for d in ctx["desc"].values() for q in (d or {}).get("people", []) if q["name"] == name and q.get(part)]
-        votes = collections.Counter(local or day)
-        return votes.most_common(1)[0][0] if votes else None
+        return vote([ctx["desc"].get(i) for i in here], name, part) or vote(ctx["desc"].values(), name, part)
 
     for e in v.get("scene", []):
         pid = by_name.get(e["name"])
@@ -128,7 +177,7 @@ def layout_people(v, place, ctx):
         eating = any(q.get("eating") for q in acts) or bool(re.search(r"\beat|croissant|pretzel|hot dog|sandwich|snack", doing, re.I))
         drinking = any(q.get("drinking") for q in acts) or bool(re.search(r"drink|coffee|beer|wine|glass", doing, re.I))
         seated = e["pose"] != "standing"
-        f = {"id": pid, "name": e["name"], "shirt": vote(pid, "shirt"), "legs": vote(pid, "legs"),
+        f = {"id": pid, "name": e["name"], "shirt": colour(pid, "shirt"), "legs": colour(pid, "legs"),
              "at": [round(x, 2) for x in e["at"]], "pose": e["pose"], "rot": round(e.get("facing") or 0),
              "doing": e.get("doing", ""), "based_on": ok}
         if e.get("prop") in props:
@@ -284,25 +333,43 @@ def run(day, redo=None, on_step=None):
     print("faces matched:", matched)
     step("faces", "done", f"{matched} faces matched")
 
-    # 3: describe (Flash, cached per photo: by the photo file's content, not its id)
-    todo = [p for p in photos if p["analyze"] and (redo == "describe" or not describe_file(out, p).exists())]
-    n_analyze = sum(1 for p in photos if p["analyze"])
-    step("describe", "running", f"0/{len(todo)} photos" if todo else "cached", cost=0.0)
-    def run_describe(p):
-        data, meta = describe(day, p, faces[p["id"]], people)
-        jdump(describe_file(out, p), {"data": data, "meta": meta})
-        return p["id"], meta
+    # 3: describe (Flash, cached per photo: by the photo file's content, not its id). Two rounds: the photos where face
+    # matching found someone of the group, then the others with the outfits the first round saw (day_outfits). A thread
+    # pool per round; the second waits for the first.
+    first, second = describe_rounds(photos, faces)
+    todo = [p for p in first if needs_describe(out, p, redo=redo)]
+    total = len(todo) + sum(needs_describe(out, p, redo=redo) for p in second)   # at least; outfit changes come on top
+    step("describe", "running", f"0/{total} photos" if total else "cached", cost=0.0)
     done, failed = 0, []
-    with concurrent.futures.ThreadPoolExecutor(8) as ex:
-        for f in concurrent.futures.as_completed([ex.submit(run_describe, p) for p in todo]):
-            try:
-                i, meta = f.result(); report["cost"] += meta["cost"]
-            except Exception as e:
-                reraise_blocked(e)
-                print("describe FAILED:", str(e)[:300])
-                failed.append(str(e)[:300])
-            done += 1
-            step("describe", "running", f"{done}/{len(todo)} photos", cost=report["cost"])
+
+    def describe_round(batch, outfits=None):
+        nonlocal done
+        text = None if outfits is None else outfit_text(outfits)
+
+        def run_describe(p):
+            data, meta = describe(day, p, faces[p["id"]], people, outfits or ())
+            jdump(describe_file(out, p), {"data": data, "meta": meta if text is None else {**meta, "outfits": text}})
+            return p["id"], meta
+        with concurrent.futures.ThreadPoolExecutor(8) as ex:
+            for f in concurrent.futures.as_completed([ex.submit(run_describe, p) for p in batch]):
+                try:
+                    i, meta = f.result(); report["cost"] += meta["cost"]
+                except Exception as e:
+                    reraise_blocked(e)
+                    print("describe FAILED:", str(e)[:300])
+                    failed.append(str(e)[:300])
+                done += 1
+                step("describe", "running", f"{done}/{total} photos", cost=report["cost"])
+
+    describe_round(todo)
+    outfits = cached_outfits(out, photos, people.values())
+    todo2 = [p for p in second if needs_describe(out, p, outfit_text(outfits), redo)]
+    total = len(todo) + len(todo2)
+    if outfits and todo2:
+        print("outfits for the photos without a face match:", outfit_text(outfits))
+    describe_round(todo2, outfits)
+    todo += todo2
+    n_analyze = len(first) + len(second)
     desc = {p["id"]: json.loads(describe_file(out, p).read_text()) for p in photos if describe_file(out, p).exists()}
     print(f"described {len(todo)} photos now, {len(desc)} in total; Flash cost this run ${report['cost']:.3f}")
     describe_cost = report["cost"]

@@ -152,7 +152,8 @@ def day_text(day):
                 lines.append(f"- {p['id']} {t(p)} by {names[p['uploader']]}: ({why})")
                 continue
             photo_ids.append(p["id"])
-            ppl = "; ".join(f"{q['name']} {q['doing']}" + (" (eating)" if q.get("eating") else "") + (" (drinking)" if q.get("drinking") else "")
+            ppl = "; ".join(f"{q['name']}" + (" (probably: recognised by clothes)" if q.get("by") == "clothes" else "") + f" {q['doing']}"
+                            + (" (eating)" if q.get("eating") else "") + (" (drinking)" if q.get("drinking") else "")
                             for q in desc["people"])
             lines.append(f"- {p['id']} {t(p)} by {names[p['uploader']]}, {desc['shot_type']}, mood {desc['mood']}, funny {desc['funny_score']}/5: "
                          f"{desc['caption']}" + (f" People: {ppl}." if ppl else "") + (f" Strangers: {desc['strangers']}." if desc["strangers"] else ""))

@@ -9,6 +9,7 @@ import json
 import pathlib
 
 from . import awards, basemap, export, photos, placenames, run_day, script, sortout, venue
+from .describe import outfit_text
 
 # USD per unit, rough figures measured on the Berlin test day (CLAUDE.md, "Paid API calls"). The one place they live.
 COST_DESCRIBE_PHOTO = 0.0025   # gemini-3.8-flash, one call per photo that goes on to the AI steps
@@ -54,7 +55,9 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
 
     Cache rules (the same keys the steps use; a result counts as cached when its keyed file exists):
     - describe: out/describe/<photo key>.json per photo with analyze=True (not blurry, best of its burst); the photo key
-      is a hash of the file. Sort out (blur, bursts) runs here too, on the photos themselves.
+      is a hash of the file. Sort out (blur, bursts) runs here too, on the photos themselves. A description that records
+      the outfit list it was made with (the second round, run_day.needs_describe) is due again when the day's list
+      (run_day.cached_outfits) differs; while any photo is still to describe, every such description counts.
     - venue: out/venue/<venue.cache_key>.json per site (places from photos.group_places; revisits share a site), keyed
       by the photos sent, the names and the map lookup (out/places-osm.json; a place not looked up yet is uncached).
     - script: script.cache_file, keyed by the day text from day.json and the layouts; awards: awards.cache_file, keyed
@@ -76,9 +79,18 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
     sortout.sort_out(pics, folder)
     for i, p in enumerate(pics):
         p["id"] = f"p{i + 1:02d}"
-    describe_todo = [p for p in pics if p["analyze"] and (redo == "describe" or not run_day.describe_file(out, p).exists())]
-    described = {p["key"] for p in pics if p["analyze"] or run_day.describe_file(out, p).exists()}   # after describe
     people = run_day.people_of(folder)[0]
+    describe_todo = [p for p in pics if p["analyze"] and run_day.needs_describe(out, p, redo=redo)]
+    if redo != "describe":
+        # the second round redoes a description made with another outfit list than the day's (run_day.needs_describe).
+        # Which round a photo is in needs face matching, which the estimate doesn't run: every description that records
+        # an outfit list counts as second round (a photo matched since then keeps its description: never too few). With
+        # a photo still to describe, the outfits may change: then all of them count.
+        recorded = [p for p in pics if p["analyze"] and p not in describe_todo and run_day.outfits_of(out, p) is not None]
+        if recorded:
+            now = None if describe_todo else outfit_text(run_day.cached_outfits(out, pics, people.values()))
+            describe_todo += [p for p in recorded if now is None or run_day.outfits_of(out, p) != now]
+    described = {p["key"] for p in pics if p["analyze"] or run_day.describe_file(out, p).exists()}   # after describe
     osm = placenames.cached(places, out / "places-osm.json")
     sites = list(dict.fromkeys(pl["site"] for pl in places))
     venue_keys = {s: venue.cache_key(run_day.site_photos(pics, places, s, described), people, osm.get(s)) for s in sites}
