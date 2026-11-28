@@ -3,8 +3,19 @@
 Every day has a folder in the pipeline's layout (store.day_dir): photos/<person>/*.jpg, selfies/<person>.jpg,
 people.json ({id: {name, pronouns, color}}) and later out/. The database mirrors it for quick lookups; people.json is
 rewritten from the database after every change, so the pipeline can run on the folder unchanged.
+
+With RELIVE_BACKEND=supabase (store.py) the rows live in Postgres and the files in Supabase Storage (files.py), every
+route but palette and genres needs a login (auth.py), and who may do what is decided in open_day() and only_host():
+- create a day: any login, which becomes the day's host;
+- see a day, its photos, episode, map and files: the host and everyone with a person in the day; the join screen also
+  with the invite token (?t=). Anyone else gets the same 404 as for a day that doesn't exist;
+- join (add a person): with the invite token, or as the host; one person per login and day;
+- upload photos: only as your own person (403 otherwise);
+- change the day, build it: only the host (403 otherwise). The invite token is only shown to the host.
+No people.json in Storage: the build writes it from the rows (step 3).
 """
 import datetime as dt
+import hashlib
 import json
 import re
 import secrets
@@ -12,16 +23,19 @@ import shutil
 import string
 import threading
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
+import files as storage
 import store
+from auth import Caller, caller
 from services import REPO
 from services.export import people_palette
-from services.photos import read_exif
+from services.photos import exif_of
 from services.shrink import shrink
 
 router = APIRouter()
@@ -40,7 +54,8 @@ BERLIN = REPO / "testdata" / "berlin-day"
 BERLIN_DATE = "2026-07-18"
 JPEG_MAGIC = b"\xff\xd8"
 
-# One writer at a time for people and photos: keeps "colour taken" and "file name taken" checks honest.
+# One writer at a time for people and photos: keeps "colour taken" and "file name taken" checks honest. (In Postgres
+# the unique rules catch what this lock can't: two API processes.)
 _lock = threading.Lock()
 
 
@@ -51,86 +66,123 @@ def slug(text: str, fallback: str) -> str:
     return s or fallback
 
 
-def now() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+now = store.now
 
 
 def is_true(value: str | None) -> bool:
     return (value or "").strip().lower() in ("true", "1", "yes", "on")
 
 
-def day_row(conn, day_id: str):
-    row = conn.execute("SELECT * FROM days WHERE id = ?", (day_id,)).fetchone()
-    if row is None:
-        raise HTTPException(404, f"No day with id {day_id!r}.")
-    return row
+def no_day(day_id: str) -> HTTPException:
+    return HTTPException(404, f"No day with id {day_id!r}.")
 
 
-def person_out(row, photo_count: int) -> dict:
+@dataclass(frozen=True)
+class Access:
+    day: dict
+    me: dict | None   # the caller's own person in the day (Supabase backend), if they joined
+    host: bool        # may change and build the day: the host (Supabase), everyone (local, no logins)
+
+
+def open_day(r, day_id: str, who: Caller, token: str | None = None) -> Access:
+    """The day, if the caller may see it. Local backend: everyone may. Supabase backend: its host, everyone with a
+    person in it and, where a route passes token (the join screen, joining), whoever holds the invite token. Anyone
+    else gets the same 404 as for a day that doesn't exist, so a day's id alone doesn't even tell that it exists."""
+    d = r.day(day_id)
+    if d is None:
+        raise no_day(day_id)
+    if not store.supabase():
+        return Access(d, None, True)
+    if not who.user_id:
+        raise HTTPException(401, "Sign in first: this needs a login.")
+    host = d["host_user"] == who.user_id
+    me = r.person_of_user(day_id, who.user_id)
+    invited = bool(token) and secrets.compare_digest(token.encode(), (d["invite_token"] or "").encode())
+    if not (host or me or invited):
+        raise no_day(day_id)
+    return Access(d, me, host)
+
+
+def only_host(acc: Access, what: str) -> None:
+    if not acc.host:
+        raise HTTPException(403, f"Only the host can {what}.")
+
+
+def person_out(p: dict, photo_count: int) -> dict:
     return {
-        "id": row["id"],
-        "name": row["name"],
-        "pronouns": row["pronouns"] or None,
-        "color": row["color"],
-        "has_selfie": bool(row["selfie"]),
-        "consent": bool(row["consent"]),
+        "id": p["id"],
+        "name": p["name"],
+        "pronouns": p["pronouns"] or None,
+        "color": p["color"],
+        "has_selfie": bool(p["selfie"]),
+        "consent": bool(p["consent"]),
         "photo_count": photo_count,
     }
 
 
-def people_of(conn, day_id: str) -> list[dict]:
-    counts = dict(conn.execute("SELECT person_id, COUNT(*) FROM photos WHERE day_id = ? GROUP BY person_id", (day_id,)).fetchall())
-    rows = conn.execute("SELECT * FROM people WHERE day_id = ? ORDER BY rowid", (day_id,)).fetchall()
-    return [person_out(r, counts.get(r["id"], 0)) for r in rows]
+def people_of(r, day_id: str) -> list[dict]:
+    counts = r.photo_counts(day_id)
+    return [person_out(p, counts.get(p["id"], 0)) for p in r.people(day_id)]
 
 
-def built_genre(conn, day_id: str) -> str | None:
+def built_genre(r, day_id: str) -> str | None:
     """The genre of the day's last successful build in the app (the jobs table), or None before one. A built day keeps
     its genre: another one would need a new script and awards, which cost money."""
-    row = conn.execute("SELECT progress FROM jobs WHERE day_id = ? AND status = 'done' ORDER BY created_at DESC, rowid DESC "
-                       "LIMIT 1", (day_id,)).fetchone()
-    return None if row is None else json.loads(row["progress"] or "{}").get("genre") or DEFAULT_GENRE
+    job = r.latest_job(day_id, status="done")
+    return None if job is None else job["progress"].get("genre") or DEFAULT_GENRE
 
 
 def has_episode(day_id: str, genre: str) -> bool:
     """The day's episode file is in out/ (services/export.py), so the room can offer "Watch". out/ may hold other
     genres' episodes too (the CLI builds several for comparisons; the Berlin import copies all five): the app only
     plays the day's genre."""
-    return (store.day_dir(day_id) / "out" / f"episode-{genre}.json").is_file()
+    return storage.files().exists(day_id, f"out/episode-{genre}.json")
 
 
-def is_built(conn, day_id: str, genre: str) -> bool:
+def is_built(r, day_id: str, genre: str) -> bool:
     """The day's genre is fixed: an app build finished, or its episode file exists (a day built with the CLI, such
     as the New York day, or the imported Berlin day, which comes with its episodes)."""
-    return built_genre(conn, day_id) is not None or has_episode(day_id, genre)
+    return built_genre(r, day_id) is not None or has_episode(day_id, genre)
 
 
-def day_out(conn, day_id: str) -> dict:
-    d = day_row(conn, day_id)
-    return {
+def day_out(r, day_id: str, acc: Access) -> dict:
+    d = r.day(day_id)
+    if d is None:
+        raise no_day(day_id)
+    episode = has_episode(day_id, d["genre"])
+    out = {
         "id": d["id"],
         "name": d["name"],
         "date": d["date"],
         "genre": d["genre"],
         "host_person": d["host_person"],
-        "people": people_of(conn, day_id),
-        "built": is_built(conn, day_id, d["genre"]),   # the genre is fixed from the first build on
-        "has_episode": has_episode(day_id, d["genre"]),
+        "people": people_of(r, day_id),
+        "built": episode or built_genre(r, day_id) is not None,   # the genre is fixed from the first build on (is_built)
+        "has_episode": episode,
     }
+    if store.supabase() and acc.host:
+        out["invite_token"] = d["invite_token"]   # for the Room's invite link (/d/<id>/join?t=...); the host only
+    return out
 
 
-def photo_out(row) -> dict:
+def photo_out(p: dict, url: str | None) -> dict:
     return {
-        "id": row["id"],
-        "person_id": row["person_id"],
-        "file": row["file"],
-        "url": f"/api/days/{row['day_id']}/files/{row['file']}",
-        "taken_at": row["taken_at"],
-        "lat": row["lat"],
-        "lng": row["lng"],
-        "has_time": row["taken_at"] is not None,
-        "has_place": row["lat"] is not None and row["lng"] is not None,
+        "id": p["id"],
+        "person_id": p["person_id"],
+        "file": p["file"],
+        "url": url,
+        "taken_at": p["taken_at"],
+        "lat": p["lat"],
+        "lng": p["lng"],
+        "has_time": p["taken_at"] is not None,
+        "has_place": p["lat"] is not None and p["lng"] is not None,
     }
+
+
+def photos_out(day_id: str, rows: list[dict]) -> list[dict]:
+    """The photos with a URL each: the file route (local), or a signed URL into Storage (Supabase), made in one go."""
+    urls = storage.files().urls(day_id, [p["file"] for p in rows]) if rows else {}
+    return [photo_out(p, urls.get(p["file"])) for p in rows]
 
 
 def photo_sort_key(p: dict):
@@ -141,39 +193,41 @@ def photo_sort_key(p: dict):
     return (0, t.timestamp(), p["id"])
 
 
-def write_people_json(conn, day_id: str) -> None:
-    """people.json in the pipeline's format, from the database."""
+def write_people_json(r, day_id: str) -> None:
+    """people.json in the pipeline's format, from the database (local backend: the day folder)."""
     people = {}
-    for r in conn.execute("SELECT * FROM people WHERE day_id = ? ORDER BY rowid", (day_id,)):
-        entry = {"name": r["name"]}
-        if r["pronouns"]:
-            entry["pronouns"] = r["pronouns"]
-        entry["color"] = r["color"]
-        people[r["id"]] = entry
+    for p in r.people(day_id):
+        entry = {"name": p["name"]}
+        if p["pronouns"]:
+            entry["pronouns"] = p["pronouns"]
+        entry["color"] = p["color"]
+        people[p["id"]] = entry
     path = store.day_dir(day_id) / "people.json"
     path.write_text(json.dumps(people, ensure_ascii=False, indent=1) + "\n")
 
 
-def insert_photo(conn, day_id: str, person_id: str, folder: Path, path: Path) -> dict:
-    """Read the photo's EXIF and add its row. path is inside folder (the day folder)."""
-    ex = read_exif(path)
-    rel = path.relative_to(folder).as_posix()             # photos/<person>/<file>
+def insert_photo(r, day_id: str, person_id: str, name: str, data: bytes) -> dict:
+    """Read the stored photo's EXIF and add its row (photos/<person>/<name>). Returns the row."""
+    ex = exif_of(data)
     gps = ex.get("gps")
-    conn.execute(
-        "INSERT INTO photos (id, day_id, person_id, file, taken_at, lat, lng, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (f"{person_id}/{path.name}", day_id, person_id, rel, ex["time"].isoformat() if ex.get("time") else None,
-         gps[0] if gps else None, gps[1] if gps else None, now()),
-    )
-    return photo_out(conn.execute("SELECT * FROM photos WHERE day_id = ? AND id = ?", (day_id, f"{person_id}/{path.name}")).fetchone())
+    photo_id = f"{person_id}/{name}"
+    r.insert_photo(day_id, photo_id, person_id, f"photos/{person_id}/{name}", ex.get("time"),
+                   gps[0] if gps else None, gps[1] if gps else None,
+                   sha256=hashlib.sha256(data).hexdigest() if store.supabase() else None)
+    return r.photo(day_id, photo_id)
 
 
-def new_day_id(conn, name: str) -> str:
+def new_day_id(r, name: str) -> str:
     base = slug(name, "day")
     alphabet = string.ascii_lowercase + string.digits
     while True:
         day_id = f"{base}-{''.join(secrets.choice(alphabet) for _ in range(4))}"
-        if conn.execute("SELECT 1 FROM days WHERE id = ?", (day_id,)).fetchone() is None and not store.day_dir(day_id).exists():
+        if r.day(day_id) is None and (store.supabase() or not store.day_dir(day_id).exists()):
             return day_id
+
+
+def not_on_supabase(what: str) -> HTTPException:
+    return HTTPException(501, f"{what} isn't on Supabase yet.")
 
 
 # ------------------------------------------------------------------ palette and genres
@@ -200,39 +254,33 @@ class DayPatch(BaseModel):
 
 
 @router.post("/days", status_code=201)
-def create_day(body: DayIn):
+def create_day(body: DayIn, who: Caller = Depends(caller)):
     name = body.name.strip()
     if not name:
         raise HTTPException(422, "The day needs a name.")
-    conn = store.connect()
-    try:
-        with conn:
-            day_id = new_day_id(conn, name)
-            folder = store.day_dir(day_id)
-            (folder / "photos").mkdir(parents=True)
-            (folder / "selfies").mkdir()
-            (folder / "people.json").write_text("{}\n")
-            conn.execute("INSERT INTO days (id, name, date, host_person, genre, created_at) VALUES (?, ?, ?, NULL, ?, ?)",
-                         (day_id, name, body.date.isoformat(), DEFAULT_GENRE, now()))
-        return day_out(conn, day_id)
-    finally:
-        conn.close()
+    with store.repo() as r:
+        with r.tx():
+            day_id = new_day_id(r, name)
+            storage.files().create_day(day_id)
+            # the invite link's secret: 192 random bits (Supabase backend; the local one has no logins)
+            token = secrets.token_urlsafe(24) if store.supabase() else None
+            r.insert_day(day_id, name, body.date.isoformat(), DEFAULT_GENRE, host_user=who.user_id, invite_token=token)
+        return day_out(r, day_id, Access(r.day(day_id), None, True))
 
 
 @router.get("/days/{day_id}")
-def get_day(day_id: str):
-    conn = store.connect()
-    try:
-        return day_out(conn, day_id)
-    finally:
-        conn.close()
+def get_day(day_id: str, t: str | None = None, who: Caller = Depends(caller)):
+    """t: the invite token, so the join screen can show the day before joining (Supabase backend)."""
+    with store.repo() as r:
+        return day_out(r, day_id, open_day(r, day_id, who, token=t))
 
 
 @router.patch("/days/{day_id}")
-def patch_day(day_id: str, body: DayPatch):
-    conn = store.connect()
-    try:
-        day = day_row(conn, day_id)
+def patch_day(day_id: str, body: DayPatch, who: Caller = Depends(caller)):
+    with store.repo() as r:
+        acc = open_day(r, day_id, who)
+        only_host(acc, "change the day")
+        day = acc.day
         changes = {}
         if body.name is not None:
             if not body.name.strip():
@@ -243,16 +291,14 @@ def patch_day(day_id: str, body: DayPatch):
         if body.genre is not None and body.genre != day["genre"]:
             if body.genre not in GENRES:
                 raise HTTPException(422, f"Unknown narrator style {body.genre!r}. Pick one of: {', '.join(GENRES)}.")
-            if is_built(conn, day_id, day["genre"]):
+            if is_built(r, day_id, day["genre"]):
                 raise HTTPException(409, f"This day is already built as {GENRES[day['genre']][0].lower()}. The narrator "
                                          "can't be changed after the build.")
             changes["genre"] = body.genre
         if changes:
-            with conn:
-                conn.execute(f"UPDATE days SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?", (*changes.values(), day_id))
-        return day_out(conn, day_id)
-    finally:
-        conn.close()
+            with r.tx():
+                r.update_day(day_id, **changes)
+        return day_out(r, day_id, acc)
 
 
 # ------------------------------------------------------------------ people
@@ -270,14 +316,18 @@ def selfie_jpeg(upload: UploadFile | None) -> bytes | None:
 
 @router.post("/days/{day_id}/people", status_code=201)
 def add_person(
+    request: Request,
     day_id: str,
     name: str = Form(...),
     color: str = Form(...),
     pronouns: str = Form(""),
     consent: str = Form("true"),
     host: str = Form("false"),
+    t: str = Form(""),
     selfie: UploadFile | None = File(None),
+    who: Caller = Depends(caller),
 ):
+    """t (form field or query parameter): the invite token; the host joins without it (Supabase backend)."""
     name = name.strip()
     if not name:
         raise HTTPException(422, "Please enter your name.")
@@ -285,40 +335,44 @@ def add_person(
     if color not in pal:
         raise HTTPException(422, f"Unknown colour {color!r}.")
     agreed = is_true(consent)
-    # A selfie is only kept with consent to face matching; it's converted before anyone is added, so a bad file adds nobody.
-    picture = selfie_jpeg(selfie) if agreed else None
-
-    with _lock:
-        conn = store.connect()
+    token = t or request.query_params.get("t")
+    with _lock, store.repo() as r:
+        # who may join is checked before the selfie is even read
+        acc = open_day(r, day_id, who, token=token)
+        if acc.me is not None:
+            raise HTTPException(409, f"You've already joined this day as {acc.me['name']}.")
+        # A selfie is only kept with consent to face matching; it's converted before anyone is added, so a bad file adds nobody.
+        picture = selfie_jpeg(selfie) if agreed else None
+        day = acc.day
+        holder = r.color_holder(day_id, color)
+        if holder is not None:
+            raise HTTPException(409, f"{color.capitalize()} is already taken by {holder}. Pick another colour.")
+        base = slug(name, "person")
+        taken = {p["id"] for p in r.people(day_id)}
+        pid, n = base, 2
+        while pid in taken:
+            pid, n = f"{base}-{n}", n + 1
+        fs = storage.files()
+        selfie_rel = None
+        if picture:
+            selfie_rel = f"selfies/{pid}.jpg"
+            fs.put(day_id, selfie_rel, picture)
+        if not store.supabase():
+            (store.day_dir(day_id) / "photos" / pid).mkdir(parents=True, exist_ok=True)
         try:
-            day = day_row(conn, day_id)
-            holder = conn.execute("SELECT name FROM people WHERE day_id = ? AND color = ?", (day_id, color)).fetchone()
-            if holder is not None:
-                raise HTTPException(409, f"{color.capitalize()} is already taken by {holder['name']}. Pick another colour.")
-            base = slug(name, "person")
-            taken = {r["id"] for r in conn.execute("SELECT id FROM people WHERE day_id = ?", (day_id,))}
-            pid, n = base, 2
-            while pid in taken:
-                pid, n = f"{base}-{n}", n + 1
-            folder = store.day_dir(day_id)
-            selfie_rel = None
-            if picture:
-                (folder / "selfies").mkdir(parents=True, exist_ok=True)
-                (folder / "selfies" / f"{pid}.jpg").write_bytes(picture)
-                selfie_rel = f"selfies/{pid}.jpg"
-            (folder / "photos" / pid).mkdir(parents=True, exist_ok=True)
-            with conn:
-                conn.execute(
-                    "INSERT INTO people (id, day_id, name, pronouns, color, selfie, consent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (pid, day_id, name, pronouns.strip() or None, color, selfie_rel, int(agreed), now()),
-                )
-                if is_true(host) and not day["host_person"]:
-                    conn.execute("UPDATE days SET host_person = ? WHERE id = ?", (pid, day_id))
-            write_people_json(conn, day_id)
-            row = conn.execute("SELECT * FROM people WHERE day_id = ? AND id = ?", (day_id, pid)).fetchone()
-            return person_out(row, 0)
-        finally:
-            conn.close()
+            with r.tx():
+                r.insert_person(day_id, pid, name, pronouns.strip() or None, color, selfie_rel, agreed, user_id=who.user_id)
+                if is_true(host) and acc.host and not day["host_person"]:
+                    r.update_day(day_id, host_person=pid)
+        except store.Conflict as exc:   # Postgres: another request got there first
+            if exc.constraint == "people_day_id_user_id_key":
+                raise HTTPException(409, "You've already joined this day.")
+            if exc.constraint == "people_day_id_color_key":
+                raise HTTPException(409, f"{color.capitalize()} was just taken. Pick another colour.")
+            raise HTTPException(409, "Someone joined with that name at the same moment. Try again.")
+        if not store.supabase():
+            write_people_json(r, day_id)
+        return person_out(r.person(day_id, pid), 0)
 
 
 # ------------------------------------------------------------------ photos
@@ -331,61 +385,98 @@ def safe_filename(name: str) -> str:
     return f"{stem or 'photo'}.{ext}"
 
 
+def free_local_name(target: Path, fname: str, small: bytes, data: bytes) -> str | None:
+    """Local backend: the file name to store under in the person's folder (-2, -3, ... when taken), or None when the
+    same photo is already there."""
+    stem, ext = fname.rsplit(".", 1)
+    path, n = target / fname, 2
+    while path.exists():
+        if path.read_bytes() in (small, data):   # data: a photo stored before shrinking
+            return None
+        path, n = target / f"{stem}-{n}.{ext}", n + 1
+    return path.name
+
+
+def free_supabase_name(r, day_id: str, person_id: str, fname: str, small: bytes, data: bytes) -> str | None:
+    """Supabase backend: the same, by the database. The same photo anywhere in the day (by SHA-256 of the stored file,
+    or of the upload for a photo stored as it came, such as the Berlin import) counts as already added."""
+    if r.has_photo_hash(day_id, {hashlib.sha256(small).hexdigest(), hashlib.sha256(data).hexdigest()}):
+        return None
+    stem, ext = fname.rsplit(".", 1)
+    taken = r.photo_ids(day_id, person_id)
+    name, n = fname, 2
+    while f"{person_id}/{name}" in taken:
+        name, n = f"{stem}-{n}.{ext}", n + 1
+    return name
+
+
+def small_copy(data: bytes, width: int) -> bytes | None:
+    """A JPEG copy at most width pixels wide, or None when the photo is narrow enough already."""
+    import cv2
+    import numpy as np
+
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return None
+    h, w = img.shape[:2]
+    if w <= width:
+        return None
+    img = cv2.resize(img, (width, max(1, round(h * width / w))), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, THUMB_QUALITY])
+    return buf.tobytes() if ok else None
+
+
 @router.post("/days/{day_id}/people/{person_id}/photos", status_code=201)
-def upload_photos(day_id: str, person_id: str, files: list[UploadFile] = File(...)):
+def upload_photos(day_id: str, person_id: str, files: list[UploadFile] = File(...), who: Caller = Depends(caller)):
     added, skipped = [], []
-    with _lock:
-        conn = store.connect()
-        try:
-            day_row(conn, day_id)
-            if conn.execute("SELECT 1 FROM people WHERE day_id = ? AND id = ?", (day_id, person_id)).fetchone() is None:
-                raise HTTPException(404, f"No person {person_id!r} in this day.")
-            folder = store.day_dir(day_id)
-            target = folder / "photos" / person_id
+    supa = store.supabase()
+    with _lock, store.repo() as r:
+        open_day(r, day_id, who)
+        person = r.person(day_id, person_id)
+        if person is None:
+            raise HTTPException(404, f"No person {person_id!r} in this day.")
+        if supa and person["user_id"] != who.user_id:
+            raise HTTPException(403, "You can only add your own photos.")
+        fs = storage.files()
+        target = store.day_dir(day_id) / "photos" / person_id
+        if not supa:
             target.mkdir(parents=True, exist_ok=True)
-            for f in files:
-                label = f.filename or "unnamed file"
-                data = f.file.read()
-                if data[:2] != JPEG_MAGIC:
-                    skipped.append({"file": label, "reason": "only JPEG photos for now"})
-                    continue
-                small = shrink(data)   # 1024 px on the long side, upright, time and GPS kept; the original isn't kept
-                if small is None:
-                    skipped.append({"file": label, "reason": "couldn't read this photo"})
-                    continue
-                fname = safe_filename(f.filename or "")
-                stem, ext = fname.rsplit(".", 1)
-                path, n = target / fname, 2
-                duplicate = False
-                while path.exists():
-                    if path.read_bytes() in (small, data):   # data: a photo stored before shrinking
-                        duplicate = True
-                        break
-                    path, n = target / f"{stem}-{n}.{ext}", n + 1
-                if duplicate:
-                    skipped.append({"file": label, "reason": "already added"})
-                    continue
-                path.write_bytes(small)
-                with conn:
-                    added.append(insert_photo(conn, day_id, person_id, folder, path))
-            return {"added": added, "skipped": skipped}
-        finally:
-            conn.close()
+        for f in files:
+            label = f.filename or "unnamed file"
+            data = f.file.read()
+            if data[:2] != JPEG_MAGIC:
+                skipped.append({"file": label, "reason": "only JPEG photos for now"})
+                continue
+            small = shrink(data)   # 1024 px on the long side, upright, time and GPS kept; the original isn't kept
+            if small is None:
+                skipped.append({"file": label, "reason": "couldn't read this photo"})
+                continue
+            fname = safe_filename(f.filename or "")
+            name = (free_supabase_name(r, day_id, person_id, fname, small, data) if supa
+                    else free_local_name(target, fname, small, data))
+            if name is None:
+                skipped.append({"file": label, "reason": "already added"})
+                continue
+            rel = f"photos/{person_id}/{name}"
+            fs.put(day_id, rel, small)
+            thumb = small_copy(small, storage.THUMB_W) if supa else None   # local: made on request (?w=)
+            if thumb:
+                fs.put(day_id, storage.thumb_rel(rel), thumb)
+            try:
+                with r.tx():
+                    added.append(insert_photo(r, day_id, person_id, name, small))
+            except store.Conflict:   # Postgres: the same photo was added at the same moment by another request
+                fs.delete(day_id, [rel, storage.thumb_rel(rel)])
+                skipped.append({"file": label, "reason": "already added"})
+        return {"added": photos_out(day_id, added), "skipped": skipped}
 
 
 @router.get("/days/{day_id}/photos")
-def list_photos(day_id: str, person: str | None = None):
-    conn = store.connect()
-    try:
-        day_row(conn, day_id)
-        sql, args = "SELECT * FROM photos WHERE day_id = ?", [day_id]
-        if person:
-            sql += " AND person_id = ?"
-            args.append(person)
-        photos = [photo_out(r) for r in conn.execute(sql, args)]
-        return sorted(photos, key=photo_sort_key)
-    finally:
-        conn.close()
+def list_photos(day_id: str, person: str | None = None, who: Caller = Depends(caller)):
+    with store.repo() as r:
+        open_day(r, day_id, who)
+        rows = r.photos(day_id, person)
+    return sorted(photos_out(day_id, rows), key=photo_sort_key)
 
 
 # Smaller copies of the photos for the player (its photo poles, the photo pins on the map and the panel's strip):
@@ -423,12 +514,24 @@ def thumbnail(base: Path, target: Path, width: int) -> Path:
 
 
 @router.get("/days/{day_id}/files/{path:path}")
-def day_file(day_id: str, path: str, w: int | None = None):
-    conn = store.connect()
-    try:
-        day_row(conn, day_id)
-    finally:
-        conn.close()
+def day_file(day_id: str, path: str, w: int | None = None, who: Caller = Depends(caller)):
+    """A file of the day. Local backend: served from the day folder (?w= makes a smaller copy). Supabase backend: a
+    redirect to a signed URL (?w= picks the stored small copy, if there is one); the API's own lists already carry
+    signed URLs, so this is only for paths the browser builds itself."""
+    with store.repo() as r:
+        open_day(r, day_id, who)
+    if store.supabase():
+        if not storage.safe_rel(path):
+            raise HTTPException(403, "That path is outside the day folder.")
+        if w is not None and w not in THUMB_WIDTHS:
+            raise HTTPException(422, f"w must be between {THUMB_WIDTHS.start} and {THUMB_WIDTHS.stop - 1}.")
+        fs = storage.files()
+        rels = [path] if w is None else [storage.thumb_rel(path), path]
+        urls = fs.urls(day_id, rels)
+        url = next((urls[rel] for rel in rels if urls[rel]), None)
+        if url is None:
+            raise HTTPException(404, "No such file in this day.")
+        return RedirectResponse(url, status_code=307)
     base = store.day_dir(day_id).resolve()
     target = (base / path).resolve()
     if not target.is_relative_to(base):
@@ -446,16 +549,17 @@ def day_file(day_id: str, path: str, w: int | None = None):
 
 # ------------------------------------------------------------------ the Berlin test day
 @router.post("/days/import/berlin", status_code=201)
-def import_berlin():
+def import_berlin(who: Caller = Depends(caller)):
     """A copy of testdata/berlin-day as a new day: photos, selfies, people.json and the cached results in out/ (so the
     build costs nothing). Never raw/ or refs/ (internal reference photos)."""
+    if store.supabase():
+        raise not_on_supabase("The Berlin import")
     if not (BERLIN / "photos").is_dir() or not (BERLIN / "people.json").is_file():
         raise HTTPException(500, "testdata/berlin-day is missing its photos or people.json.")
     profiles = json.loads((BERLIN / "people.json").read_text())
-    conn = store.connect()
-    try:
-        with _lock, conn:
-            day_id = new_day_id(conn, "Berlin test day")
+    with _lock, store.repo() as r:
+        with r.tx():
+            day_id = new_day_id(r, "Berlin test day")
             folder = store.day_dir(day_id)
             folder.mkdir(parents=True)
             shutil.copytree(BERLIN / "photos", folder / "photos")
@@ -471,22 +575,17 @@ def import_berlin():
             for pid, p in profiles.items():
                 (folder / "photos" / pid).mkdir(exist_ok=True)
                 selfie = f"selfies/{pid}.jpg" if (folder / "selfies" / f"{pid}.jpg").is_file() else None
-                conn.execute(
-                    "INSERT INTO people (id, day_id, name, pronouns, color, selfie, consent, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
-                    (pid, day_id, p.get("name") or pid.capitalize(), p.get("pronouns") or None, p.get("color"), selfie, now()),
-                )
+                r.insert_person(day_id, pid, p.get("name") or pid.capitalize(), p.get("pronouns") or None, p.get("color"),
+                                selfie, True)
             photos = []
             for path in sorted((folder / "photos").glob("*/*")):
                 if path.suffix.lower() in (".jpg", ".jpeg") and path.parent.name in profiles:
-                    photos.append(insert_photo(conn, day_id, path.parent.name, folder, path))
+                    photos.append(insert_photo(r, day_id, path.parent.name, path.name, path.read_bytes()))
             times = sorted((dt.datetime.fromisoformat(p["taken_at"]) for p in photos if p["taken_at"]), key=lambda t: t.timestamp())
             date = times[0].date().isoformat() if times else BERLIN_DATE
             host = "mia" if "mia" in profiles else next(iter(profiles), None)
-            conn.execute("INSERT INTO days (id, name, date, host_person, genre, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                         (day_id, "Berlin test day", date, host, DEFAULT_GENRE, now()))
-        out = day_out(conn, day_id)
+            r.insert_day(day_id, "Berlin test day", date, DEFAULT_GENRE, host_person=host)
+        out = day_out(r, day_id, Access(r.day(day_id), None, True))
         if not has_out:
             out["warning"] = "testdata/berlin-day/out is missing, so building this day will make paid calls."
         return out
-    finally:
-        conn.close()

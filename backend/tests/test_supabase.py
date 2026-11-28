@@ -1,0 +1,346 @@
+"""The Supabase backend (RELIVE_BACKEND=supabase): who may see and change a day, and that photos round-trip through
+Postgres and Storage exactly as in the local backend.
+
+Runs only against the LOCAL Supabase stack (`npx --yes supabase@3.1.0 start`), never a hosted project: the settings
+come from .env.supabase-local or `npx --yes supabase@3.1.0 status`, and every URL must point at this machine.
+Without the stack the tests skip. Logins are real anonymous sign-ins on the local Auth (3 per run; the local limit is
+30 per hour). Every day, file and user made here is deleted again.
+"""
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+BERLIN = REPO / "testdata" / "berlin-day"
+BEN_PHOTO = BERLIN / "photos" / "ben" / "20260718_092031.jpg"
+ENV_FILE = REPO / ".env.supabase-local"
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+CLI = ["npx", "--yes", "supabase@3.1.0"]
+
+
+# ------------------------------------------------------------------ the local stack
+def local_settings() -> dict | None:
+    """DATABASE_URL, SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_PUBLISHABLE_KEY of the local stack, or None."""
+    if ENV_FILE.is_file():
+        cfg = {}
+        for line in ENV_FILE.read_text().splitlines():
+            key, sep, value = line.partition("=")
+            if sep and not key.strip().startswith("#"):
+                cfg[key.strip()] = value.strip()
+    else:
+        try:
+            out = subprocess.run([*CLI, "status", "-o", "json"], cwd=REPO, capture_output=True, text=True, timeout=60)
+            st = json.loads(out.stdout) if out.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            st = None
+        if not st:
+            return None
+        cfg = {"DATABASE_URL": st.get("DB_URL"), "SUPABASE_URL": st.get("API_URL"),
+               "SUPABASE_SECRET_KEY": st.get("SECRET_KEY"), "SUPABASE_PUBLISHABLE_KEY": st.get("PUBLISHABLE_KEY")}
+    keys = ("DATABASE_URL", "SUPABASE_URL", "SUPABASE_SECRET_KEY", "SUPABASE_PUBLISHABLE_KEY")
+    return {k: cfg[k] for k in keys} if all(cfg.get(k) for k in keys) else None
+
+
+@pytest.fixture(scope="session")
+def supa():
+    import httpx
+    import psycopg
+
+    cfg = local_settings()
+    if cfg is None:
+        pytest.skip("local Supabase stack not running (npx --yes supabase@3.1.0 start)")
+    for key in ("DATABASE_URL", "SUPABASE_URL"):
+        if urlparse(cfg[key]).hostname not in LOCAL_HOSTS:
+            pytest.skip(f"{key} isn't on this machine: these tests only run against the local Supabase stack")
+    try:
+        httpx.get(f"{cfg['SUPABASE_URL']}/auth/v1/health", headers={"apikey": cfg["SUPABASE_PUBLISHABLE_KEY"]}, timeout=3).raise_for_status()
+        psycopg.connect(cfg["DATABASE_URL"], connect_timeout=3).close()
+    except (httpx.HTTPError, psycopg.Error):
+        pytest.skip("local Supabase stack not reachable (npx --yes supabase@3.1.0 start)")
+    return cfg
+
+
+@pytest.fixture(scope="session")
+def users(supa):
+    """Three anonymous logins on the local Auth: host, guest, outsider -> {token, id}. Deleted at the end."""
+    import httpx
+
+    made = {}
+    for name in ("host", "guest", "outsider"):
+        r = httpx.post(f"{supa['SUPABASE_URL']}/auth/v1/signup", json={}, headers={"apikey": supa["SUPABASE_PUBLISHABLE_KEY"]})
+        if r.status_code == 429:
+            pytest.skip("local Auth's anonymous sign-in limit reached (30 per hour); try again later")
+        r.raise_for_status()
+        made[name] = {"token": r.json()["access_token"], "id": r.json()["user"]["id"]}
+    yield made
+    for u in made.values():
+        httpx.delete(f"{supa['SUPABASE_URL']}/auth/v1/admin/users/{u['id']}", headers={"apikey": supa["SUPABASE_SECRET_KEY"]})
+
+
+@pytest.fixture
+def supa_env(supa, users, tmp_path, monkeypatch):
+    """The process set to the Supabase backend on the local stack. Afterwards, every day the test users host is
+    deleted, with its files."""
+    import psycopg
+
+    monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+    monkeypatch.setenv("RELIVE_DATA_DIR", str(tmp_path / "data"))
+    for k, v in supa.items():
+        monkeypatch.setenv(k, v)
+    yield
+    import files
+
+    monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+    with psycopg.connect(supa["DATABASE_URL"], autocommit=True) as conn:
+        ids = [u["id"] for u in users.values()]
+        days = [r[0] for r in conn.execute("DELETE FROM days WHERE host_user = ANY(%s::uuid[]) RETURNING id", (ids,))]
+    for day_id in days:
+        files.SupabaseFiles().delete_day(day_id)
+
+
+@pytest.fixture
+def api(supa_env):
+    from fastapi.testclient import TestClient
+
+    import main
+
+    with TestClient(main.app) as c:
+        yield c
+
+
+def h(user) -> dict:
+    return {"Authorization": f"Bearer {user['token']}"}
+
+
+def make_day(c, host, name="Big Saturday"):
+    r = c.post("/api/days", json={"name": name, "date": "2026-07-18"}, headers=h(host))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def join(c, day, user, name, color, **form):
+    return c.post(f"/api/days/{day['id']}/people", data={"name": name, "color": color, **form}, headers=h(user))
+
+
+def upload(c, day, user, person, *named):
+    return c.post(f"/api/days/{day['id']}/people/{person}/photos", headers=h(user),
+                  files=[("files", (n, data, "image/jpeg")) for n, data in named])
+
+
+def db(supa, sql, args=()):
+    import psycopg
+
+    with psycopg.connect(supa["DATABASE_URL"]) as conn:
+        return conn.execute(sql, args).fetchall()
+
+
+# ------------------------------------------------------------------ logins
+def test_bad_tokens_are_refused(api, users):
+    import jwt
+
+    url = "/api/days/nope-0000"
+    assert api.get(url).status_code == 401
+    assert api.get(url, headers={"Authorization": "Bearer nonsense"}).status_code == 401
+    # a real token with someone else's user id put in: the signature no longer fits
+    head, payload, sig = users["outsider"]["token"].split(".")
+    claims = jwt.decode(users["outsider"]["token"], options={"verify_signature": False})
+    forged = jwt.utils.base64url_encode(json.dumps({**claims, "sub": users["host"]["id"]}).encode()).decode()
+    assert api.get(url, headers={"Authorization": f"Bearer {head}.{forged}.{sig}"}).status_code == 401
+    # a shared-secret token made up by someone without the project's secret (checked by Auth, which refuses it)
+    hs = jwt.encode({**claims, "sub": users["host"]["id"]}, "not-the-projects-secret-not-the-projects-secret", algorithm="HS256")
+    assert api.get(url, headers={"Authorization": f"Bearer {hs}"}).status_code == 401
+    # signed in: an unknown day is a plain 404; the public routes need no login
+    assert api.get(url, headers=h(users["outsider"])).status_code == 404
+    assert all(api.get(f"/api/{p}").status_code == 200 for p in ("health", "palette", "genres"))
+
+
+# ------------------------------------------------------------------ who may see a day
+def test_non_member_cannot_read_a_day(api, users):
+    """Someone with a login but no person in the day learns nothing, not even that it exists; members see it all."""
+    import files
+    import httpx
+
+    host, guest, outsider = users["host"], users["guest"], users["outsider"]
+    day = make_day(api, host)
+    assert join(api, day, host, "Mia", "fuchsia", host="true").status_code == 201
+    assert upload(api, day, host, "mia", ("a.jpg", BEN_PHOTO.read_bytes())).status_code == 201
+    fs = files.SupabaseFiles()
+    fs.put(day["id"], "out/episode-nature.json", json.dumps({"day": {"genre": "nature"}, "photos": [
+        {"id": "mia/a.jpg", "file": "photos/mia/a.jpg"}]}).encode(), "application/json")
+    fs.put(day["id"], "out/map.json", b'{"areas": []}', "application/json")
+
+    base = f"/api/days/{day['id']}"
+    unknown = api.get("/api/days/nope-0000", headers=h(outsider)).json()["detail"]
+    for path in ("", "/photos", "/episode", "/map", "/build", "/files/photos/mia/a.jpg"):
+        r = api.get(base + path, headers=h(outsider), follow_redirects=False)
+        assert r.status_code == 404, (path, r.text)
+        assert r.json()["detail"] == unknown.replace("nope-0000", day["id"])   # the same answer as for no day at all
+    assert join(api, day, outsider, "Lea", "emerald").status_code == 404   # no invite token: can't join either
+
+    assert join(api, day, guest, "Ben", "tangerine", t=day["invite_token"]).status_code == 201
+    got = api.get(base, headers=h(guest)).json()
+    assert [p["id"] for p in got["people"]] == ["mia", "ben"] and got["has_episode"] is True
+    assert "invite_token" not in got                                      # only the host gets the invite token
+    assert api.get(base, headers=h(host)).json()["invite_token"] == day["invite_token"]
+    ep = api.get(base + "/episode", headers=h(guest)).json()
+    [p] = ep["photos"]
+    assert httpx.get(p["url"]).content == fs.read(day["id"], "photos/mia/a.jpg")
+    assert httpx.get(p["thumb"]).content == fs.read(day["id"], "thumbs/640/photos/mia/a.jpg")
+    assert api.get(base + "/map", headers=h(guest)).json() == {"areas": []}
+
+
+def test_join_needs_the_invite_token(api, users, supa):
+    host, guest = users["host"], users["guest"]
+    day = make_day(api, host)
+    base = f"/api/days/{day['id']}"
+    wrong = "x" * len(day["invite_token"])
+    assert join(api, day, guest, "Ben", "tangerine").status_code == 404
+    assert join(api, day, guest, "Ben", "tangerine", t=wrong).status_code == 404
+    assert api.get(f"{base}?t={wrong}", headers=h(guest)).status_code == 404
+    # the join screen shows the day with the token, without the token itself
+    seen = api.get(f"{base}?t={day['invite_token']}", headers=h(guest))
+    assert seen.status_code == 200 and "invite_token" not in seen.json()
+    assert db(supa, "SELECT count(*) FROM people WHERE day_id = %s", (day["id"],))[0][0] == 0
+
+    # the token as a query parameter works too (the invite link carries ?t=)
+    r = api.post(f"{base}/people?t={day['invite_token']}", data={"name": "Ben", "color": "tangerine", "host": "true"}, headers=h(guest))
+    assert r.status_code == 201, r.text
+    assert join(api, day, guest, "Ben again", "cobalt", t=day["invite_token"]).status_code == 409   # one person per login
+    # the host joins without a token; "host" from a guest didn't make them the host
+    assert join(api, day, host, "Mia", "fuchsia", host="true").status_code == 201
+    got = api.get(base, headers=h(host)).json()
+    assert got["host_person"] == "mia" and [p["id"] for p in got["people"]] == ["ben", "mia"]
+
+
+# ------------------------------------------------------------------ who may change a day
+def test_only_the_host_changes_or_builds(api, users, supa):
+    host, guest = users["host"], users["guest"]
+    day = make_day(api, host)
+    base = f"/api/days/{day['id']}"
+    join(api, day, host, "Mia", "fuchsia", host="true")
+    join(api, day, guest, "Ben", "tangerine", t=day["invite_token"])
+    assert api.patch(base, json={"name": "Ben's day", "genre": "sports"}, headers=h(guest)).status_code == 403
+    assert api.post(base + "/build/estimate", headers=h(guest)).status_code == 403
+    assert api.post(base + "/build", json={"confirm_paid": True}, headers=h(guest)).status_code == 403
+    got = api.get(base, headers=h(guest)).json()
+    assert (got["name"], got["genre"]) == ("Big Saturday", "nature")
+    assert api.get(base + "/build", headers=h(guest)).json() is None   # members may watch the build screen
+
+    r = api.patch(base, json={"name": "Picnic", "genre": "sports"}, headers=h(host))
+    assert r.status_code == 200 and (r.json()["name"], r.json()["genre"]) == ("Picnic", "sports")
+    # the host gets as far as the build, which isn't on Supabase yet (step 3); nothing was queued
+    assert api.post(base + "/build/estimate", headers=h(host)).status_code == 501
+    assert api.post(base + "/build", json={"confirm_paid": True}, headers=h(host)).status_code == 501
+    assert db(supa, "SELECT count(*) FROM jobs WHERE day_id = %s", (day["id"],))[0][0] == 0
+
+
+def test_upload_only_into_own_person(api, users):
+    import files
+
+    host, guest, outsider = users["host"], users["guest"], users["outsider"]
+    day = make_day(api, host)
+    join(api, day, host, "Mia", "fuchsia", host="true")
+    join(api, day, guest, "Ben", "tangerine", t=day["invite_token"])
+    photo = ("a.jpg", BEN_PHOTO.read_bytes())
+    assert upload(api, day, guest, "mia", photo).status_code == 403
+    assert upload(api, day, host, "ben", photo).status_code == 403      # not even the host
+    assert upload(api, day, outsider, "ben", photo).status_code == 404
+    assert api.get(f"/api/days/{day['id']}/photos", headers=h(host)).json() == []
+    fs = files.SupabaseFiles()
+    assert not fs.exists(day["id"], "photos/mia/a.jpg") and not fs.exists(day["id"], "photos/ben/a.jpg")
+
+
+# ------------------------------------------------------------------ photos
+def sample_photos() -> list[tuple[str, bytes]]:
+    """Photos whose times are easy to get wrong: Berlin (+02:00), a sideways iPhone photo in New York (-04:00, turned
+    and shrunk on upload), a camera without a UTC offset, and a JPEG without EXIF."""
+    import cv2
+    import numpy as np
+
+    from services.photos import exif_segment, write_exif
+
+    sideways = np.full((1500, 2000, 3), 90, np.uint8)
+    ok, big = cv2.imencode(".jpg", sideways, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    ny = write_exif(big.tobytes(), exif_segment("Apple", "iPhone 15", "2026:07:04 14:03:12", "-04:00", (40.712345, -74.006789), orientation=6))
+    ok, small = cv2.imencode(".jpg", np.full((600, 800, 3), 140, np.uint8))
+    no_offset = write_exif(small.tobytes(), exif_segment("Canon", "EOS", "2026:07:18 11:30:00", None, None))
+    ok, bare = cv2.imencode(".jpg", np.full((8, 8, 3), 100, np.uint8))
+    return [("berlin.jpg", BEN_PHOTO.read_bytes()), ("IMG_0001.jpg", ny), ("canon.jpg", no_offset), ("bare.jpg", bare.tobytes())]
+
+
+def test_upload_round_trip_matches_local(supa_env, supa, users, monkeypatch):
+    """The same uploads through both backends give the same photos list (ids, times with their own offsets, places),
+    and the signed URL downloads the very file the local backend stores: shrunk, at most 1024 px."""
+    import cv2
+    import httpx
+    import numpy as np
+    from fastapi.testclient import TestClient
+
+    import files
+    import main
+    import store
+
+    photos = sample_photos()
+    monkeypatch.setenv("RELIVE_BACKEND", "local")
+    with TestClient(main.app) as c:
+        day = c.post("/api/days", json={"name": "Local", "date": "2026-07-18"}).json()
+        c.post(f"/api/days/{day['id']}/people", data={"name": "Ben", "color": "tangerine"})
+        c.post(f"/api/days/{day['id']}/people/ben/photos", files=[("files", (n, d, "image/jpeg")) for n, d in photos])
+        local = c.get(f"/api/days/{day['id']}/photos").json()
+        local_bytes = {p["id"]: (store.day_dir(day["id"]) / p["file"]).read_bytes() for p in local}
+
+    monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+    host = users["host"]
+    with TestClient(main.app) as c:
+        day = make_day(c, host)
+        join(c, day, host, "Ben", "tangerine", host="true")
+        r = upload(c, day, host, "ben", *photos)
+        assert r.status_code == 201 and r.json()["skipped"] == [], r.text
+        remote = c.get(f"/api/days/{day['id']}/photos", headers=h(host)).json()
+
+    fields = ("id", "person_id", "file", "taken_at", "lat", "lng", "has_time", "has_place")
+    assert [{k: p[k] for k in fields} for p in remote] == [{k: p[k] for k in fields} for p in local]
+    by_id = {p["id"]: p for p in remote}
+    assert by_id["ben/berlin.jpg"]["taken_at"] == "2026-07-18T09:20:31+02:00"
+    assert by_id["ben/IMG_0001.jpg"]["taken_at"] == "2026-07-04T14:03:12-04:00"
+    assert by_id["ben/canon.jpg"]["taken_at"] == "2026-07-18T11:30:00"
+    assert by_id["ben/bare.jpg"]["taken_at"] is None
+    rows = dict(db(supa, "SELECT id, taken_offset_min FROM photos WHERE day_id = %s", (day["id"],)))
+    assert rows == {"ben/berlin.jpg": 120, "ben/IMG_0001.jpg": -240, "ben/canon.jpg": None, "ben/bare.jpg": None}
+
+    for p in remote:
+        assert urlparse(p["url"]).path.startswith("/storage/v1/object/sign/photos/") and "token=" in p["url"]
+        got = httpx.get(p["url"])
+        assert got.status_code == 200 and got.content == local_bytes[p["id"]]
+        assert max(cv2.imdecode(np.frombuffer(got.content, np.uint8), cv2.IMREAD_COLOR).shape[:2]) <= 1024
+    thumb = files.SupabaseFiles().read(day["id"], "thumbs/640/photos/ben/IMG_0001.jpg")
+    assert cv2.imdecode(np.frombuffer(thumb, np.uint8), cv2.IMREAD_COLOR).shape[:2] == (853, 640)
+    assert httpx.get(remote[0]["url"].replace("token=", "token=x")).status_code != 200   # the signature matters
+
+
+def test_duplicate_photo_by_sha256(api, users, supa):
+    import files
+
+    host, guest = users["host"], users["guest"]
+    day = make_day(api, host)
+    join(api, day, host, "Mia", "fuchsia", host="true")
+    join(api, day, guest, "Ben", "tangerine", t=day["invite_token"])
+    jpeg = BEN_PHOTO.read_bytes()
+    assert [p["id"] for p in upload(api, day, guest, "ben", ("a.jpg", jpeg)).json()["added"]] == ["ben/a.jpg"]
+    # the same photo under another name, and from another person: one photo in the day
+    again = upload(api, day, guest, "ben", ("b.jpg", jpeg)).json()
+    assert again["added"] == [] and again["skipped"] == [{"file": "b.jpg", "reason": "already added"}]
+    assert upload(api, day, host, "mia", ("c.jpg", jpeg)).json()["skipped"][0]["reason"] == "already added"
+    # another photo under a taken name gets -2
+    other = next(f for f in sorted(BEN_PHOTO.parent.glob("*.jpg")) if f != BEN_PHOTO).read_bytes()
+    assert [p["id"] for p in upload(api, day, guest, "ben", ("a.jpg", other)).json()["added"]] == ["ben/a-2.jpg"]
+
+    rows = db(supa, "SELECT id, sha256 FROM photos WHERE day_id = %s ORDER BY id", (day["id"],))
+    fs = files.SupabaseFiles()
+    assert [(i, s) for i, s in rows] == [(i, hashlib.sha256(fs.read(day["id"], f"photos/{i}")).hexdigest()) for i, _ in rows]
+    assert [i for i, _ in rows] == ["ben/a-2.jpg", "ben/a.jpg"]
+    assert not fs.exists(day["id"], "photos/ben/b.jpg") and not fs.exists(day["id"], "photos/mia/c.jpg")

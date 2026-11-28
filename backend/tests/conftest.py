@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("RELIVE_BACKEND", "local")   # these tests are about the local backend, whatever the shell says
     monkeypatch.setenv("RELIVE_DATA_DIR", str(tmp_path / "data"))
     from fastapi.testclient import TestClient
 

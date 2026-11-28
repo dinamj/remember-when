@@ -1,6 +1,9 @@
 """The app's API. Run from the repo root:
 
     .venv/bin/uvicorn main:app --app-dir backend --port 8000
+
+RELIVE_BACKEND=local (the default) keeps everything in SQLite and day folders; RELIVE_BACKEND=supabase uses Postgres,
+Storage and logins (store.py).
 """
 from contextlib import asynccontextmanager
 
@@ -16,7 +19,8 @@ VERSION = "0.1"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     store.init()
-    jobs.recover()
+    if not store.supabase():   # Supabase: builds come in step 3, and with them recovering their jobs
+        jobs.recover()
     yield
 
 
@@ -27,11 +31,8 @@ api = APIRouter(prefix="/api")
 @api.get("/health")
 def health():
     try:
-        conn = store.connect()
-        try:
-            conn.execute("SELECT 1 FROM days LIMIT 1")
-        finally:
-            conn.close()
+        with store.repo() as r:
+            r.ping()
         db = "ok"
     except Exception as exc:  # report, don't crash: the badge shows it
         db = f"error: {exc}"

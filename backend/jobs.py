@@ -11,6 +11,10 @@ alone (no model call). A build whose estimate is $0.00 runs inside gemini.paid_c
 ever wrong the build stops with an error instead of spending money. A paid build needs confirm_paid (the app's Build
 button sends it; the UI never shows prices), so no other caller spends by accident. Every build start prints its
 estimate to the server log, the only place the app's costs show.
+
+Supabase backend (store.py): only the host may ask for an estimate or build, and both answer 501 until the build job
+downloads and uploads the day folder. The progress, episode and map routes work:
+the episode and map come from the builds bucket (<day>/out/...), with signed URLs for the photos.
 """
 import contextlib
 import json
@@ -19,12 +23,14 @@ import threading
 import time
 import traceback
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+import files as storage
 import store
-from days import GENRES, day_row, now
+from auth import Caller, caller
+from days import GENRES, not_on_supabase, only_host, open_day
 from services import build, gemini
 from services.build import STEPS
 
@@ -62,48 +68,29 @@ def new_progress(genre: str, blocked: bool) -> dict:
             "steps": [{"key": k, "label": label, "status": "pending", "detail": "", "cost": 0.0} for k, label in STEPS]}
 
 
-def job_out(row) -> dict:
-    progress = json.loads(row["progress"] or "{}")
+def job_out(row: dict) -> dict:
+    progress = row["progress"]
     return {"id": row["id"], "day_id": row["day_id"], "status": row["status"], "error": row["error"],
             "genre": progress.get("genre"), "paid": progress.get("paid", False), "steps": progress.get("steps", []),
             "cost_so_far": progress.get("cost_so_far", 0.0), "seconds": progress.get("seconds"),
             "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
 
-def latest_job(conn, day_id: str):
-    return conn.execute("SELECT * FROM jobs WHERE day_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", (day_id,)).fetchone()
-
-
 def save(job_id: str, progress: dict, status: str | None = None, error: str | None = None) -> None:
     progress["cost_so_far"] = round(sum(s.get("cost") or 0 for s in progress["steps"]), 4)
-    conn = store.connect()
-    try:
-        with conn:
-            sets, args = ["progress = ?", "updated_at = ?"], [json.dumps(progress), now()]
-            if status:
-                sets.append("status = ?"); args.append(status)
-            if error is not None:
-                sets.append("error = ?"); args.append(error)
-            conn.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE id = ?", (*args, job_id))
-    finally:
-        conn.close()
+    with store.repo() as r, r.tx():
+        r.update_job(job_id, progress, status=status, error=error)
 
 
 def recover() -> None:
     """On startup: a job that was queued or running when the server stopped will never finish."""
-    conn = store.connect()
-    try:
-        rows = conn.execute("SELECT * FROM jobs WHERE status IN ('queued', 'running')").fetchall()
-        with conn:
-            for r in rows:
-                progress = json.loads(r["progress"] or "{}")
-                for s in progress.get("steps", []):
-                    if s["status"] == "running":
-                        s["status"] = "error"
-                conn.execute("UPDATE jobs SET status = 'error', error = 'interrupted', progress = ?, updated_at = ? WHERE id = ?",
-                             (json.dumps(progress), now(), r["id"]))
-    finally:
-        conn.close()
+    with store.repo() as r, r.tx():
+        for job in r.active_jobs():
+            progress = job["progress"]
+            for s in progress.get("steps", []):
+                if s["status"] == "running":
+                    s["status"] = "error"
+            r.update_job(job["id"], progress, status="error", error="interrupted")
 
 
 # ------------------------------------------------------------------ the job
@@ -156,90 +143,104 @@ class BuildIn(BaseModel):
     confirm_paid: bool = False
 
 
-def day_genre(day_id: str) -> str:
+def checked_genre(day: dict) -> str:
     """The day's genre: the only one the app builds and plays."""
-    conn = store.connect()
-    try:
-        g = day_row(conn, day_id)["genre"]
-    finally:
-        conn.close()
+    g = day["genre"]
     if g not in GENRES:
         raise HTTPException(422, f"Unknown narrator style {g!r}. Pick one of: {', '.join(GENRES)}.")
     return g
 
 
+def host_day(day_id: str, who: Caller, what: str) -> dict:
+    """The day, for the host only (403 for other members, 404 for anyone else)."""
+    with store.repo() as r:
+        acc = open_day(r, day_id, who)
+    only_host(acc, what)
+    return acc.day
+
+
 @router.post("/days/{day_id}/build/estimate")
-def build_estimate(day_id: str):
-    return estimate(day_id, day_genre(day_id))
+def build_estimate(day_id: str, who: Caller = Depends(caller)):
+    day = host_day(day_id, who, "build the day")
+    if store.supabase():
+        raise not_on_supabase("Building")
+    return estimate(day_id, checked_genre(day))
 
 
 @router.post("/days/{day_id}/build", status_code=202)
-def start_build(day_id: str, body: BuildIn | None = None):
+def start_build(day_id: str, body: BuildIn | None = None, who: Caller = Depends(caller)):
     body = body or BuildIn()
-    genre = day_genre(day_id)
-    with _start_lock:
-        conn = store.connect()
-        try:
-            last = latest_job(conn, day_id)
-            if last is not None and last["status"] in ("queued", "running"):
-                raise HTTPException(409, {"message": "This day is already being built.", "job": job_out(last)})
-            est = estimate(day_id, genre)
-            if est["total"] > 0 and not body.confirm_paid:
-                raise HTTPException(409, {"message": f"This build calls Gemini and costs about ${est['total']:.2f}. "
-                                                     "Confirm to build.", "estimate": est})
-            job_id = secrets.token_hex(6)
-            blocked = est["total"] == 0
-            log_estimate(day_id, job_id, est)
-            progress = new_progress(genre, blocked)
-            with conn:
-                conn.execute("INSERT INTO jobs (id, day_id, kind, status, progress, error, created_at, updated_at) "
-                             "VALUES (?, ?, 'build', 'queued', ?, NULL, ?, ?)", (job_id, day_id, json.dumps(progress), now(), now()))
-            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        finally:
-            conn.close()
+    day = host_day(day_id, who, "build the day")
+    if store.supabase():
+        raise not_on_supabase("Building")
+    genre = checked_genre(day)
+    with _start_lock, store.repo() as r:
+        last = r.latest_job(day_id)
+        if last is not None and last["status"] in ("queued", "running"):
+            raise HTTPException(409, {"message": "This day is already being built.", "job": job_out(last)})
+        est = estimate(day_id, genre)
+        if est["total"] > 0 and not body.confirm_paid:
+            raise HTTPException(409, {"message": f"This build calls Gemini and costs about ${est['total']:.2f}. "
+                                                 "Confirm to build.", "estimate": est})
+        job_id = secrets.token_hex(6)
+        blocked = est["total"] == 0
+        log_estimate(day_id, job_id, est)
+        with r.tx():
+            r.insert_job(job_id, day_id, new_progress(genre, blocked))
+        row = r.job(job_id)
     threading.Thread(target=run_job, args=(job_id, day_id, genre, blocked), name=f"build-{day_id}", daemon=True).start()
     return job_out(row)
 
 
 @router.get("/days/{day_id}/build")
-def build_progress(day_id: str):
-    conn = store.connect()
-    try:
-        day_row(conn, day_id)
-        row = latest_job(conn, day_id)
-    finally:
-        conn.close()
+def build_progress(day_id: str, who: Caller = Depends(caller)):
+    with store.repo() as r:
+        open_day(r, day_id, who)
+        row = r.latest_job(day_id)
     return None if row is None else job_out(row)   # null, not 404: the build screen polls this before the first build
 
 
 @router.get("/days/{day_id}/episode")
-def episode(day_id: str):
+def episode(day_id: str, who: Caller = Depends(caller)):
     """The day's episode (out/episode-<the day's genre>.json, services/export.py) with
-    a url on every photo, served from the day folder. Other genres' files in out/ (CLI comparisons) aren't served. The
-    file has no thumbnails (export.add_thumbs only feeds the --app-js file), so the url is the full photo."""
-    g = day_genre(day_id)
-    f = store.day_dir(day_id) / "out" / f"episode-{g}.json"
-    if not f.is_file():
+    a url on every photo. Other genres' files in out/ (CLI comparisons) aren't served. Local backend: the file route,
+    and the file has no thumbnails (export.add_thumbs only feeds the --app-js file), so the url is the full photo
+    and the player asks for ?w= copies. Supabase backend: signed URLs, plus a signed thumb (the 640 px copy made on
+    upload, or the full photo when there is none), which the player prefers for its small pictures."""
+    with store.repo() as r:
+        g = checked_genre(open_day(r, day_id, who).day)
+    fs = storage.files()
+    raw = fs.read(day_id, f"out/episode-{g}.json")
+    if raw is None:
         raise HTTPException(404, f"No {GENRES[g][0].lower()} episode yet. Build the day first.")
-    ep = json.loads(f.read_text())
-    for p in ep.get("photos", []):
-        p["url"] = f"/api/days/{day_id}/files/{p['file']}"
+    ep = json.loads(raw)
+    if store.supabase():
+        photos = [p for p in ep.get("photos", []) if p.get("file") and storage.safe_rel(p["file"])]
+        urls = fs.urls(day_id, [p["file"] for p in photos] + [storage.thumb_rel(p["file"]) for p in photos])
+        for p in photos:
+            p["url"] = urls[p["file"]]
+            p["thumb"] = urls[storage.thumb_rel(p["file"])] or p["url"]
+    else:
+        for p in ep.get("photos", []):
+            p["url"] = f"/api/days/{day_id}/files/{p['file']}"
     return ep
 
 
-
 @router.get("/days/{day_id}/map")
-def day_map(day_id: str):
+def day_map(day_id: str, who: Caller = Depends(caller)):
     """The day's map (services/basemap.py: OpenStreetMap areas, roads, detail around the places), made by the build.
     404 until a build made it; the player then shows plain ground."""
-    conn = store.connect()
-    try:
-        day_row(conn, day_id)   # 404 for an unknown day
-    finally:
-        conn.close()
+    with store.repo() as r:
+        open_day(r, day_id, who)   # 404 for an unknown day
+    # no-cache: the browser asks again each time (cheap with the ETag), so a rebuilt map shows at once; without it the
+    # browser may reuse an old map for a while (heuristic caching from Last-Modified)
+    headers = {"Cache-Control": "no-cache"}
+    if store.supabase():
+        raw = storage.files().read(day_id, "out/map.json")
+        if raw is None:
+            raise HTTPException(404, "No map yet. Build the day first.")
+        return Response(raw, media_type="application/json", headers=headers)
     f = store.day_dir(day_id) / "out" / "map.json"
     if not f.is_file():
         raise HTTPException(404, "No map yet. Build the day first.")
-    # no-cache: the browser asks again each time (cheap with the ETag), so a rebuilt map shows at once; without it the
-    # browser may reuse an old map for a while (heuristic caching from Last-Modified)
-    return FileResponse(f, media_type="application/json", headers={"Cache-Control": "no-cache"})
+    return FileResponse(f, media_type="application/json", headers=headers)
