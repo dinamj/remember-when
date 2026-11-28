@@ -1,0 +1,382 @@
+{
+ "name": "The DELTA Campus",
+ "venue": {
+  "kind": "indoor auditorium",
+  "indoor": true,
+  "ground": "floor",
+  "ground_color": "silver"
+ },
+ "plinth": {
+  "size": [
+   14,
+   13
+  ]
+ },
+ "edges": [],
+ "zones": [
+  {
+   "id": "stage",
+   "label": "on stage",
+   "at": [
+    0,
+    -4.0
+   ]
+  },
+  {
+   "id": "audience",
+   "label": "audience seating",
+   "at": [
+    0,
+    1.5
+   ]
+  },
+  {
+   "id": "back_area",
+   "label": "standing tables",
+   "at": [
+    3.0,
+    5.2
+   ]
+  }
+ ],
+ "props": [
+  {
+   "type": "block",
+   "id": "stage_main",
+   "at": [
+    0,
+    -4.2
+   ],
+   "rot": 0,
+   "size": [
+    11.2,
+    0.5,
+    3.0
+   ],
+   "color": "magenta"
+  },
+  {
+   "type": "block",
+   "id": "stage_step",
+   "at": [
+    0,
+    -2.4
+   ],
+   "rot": 0,
+   "size": [
+    11.2,
+    0.25,
+    0.6
+   ],
+   "color": "magenta"
+  },
+  {
+   "type": "signStand",
+   "id": "qr_sign",
+   "at": [
+    0,
+    -1.2
+   ],
+   "rot": 0,
+   "color": "paper"
+  },
+  {
+   "type": "seatBlock",
+   "id": "seats_left",
+   "at": [
+    -3.0,
+    1.5
+   ],
+   "rot": 180,
+   "cols": 5,
+   "rows": 6,
+   "pitch": [
+    0.7,
+    0.9
+   ],
+   "seated": "all"
+  },
+  {
+   "type": "seatBlock",
+   "id": "seats_right",
+   "at": [
+    3.0,
+    1.5
+   ],
+   "rot": 180,
+   "cols": 5,
+   "rows": 6,
+   "pitch": [
+    0.7,
+    0.9
+   ],
+   "seated": "all"
+  },
+  {
+   "type": "highTable",
+   "id": "high_table_1",
+   "at": [
+    4.5,
+    5.2
+   ],
+   "rot": 0,
+   "size": [
+    1.6,
+    0.7
+   ],
+   "color": "paper"
+  },
+  {
+   "type": "highTable",
+   "id": "high_table_2",
+   "at": [
+    1.5,
+    5.2
+   ],
+   "rot": 0,
+   "size": [
+    1.6,
+    0.7
+   ],
+   "color": "paper"
+  },
+  {
+   "type": "screen",
+   "id": "screen",
+   "at": [
+    0,
+    -5.0
+   ],
+   "rot": 0,
+   "on": "stage_main",
+   "size": [
+    2.8,
+    1.6
+   ],
+   "slide": {
+    "title": "Team Relive",
+    "subtitle": "The DELTA Campus"
+   }
+  },
+  {
+   "type": "speakerColumn",
+   "id": "speaker_left",
+   "at": [
+    -2.2,
+    -4.7
+   ],
+   "rot": 0,
+   "on": "stage_main",
+   "color": "charcoal"
+  },
+  {
+   "type": "speakerColumn",
+   "id": "speaker_right",
+   "at": [
+    2.2,
+    -4.7
+   ],
+   "rot": 0,
+   "on": "stage_main",
+   "color": "charcoal"
+  },
+  {
+   "type": "lectern",
+   "id": "lectern",
+   "at": [
+    -3.5,
+    -3.5
+   ],
+   "rot": 0,
+   "on": "stage_main",
+   "color": "paper"
+  },
+  {
+   "type": "sofa",
+   "id": "sofa",
+   "at": [
+    3.6,
+    -4.8
+   ],
+   "rot": 0,
+   "on": "stage_main",
+   "size": [
+    2.0,
+    0.85
+   ],
+   "color": "denim"
+  },
+  {
+   "type": "loungeChair",
+   "id": "lounge_left",
+   "at": [
+    -0.9,
+    -4.0
+   ],
+   "rot": 25,
+   "on": "stage_main",
+   "color": "coral"
+  },
+  {
+   "type": "loungeChair",
+   "id": "lounge_right",
+   "at": [
+    0.9,
+    -4.0
+   ],
+   "rot": -25,
+   "on": "stage_main",
+   "color": "coral"
+  },
+  {
+   "type": "sideTable",
+   "id": "coffee_table",
+   "at": [
+    0,
+    -4.0
+   ],
+   "rot": 0,
+   "on": "stage_main",
+   "color": "silver"
+  },
+  {
+   "type": "plant",
+   "id": "plant_left",
+   "at": [
+    -4.9,
+    -4.8
+   ],
+   "rot": 0,
+   "on": "stage_main",
+   "size": 1.1,
+   "color": "pine"
+  },
+  {
+   "type": "plant",
+   "id": "plant_right",
+   "at": [
+    5.1,
+    -4.8
+   ],
+   "rot": 0,
+   "on": "stage_main",
+   "size": 1.1,
+   "color": "pine"
+  }
+ ],
+ "photos": [
+  {
+   "at": [
+    -5.5,
+    0.5
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    -2.39,
+    2.54
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    0,
+    5.5
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    -3.98,
+    -0.56
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    0.41,
+    0.99
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    -5.14,
+    -2.56
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    -3.88,
+    -1.96
+   ],
+   "h": 2.2
+  }
+ ],
+ "people": [
+  {
+   "id": "jonas",
+   "name": "Jonas",
+   "shirt": "blue",
+   "legs": "denim",
+   "at": [
+    -3.5,
+    -3.9
+   ],
+   "pose": "standing",
+   "rot": 0,
+   "doing": "presenting on stage at the lectern",
+   "based_on": [
+    "p16"
+   ],
+   "prop": "stage_main",
+   "arms": "present"
+  },
+  {
+   "id": "ben",
+   "name": "Ben",
+   "shirt": "leaf",
+   "legs": "sand",
+   "at": [
+    -1.6,
+    0.1
+   ],
+   "pose": "seated",
+   "rot": 180,
+   "doing": "eating a pretzel in the audience",
+   "based_on": [
+    "p12",
+    "p16",
+    "p17"
+   ],
+   "prop": "seats_left",
+   "holding": "snack",
+   "arms": "eat"
+  },
+  {
+   "id": "mia",
+   "name": "Mia",
+   "shirt": "honey",
+   "legs": "sand",
+   "at": [
+    -2.3,
+    0.1
+   ],
+   "pose": "seated",
+   "rot": 180,
+   "doing": "watching the presentation in the audience",
+   "based_on": [
+    "p12",
+    "p13"
+   ],
+   "prop": "seats_left"
+  }
+ ],
+ "_meta": {
+  "place": "place2",
+  "unbuilt_types": [],
+  "people_notes": []
+ }
+}

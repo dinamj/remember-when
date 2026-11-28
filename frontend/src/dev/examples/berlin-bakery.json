@@ -1,0 +1,344 @@
+{
+ "name": "Gorilla Bäckerei",
+ "venue": {
+  "kind": "bakery and sidewalk cafe",
+  "indoor": false,
+  "ground": "pavement",
+  "ground_color": "silver"
+ },
+ "plinth": {
+  "size": [
+   12,
+   10
+  ]
+ },
+ "edges": [
+  {
+   "side": "west",
+   "kind": "building front",
+   "depth_m": 1
+  },
+  {
+   "side": "east",
+   "kind": "street",
+   "depth_m": 2
+  },
+  {
+   "side": "north",
+   "kind": "open"
+  },
+  {
+   "side": "south",
+   "kind": "open"
+  }
+ ],
+ "zones": [
+  {
+   "id": "outside_seating",
+   "label": "at the sidewalk tables",
+   "at": [
+    -0.8,
+    1.0
+   ]
+  },
+  {
+   "id": "bakery_counter",
+   "label": "at the pastry counter",
+   "at": [
+    -3.6,
+    -1.5
+   ]
+  },
+  {
+   "id": "storefront",
+   "label": "outside the bakery window",
+   "at": [
+    -1.2,
+    2.8
+   ]
+  }
+ ],
+ "props": [
+  {
+   "type": "shopWindow",
+   "id": "shop_window",
+   "at": [
+    -2.2,
+    0.0
+   ],
+   "rot": 90,
+   "size": [
+    8.0,
+    1.0
+   ],
+   "color": "wood"
+  },
+  {
+   "type": "counter",
+   "id": "counter_1",
+   "at": [
+    -3.6,
+    -1.5
+   ],
+   "rot": 90,
+   "size": [
+    3.2,
+    1.0,
+    0.8
+   ],
+   "color": "wood"
+  },
+  {
+   "type": "wallShelf",
+   "id": "shelf_1",
+   "at": [
+    -4.8,
+    -1.5
+   ],
+   "rot": 90,
+   "size": [
+    2.8,
+    2.0,
+    0.4
+   ],
+   "color": "wood"
+  },
+  {
+   "type": "block",
+   "id": "oven_block",
+   "at": [
+    -4.0,
+    2.0
+   ],
+   "rot": 90,
+   "size": [
+    2.2,
+    1.8,
+    1.4
+   ],
+   "color": "silver"
+  },
+  {
+   "type": "bistroTable",
+   "id": "bistro_1",
+   "at": [
+    -0.8,
+    1.5
+   ],
+   "rot": 0,
+   "color": "blue"
+  },
+  {
+   "type": "bistroTable",
+   "id": "bistro_2",
+   "at": [
+    -0.8,
+    -0.8
+   ],
+   "rot": 0,
+   "color": "blue"
+  },
+  {
+   "type": "bistroTable",
+   "id": "bistro_3",
+   "at": [
+    -0.8,
+    -3.0
+   ],
+   "rot": 0,
+   "color": "teal"
+  },
+  {
+   "type": "bench",
+   "id": "bench_1",
+   "at": [
+    1.2,
+    -1.5
+   ],
+   "rot": 90,
+   "color": "wood"
+  },
+  {
+   "type": "bicycle",
+   "id": "bike_1",
+   "at": [
+    3.5,
+    2.5
+   ],
+   "rot": 180,
+   "color": "charcoal"
+  },
+  {
+   "type": "bicycle",
+   "id": "bike_2",
+   "at": [
+    3.5,
+    1.4
+   ],
+   "rot": 170,
+   "color": "graphite"
+  },
+  {
+   "type": "bicycle",
+   "id": "bike_3",
+   "at": [
+    3.5,
+    -2.0
+   ],
+   "rot": 180,
+   "color": "charcoal"
+  },
+  {
+   "type": "roundTree",
+   "id": "tree_1",
+   "at": [
+    4.2,
+    -3.2
+   ],
+   "rot": 0,
+   "size": [
+    1.1
+   ],
+   "color": "leaf"
+  },
+  {
+   "type": "roundTree",
+   "id": "tree_2",
+   "at": [
+    4.2,
+    3.4
+   ],
+   "rot": 0,
+   "size": [
+    1.0
+   ],
+   "color": "leaf"
+  },
+  {
+   "type": "bin",
+   "id": "bin_1",
+   "at": [
+    -1.4,
+    -4.2
+   ],
+   "rot": 90,
+   "color": "graphite"
+  }
+ ],
+ "photos": [
+  {
+   "at": [
+    -0.91,
+    4.5
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    -2.8,
+    0.2
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    2.54,
+    1.06
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    -2.7,
+    4.5
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    -1.55,
+    -0.92
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    -3.54,
+    3.41
+   ],
+   "h": 2.2
+  },
+  {
+   "at": [
+    -1.95,
+    3.43
+   ],
+   "h": 2.2
+  }
+ ],
+ "people": [
+  {
+   "id": "ben",
+   "name": "Ben",
+   "shirt": "green",
+   "legs": "sand",
+   "at": [
+    -0.8,
+    0.9
+   ],
+   "pose": "seated",
+   "rot": 0,
+   "doing": "eating a croissant at the table",
+   "based_on": [
+    "p03",
+    "p04",
+    "p08"
+   ],
+   "prop": "bistro_1",
+   "holding": "snack",
+   "arms": "eat"
+  },
+  {
+   "id": "jonas",
+   "name": "Jonas",
+   "shirt": "blue",
+   "legs": "denim",
+   "at": [
+    -0.2,
+    1.5
+   ],
+   "pose": "seated",
+   "rot": -90,
+   "doing": "laughing with coffee at the table",
+   "based_on": [
+    "p04",
+    "p08"
+   ],
+   "prop": "bistro_1",
+   "holding": "drink"
+  },
+  {
+   "id": "mia",
+   "name": "Mia",
+   "shirt": "honey",
+   "legs": "sand",
+   "at": [
+    -0.8,
+    2.1
+   ],
+   "pose": "seated",
+   "rot": 180,
+   "doing": "having breakfast and taking a selfie",
+   "based_on": [
+    "p04",
+    "p08"
+   ],
+   "prop": "bistro_1"
+  }
+ ],
+ "_meta": {
+  "place": "place1",
+  "unbuilt_types": [],
+  "people_notes": []
+ }
+}

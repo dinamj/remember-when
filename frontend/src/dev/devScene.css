@@ -1,0 +1,102 @@
+/* The dev scene page (/dev/scene/:place). Class names
+   carry a ds- prefix (and the rest is scoped to .dev-scene) because the app has its own .seg, .hint and friends.
+   The page fills its positioned parent: the area under the app's top bar. */
+.dev-scene {
+  position: absolute; inset: 0; overflow: hidden;
+  color-scheme: light;
+  background: #e6e6e6;
+  color: #2a2a2a;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+.dev-scene .ds-stage {
+  position: absolute; inset: 0; overflow: hidden;
+  --bg0: #f7f7f7; --bg1: #ececec; --bg2: #dbdbdb;
+  background: radial-gradient(120% 95% at 50% 40%, var(--bg0) 0%, var(--bg1) 52%, var(--bg2) 100%);
+}
+.dev-scene:not([data-palette="clay"]) .ds-stage { --bg0: #f9f7f3; --bg1: #efece6; --bg2: #e0dcd4; }
+.dev-scene .ds-stage canvas { position: relative; display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+.dev-scene .scene-labels { position: absolute; inset: 0; pointer-events: none; }
+
+.dev-scene .tag {
+  font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+  color: #6a6a6a; padding: 3px 7px 3px 8px; border-radius: 999px;
+  background: rgba(255,255,255,.72);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.05), 0 1px 3px rgba(0,0,0,.06);
+  white-space: nowrap; user-select: none;
+}
+
+.dev-scene .ds-hud {
+  position: absolute; top: 0; left: 0; right: 0; box-sizing: border-box;
+  padding-top: max(16px, env(safe-area-inset-top, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+.dev-scene .ds-hud-row {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+  gap: 10px 16px;
+}
+.dev-scene .ds-hud-text { flex: 1 1 220px; min-width: 0; }
+.dev-scene .ds-seg {
+  pointer-events: auto; flex: 0 0 auto;
+  display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px;
+  background: rgba(255,255,255,.66);
+  border: 1px solid rgba(0,0,0,.09);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.dev-scene .ds-seg button,
+.dev-scene .ds-seg a {
+  font: inherit; font-size: 11px; font-weight: 500; color: #6a6a6a; line-height: normal;
+  padding: 5px 11px; border: 0; border-radius: 999px; background: transparent; cursor: pointer;
+  text-decoration: none; min-height: 0;
+  transition: background .2s, color .2s, box-shadow .2s;
+}
+.dev-scene .ds-seg button:hover,
+.dev-scene .ds-seg a:hover { color: #2e2e2e; }
+.dev-scene .ds-seg button[aria-pressed="true"],
+.dev-scene .ds-seg a[aria-current="page"] {
+  background: #fff; color: #2a2a2a;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.06), 0 1px 3px rgba(0,0,0,.08);
+}
+.dev-scene .ds-seg button:focus-visible,
+.dev-scene .ds-seg a:focus-visible { outline: 2px solid #8a8a8a; outline-offset: 1px; }
+.dev-scene .ds-places { margin-top: 8px; }
+.dev-scene .ds-title {
+  font-size: 13px; font-weight: 600; letter-spacing: .01em; color: #2e2e2e;
+  overflow-wrap: anywhere;
+}
+.dev-scene .ds-note { margin-top: 4px; font-size: 11px; color: #8b8b8b; overflow-wrap: anywhere; }
+
+.dev-scene .ds-foot {
+  position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+.dev-scene .ds-hint { flex: 1 1 auto; min-width: 0; font-size: 11px; color: #959595; overflow-wrap: anywhere; }
+.dev-scene .ds-hint .touch { display: none; }
+@media (pointer: coarse) { .dev-scene .ds-hint .touch { display: inline; } .dev-scene .ds-hint .mouse { display: none; } }
+
+.dev-scene .ds-orbit {
+  pointer-events: auto; flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 7px;
+  font: inherit; font-size: 11px; font-weight: 500; color: #4a4a4a;
+  padding: 6px 11px 6px 9px; border-radius: 999px; cursor: pointer;
+  background: rgba(255,255,255,.66);
+  border: 1px solid rgba(0,0,0,.09);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  transition: background .2s, border-color .2s;
+}
+.dev-scene .ds-orbit:hover { background: rgba(255,255,255,.9); }
+.dev-scene .ds-orbit:focus-visible { outline: 2px solid #8a8a8a; outline-offset: 2px; }
+.dev-scene .ds-orbit .dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  border: 1.5px solid #7a7a7a; box-sizing: border-box; transition: background .2s;
+}
+.dev-scene .ds-orbit[aria-pressed="true"] .dot { background: #5a5a5a; border-color: #5a5a5a; }
+@media (max-width: 560px) { .dev-scene .ds-hint { display: none; } .dev-scene .ds-foot { justify-content: flex-end; } }
