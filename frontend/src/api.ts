@@ -159,7 +159,7 @@ export type NewPerson = {
   t?: string | null
 }
 
-export type BuildStepKey = 'places' | 'names' | 'route' | 'map' | 'sortout' | 'faces' | 'describe' | 'venue' | 'script' | 'awards' | 'export'
+export type BuildStepKey = 'places' | 'names' | 'route' | 'map' | 'sortout' | 'faces' | 'describe' | 'venue' | 'facts' | 'script' | 'awards' | 'export'
 
 export type BuildStepStatus = 'pending' | 'running' | 'done' | 'error' | 'skipped'
 export type BuildStep = { key: BuildStepKey; label: string; status: BuildStepStatus; detail: string }

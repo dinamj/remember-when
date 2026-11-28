@@ -18,7 +18,7 @@ SECRET=${SECRET:-remember-when-env}
 TEST_LOGIN=${TEST_LOGIN:-1}           # on for the group test and the demo
 IMAGE="$REGION-docker.pkg.dev/$PROJECT/$SERVICE/app"
 # the .env lines the hosted app needs; nothing else goes into the secret
-KEYS='GEMINI_API_KEY|GRADIUM_API_KEY|SUPABASE_URL|SUPABASE_PUBLISHABLE_KEY|SUPABASE_SECRET_KEY|DATABASE_URL'
+KEYS='GEMINI_API_KEY|GRADIUM_API_KEY|TAVILY_API_KEY|SUPABASE_URL|SUPABASE_PUBLISHABLE_KEY|SUPABASE_SECRET_KEY|DATABASE_URL'
 g() { gcloud --project "$PROJECT" "$@"; }
 
 secrets() {

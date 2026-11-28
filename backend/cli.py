@@ -1,6 +1,7 @@
 """The photo pipeline from the command line, on any day folder. Run from the repo root:
 
     .venv/bin/python backend/cli.py run-day testdata/berlin-day                  # steps 0-4: places ... venue
+    .venv/bin/python backend/cli.py facts testdata/berlin-day                     # background per place (Tavily)
     .venv/bin/python backend/cli.py script testdata/berlin-day --genre all --model both
     .venv/bin/python backend/cli.py awards testdata/berlin-day --genre all
     .venv/bin/python backend/cli.py awards testdata/berlin-day --genre nature --plan  # who gets what, no call (free)
@@ -18,9 +19,9 @@
 
 Every command calls the same service functions as the app's build job (services/), with the same cache in <day>/out/.
 
-Money: paid Gemini and Gradium calls are blocked by default. Every command runs inside gemini.paid_calls_blocked(), so a missing
+Money: paid Gemini, Tavily and Gradium calls are blocked by default. Every command runs inside gemini.paid_calls_blocked(), so a missing
 cache entry stops the command with an error instead of spending money. Commands that may call them (run-day, script,
-awards, voice, build) take --allow-paid: the CLI then prints the cost estimate (dollars for Gemini, credits for Gradium)
+facts, awards, voice, build) take --allow-paid: the CLI then prints the cost estimate (dollars for Gemini, credits for Gradium)
 and asks for "y" before it calls anything (--yes skips the question). With nothing to pay it runs blocked anyway.
 
 pull and push copy a day between the Supabase backend and a local folder, e.g. for a paid build from the terminal
@@ -36,7 +37,7 @@ import pathlib
 import sys
 
 from services import build as B
-from services import awards, basemap, export, gemini, route, run_day, script, voice
+from services import awards, basemap, export, facts, gemini, route, run_day, script, voice
 from services.script import GENRES, MODELS
 
 
@@ -54,7 +55,8 @@ def print_estimate(est):
         if s["key"] == "map":   # free, but it may ask OpenStreetMap (Overpass)
             print(f"  {s['label']:<40} {'cached' if s['cached'] else str(s['calls']) + ' requests':>10}  free")
         if s["paid"]:
-            price = f"{s['credits']:,} Gradium credits" if s["key"] == "voice" else usd(s["cost"])
+            price = (f"{s['credits']:,} Gradium credits" if s["key"] == "voice" else
+                     f"{usd(s['cost'])} ({s['credits']} Tavily credits)" if s["key"] == "facts" and s["credits"] else usd(s["cost"]))
             print(f"  {s['label']:<40} {'cached' if s['cached'] else str(s['calls']) + ' call' + ('s' if s['calls'] != 1 else ''):>10}"
                   f"  {price}")
     for w in est["warnings"]:
@@ -74,7 +76,7 @@ def guarded(a, estimate, work):
         with gemini.paid_calls_blocked():
             return work()
     if not a.yes:
-        what = " and ".join(x for x in (f"Gemini calls for about {usd(est['total'])}" if est["total"] else "",
+        what = " and ".join(x for x in (f"Gemini and Tavily calls for about {usd(est['total'])}" if est["total"] else "",
                                         f"Gradium calls for about {est['credits']:,} credits" if est.get("credits") else "") if x)
         answer = input(f"This makes paid {what}. Type y to go on: ")
         if answer.strip().lower() != "y":
@@ -91,6 +93,14 @@ def cmd_run_day(a):
         return 1 if failed else 0
 
     return guarded(a, lambda: B.estimate(a.day, [], steps=["describe", "venue"], redo=a.redo), work)
+
+
+def cmd_facts(a):
+    def work():
+        res = facts.run(a.day, on_step=lambda k, status, info: print(f"[facts] {status}: {info.get('detail', '')}", flush=True))
+        return 1 if res["failed"] else 0
+
+    return guarded(a, lambda: B.estimate(a.day, [], steps=["facts"]), work)
 
 
 def cmd_script(a):
@@ -372,6 +382,8 @@ def parser():
 
     p = add("run-day", cmd_run_day, "steps 0-4: places, names, route, map, sort out, faces, describe, venue", paid=True)
     p.add_argument("--redo", choices=["describe", "venue"], help="ignore cached results from this step on (paid)")
+    add("facts", cmd_facts, "step 5a: background facts per place for the narrator, one Tavily search each (paid, credits)",
+        paid=True)
     p = add("script", cmd_script, "step 5: the narrator's script per genre, and out/script/review.html", paid=True)
     p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
     p.add_argument("--model", default="neon", choices=list(MODELS) + ["both"])

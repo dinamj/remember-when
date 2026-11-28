@@ -86,7 +86,8 @@ def log_estimate(day_id: str, job_id: str, est: dict) -> None:
     lines = [f"[build {day_id}] job {job_id}, {est['genre']}: {est['photos']} photos, {est['places']} places, {cost}"]
     for s in est["steps"]:
         if not s["cached"]:
-            price = f"{s['credits']:,} credits" if s["key"] == "voice" else f"${s['cost']:.4f}"
+            price = f"{s['credits']:,} credits" if s["key"] == "voice" else f"${s['cost']:.4f}" + (
+                f" ({s['credits']} Tavily credits)" if s["key"] == "facts" and s["credits"] else "")
             lines.append(f"  {s['label']:<40} {s['calls']:>3} {'calls' if s['paid'] else 'requests'}  {price}")
     lines += [f"  warning: {w}" for w in est.get("warnings", [])]
     print("\n".join(lines), flush=True)

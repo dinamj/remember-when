@@ -55,10 +55,11 @@ def test_estimate_berlin_is_free(client, no_network):
     assert r.status_code == 200, r.text
     est = r.json()
     assert est["total"] == 0 and est["paid"] is False
-    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "map", "sortout", "faces", "describe", "venue", "script", "awards", "voice", "export"]
+    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "map", "sortout", "faces", "describe", "venue", "facts", "script", "awards", "voice", "export"]
     assert all(s["cached"] and s["calls"] == 0 for s in est["steps"])
     assert est["photos"] == 34 and est["places"] == 3 and est["credits"] == 0
-    assert est["warnings"] == ["no GRADIUM_API_KEY in .env: the episode gets no voice"]   # tests never see the real key
+    assert est["warnings"] == ["no TAVILY_API_KEY in .env: the narrator gets no background facts",   # tests never see
+                               "no GRADIUM_API_KEY in .env: the episode gets no voice"]           # the real keys
     assert no_network == []
 
 
@@ -96,7 +97,7 @@ def test_cached_build_of_berlin(client, no_network):
     assert r.json()["status"] in ("queued", "running") and r.json()["paid"] is False
     job = wait_for(client, day_id)
     assert job["status"] == "done", job
-    assert [s["status"] for s in job["steps"]] == ["done"] * 12
+    assert [s["status"] for s in job["steps"]] == ["done"] * 13
     assert job["cost_so_far"] == 0 and job["genre"] == "nature"
     assert {s["key"]: s["detail"] for s in job["steps"]}["describe"] == "25 photos · cached"
     assert episode.stat().st_mtime_ns > before
@@ -214,6 +215,97 @@ def test_gradium_blocked_before_the_key(monkeypatch, no_network):
     monkeypatch.setattr(gradium, "api_key", key)
     with gemini.paid_calls_blocked(), pytest.raises(gemini.PaidCallBlocked, match="Gradium"):
         gradium.tts("Ben is eating again.", "W5htOuyiFI4Fwhxs")
+    assert no_network == []
+
+
+# ------------------------------------------------------------------ background facts (Tavily)
+def tavily_answer(out, place, answer, results):
+    """A cached search for this place, as tavily.cached_search files it."""
+    from services import facts
+
+    f = facts.cache_file(out, place)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"request": {}, "response": {"answer": answer, "results": results}}))
+
+
+def test_facts_background_skips_weak_sensitive_and_revisits(tmp_path):
+    """What the script call gets: sensitive sentences dropped; nothing for a weak search, a memorial or a revisit."""
+    from services import facts
+
+    lake = {"id": "place1", "site": "place1", "label": "the shore of Schlachtensee", "area": "Schlachtensee, Berlin"}
+    tavily_answer(tmp_path, lake, "A glacial lake about 15,000 years old. In 1950 a swimmer drowned here. It is 9 m deep.",
+                  [{"title": "Schlachtensee - Wikipedia", "url": "https://en.wikipedia.org/wiki/Schlachtensee", "score": 0.67}])
+    assert facts.background(tmp_path, lake) == "A glacial lake about 15,000 years old. It is 9 m deep."
+    assert facts.background(tmp_path, {**lake, "id": "place4"}) is None   # a revisit of place1
+    assert facts.background(tmp_path, {**lake, "label": "the lake"}) is None   # not searched: no background
+
+    bakery = {"id": "place2", "label": "a bakery", "area": "Neukölln, Berlin"}
+    tavily_answer(tmp_path, bakery, "A bakery.", [{"title": "Yelp", "url": "https://yelp.com/x", "score": 0.39}])
+    assert facts.background(tmp_path, bakery) is None   # the web knows little
+
+    plaza = {"id": "place3", "label": "the World Trade Center plaza", "area": "Manhattan, New York"}
+    tavily_answer(tmp_path, plaza, "A five-acre plaza with a summer stage.",
+                  [{"title": "World Trade Center (1973-2001)", "url": "https://en.wikipedia.org/wiki/WTC", "score": 0.74},
+                   {"title": "Facts and Figures", "url": "https://www.911memorial.org/learn", "score": 0.66}])
+    assert facts.background(tmp_path, plaza) is None   # a memorial site, whatever the answer says
+
+
+@pytest.fixture
+def fake_tavily(monkeypatch):
+    """A fake key and a fake Tavily search (behind the real paid-call check): every query is recorded, none leaves."""
+    from services import gemini, tavily
+
+    calls = []
+
+    def fake_call(path, body=None, timeout=60):
+        if gemini.calls_blocked():
+            raise AssertionError("a Tavily request while paid calls are blocked")
+        calls.append(body["query"])
+        return {"answer": f"Facts about {body['query'][:20]}.", "results": [{"title": "t", "url": "https://x.org", "score": 0.7}]}
+
+    monkeypatch.setattr(tavily, "api_key", lambda required=True: "test-key")
+    monkeypatch.setattr(tavily, "_call", fake_call)
+    return calls
+
+
+@needs_berlin_cache
+def test_facts_are_paid_once_then_cached(client, no_network, fake_tavily):
+    """Uncached searches count in the estimate, in dollars and Tavily credits, and make the script count too (its input
+    changes); a blocked build makes no search; once searched, the estimate counts no search again."""
+    import shutil
+
+    import jobs
+    from services import build, facts, gemini
+
+    folder = store.day_dir(berlin_day())
+    shutil.rmtree(folder / "out" / "tavily", ignore_errors=True)
+    est = jobs.estimate(folder, "nature")
+    steps = {s["key"]: s for s in est["steps"]}
+    assert steps["facts"]["calls"] == 3 and steps["facts"]["credits"] == 6 and steps["facts"]["cost"] == round(3 * facts.COST_SEARCH, 4)
+    assert steps["script"]["calls"] == 1 and est["paid"] is True and est["tavily_credits"] == 6
+    with gemini.paid_calls_blocked(), pytest.raises(gemini.PaidCallBlocked, match="Tavily"):
+        build.build(folder, "nature")
+    assert fake_tavily == []
+
+    with gemini.paid_calls_blocked():   # the step alone; the script would be a real (blocked) Gemini call
+        with pytest.raises(gemini.PaidCallBlocked):
+            facts.run(folder)
+    facts.run(folder)
+    assert len(fake_tavily) == 3 and all("history and interesting facts" in q for q in fake_tavily)
+    est = jobs.estimate(folder, "nature")
+    assert {s["key"]: s for s in est["steps"]}["facts"]["calls"] == 0
+    assert no_network == []
+
+
+def test_tavily_blocked_before_the_key(monkeypatch, no_network):
+    from services import gemini, tavily
+
+    def key(required=True):
+        raise AssertionError("the Tavily key was read")
+
+    monkeypatch.setattr(tavily, "api_key", key)
+    with gemini.paid_calls_blocked(), pytest.raises(gemini.PaidCallBlocked, match="Tavily"):
+        tavily.search("Schlachtensee: history")
     assert no_network == []
 
 

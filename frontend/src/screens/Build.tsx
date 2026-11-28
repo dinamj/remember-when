@@ -261,7 +261,7 @@ const STAGES: { label: string; keys: BuildStepKey[] }[] = [
   { label: 'Finding where you went', keys: ['places', 'names', 'route', 'map'] },
   { label: 'Looking at your photos', keys: ['sortout', 'faces', 'describe'] },
   { label: 'Rebuilding the places', keys: ['venue'] },
-  { label: 'Writing the story', keys: ['script', 'awards', 'export'] },
+  { label: 'Writing the story', keys: ['facts', 'script', 'awards', 'export'] },
 ]
 
 function stages(steps: BuildStep[]): { label: string; status: BuildStep['status'] }[] {

@@ -16,6 +16,7 @@ import json
 import pathlib
 import re
 
+from . import facts
 from .gemini import PaidCallBlocked, generate_json
 from .keys import key_of
 
@@ -53,6 +54,9 @@ FACTS
 - Refer to people only with the pronouns given for them. For anyone without given pronouns, use their name
   (or they/them); never guess from a name.
 - Call places by their name or label from the data. Don't invent place names.
+- Some places have "Background from the web": real facts about the place, which may contain errors. Use at most one
+  fact per place, only one that is clearly true and fits a line; never name people from it.
+- Never use sensitive topics (deaths, disasters, attacks, wars, memorials, tragedies), even if the background mentions them.
 - A photo's uploader took it; they are not in it unless the data says so.
 
 STRUCTURE
@@ -143,6 +147,7 @@ def day_text(day):
         lines += ["", f"PLACE {i} ({pl['id']}): {named}; venue type: {lay['venue']['kind']}" + (f" at {where}" if where else "") +
                   f", {t(here[0])}-{t(here[-1])}, {len(here)} photos.",
                   *([f"Back at the same spot as PLACE {place_ids.index(pl['site']) + 1}, later in the day."] if pl.get("site", pl["id"]) != pl["id"] else []),
+                  *([f"Background from the web (may contain errors): {bg}"] if (bg := facts.background(out_dir, pl)) else []),
                   "First seen here: " + ", ".join(f"{names[k]} {v}" for k, v in sorted(arrived.items(), key=lambda x: x[1])) + ".",
                   "The diorama shows: " + "; ".join(f"{q['name']} {q['doing']}" for q in lay.get("people", [])) + "."]
         for p in here:

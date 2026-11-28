@@ -38,6 +38,15 @@ def no_gradium_key(monkeypatch):
     monkeypatch.setattr(gradium, "api_key", lambda required=True: None)
 
 
+@pytest.fixture(autouse=True)
+def no_tavily_key(monkeypatch):
+    """Tests never read the real TAVILY_API_KEY: the facts step sees none and skips (cached searches still count).
+    The facts tests set a fake key and a fake search on top of this."""
+    from services import tavily
+
+    monkeypatch.setattr(tavily, "api_key", lambda required=True: None)
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "local")   # these tests are about the local backend, whatever the shell says
