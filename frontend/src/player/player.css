@@ -75,7 +75,8 @@
 .ctl { width: 42px; height: 42px; border-radius: 50%; border: 0; background: var(--surface-2); display: flex; align-items: center; justify-content: center; }
 .ctl:hover { background: #ece7de; }
 .ctl[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-deep); }
-.track { position: relative; user-select: none; touch-action: none; }
+.track { position: relative; user-select: none; touch-action: none; display: flex; gap: 8px; }
+.day { position: relative; flex: 1 1 auto; min-width: 0; }
 .ticks { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: var(--muted); margin: 0 0 6px; }
 .chapters { position: relative; height: 44px; border-radius: 12px; overflow: hidden; cursor: pointer; }
 .pdot { position: absolute; bottom: 4px; width: 7px; height: 7px; border-radius: 50%; background: #fff; border: 2px solid var(--accent); transform: translateX(-50%); pointer-events: none; }
@@ -88,6 +89,16 @@
 .playhead { position: absolute; top: 18px; bottom: -4px; width: 0; pointer-events: none; }
 .playhead::before { content: ""; position: absolute; left: -1.5px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--accent); }
 .playhead::after { content: ""; position: absolute; left: -7px; top: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.2); }
+/* After the day's end, set apart by the gap: the award ceremony's block, in the ceremony's night and gold.
+   Clicking it goes to the ceremony; while it's on, the playhead's knob sits on top of it (no line through
+   the label) and the block gets a gold ring. */
+.cer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; }
+.cerblock { height: 44px; border-radius: 12px; border: 0; background: var(--night); color: #f6f3ee; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 14px; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.cerblock svg { color: #f2c94c; flex-shrink: 0; }
+.cerblock:hover { box-shadow: inset 0 0 0 2px rgba(242,201,76,0.45); }
+.cerblock[aria-current="true"] { box-shadow: inset 0 0 0 2px #f2c94c; }
+.cerblock:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cer .playhead { left: 50%; bottom: auto; height: 0; }
 
 /* the share overlay at the end */
 .overlay { position: fixed; inset: 0; z-index: 20; background: rgba(35,33,58,0.72); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 24px; }
@@ -135,6 +146,8 @@
   .ticks span:nth-child(even) { visibility: hidden; }
   .chapters { height: 40px; }
   .chap { font-size: 11px; padding: 0 6px; }
+  .cerblock { height: 40px; padding: 0 11px; }
+  .cerblock span { display: none; }
   .awcard { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 62%; overflow: auto; padding: 12px 14px; gap: 8px; border-radius: 16px; }
   .awcard h3 { font-size: 24px; }
   .awcard .why { font-size: 13px; }

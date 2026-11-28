@@ -82,7 +82,7 @@ export default function PlayerStage({ M }: { M: EpisodeModel }) {
         <Subtitle {...ui.subtitle} />
       </div>
       {panel && <PhotoPanel M={M} photo={panel} open={shown} ctl={ctl} />}
-      <Timeline M={M} t={ui.t} playing={ui.playing} voice={ui.voice} ctl={ctl} />
+      <Timeline M={M} t={ui.t} playing={ui.playing} voice={ui.voice} ctl={ctl} ceremony={isCer && ui.t >= M.DAY.end - 1} />
       {ui.share && <ShareOverlay M={M} share={ui.share} ctl={ctl} />}
       {ui.toast && <Toast key={ui.toast.seq} text={ui.toast.text} />}
     </section>

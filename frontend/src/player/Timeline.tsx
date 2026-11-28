@@ -13,12 +13,21 @@ type Props = {
   playing: boolean
   voice: boolean
   ctl: PlayerController | null
+  /** the stage is on the award ceremony: the playhead sits on the ceremony's block */
+  ceremony: boolean
 }
+
+const TROPHY = (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M7 4h10v5a5 5 0 0 1-10 0z" /><path d="M7 6H4.5a2.5 2.5 0 0 0 2.6 4.4M17 6h2.5a2.5 2.5 0 0 1-2.6 4.4" /><path d="M12 14v4M8 21h8M9.5 18h5" />
+  </svg>
+)
 
 /** Controls (previous, play, next, sound) and the chapter bar with the sky of the day, photo dots and
  *  the playhead. The photos taken on the way sit on their trip as dots in
- *  the photographer's colour, where the group passes them; clicking one opens it. */
-export default function Timeline({ M, t, playing, voice, ctl }: Props) {
+ *  the photographer's colour, where the group passes them; clicking one opens it. After the day's end, set apart by a
+ *  gap, the award ceremony's block: clicking it goes to the ceremony, and the playhead sits on it while it's on. */
+export default function Timeline({ M, t, playing, voice, ctl, ceremony }: Props) {
   const { DAY } = M
   const chaptersRef = useRef<HTMLDivElement>(null)
   const drag = useRef(false)
@@ -61,21 +70,30 @@ export default function Timeline({ M, t, playing, voice, ctl }: Props) {
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12" /></svg>
         </button>
       </div>
-      <div className="track" onPointerDown={down} onPointerMove={move} onPointerUp={up}>
-        <div className="ticks">{fixed.ticks.map((s) => <span key={s}>{s}</span>)}</div>
-        <div className="chapters" ref={chaptersRef}>
-          <div className="sky" style={{ background: fixed.sky }} />
-          {fixed.chaps.map((c) => (
-            <div key={c.key} className={'chap' + (c.travel ? ' travel' : '')} style={{ left: c.left, width: c.width, background: c.color }}
-              aria-current={String(t >= c.from && t <= c.to) as 'true' | 'false'}>{c.label}</div>
-          ))}
-          {fixed.dots.map((d) => <span key={d.key} className="pdot" style={{ left: d.left }} />)}
-          {fixed.way.map((d) => (
-            <button key={d.ph.id} type="button" className="pdot way" style={{ left: d.left, background: d.color }} aria-label={d.label} title={d.label}
-              onPointerDown={(e) => e.stopPropagation()} onClick={() => ctl?.clickWayPhoto(d.ph)} />
-          ))}
+      <div className="track">
+        <div className="day" onPointerDown={down} onPointerMove={move} onPointerUp={up}>
+          <div className="ticks">{fixed.ticks.map((s) => <span key={s}>{s}</span>)}</div>
+          <div className="chapters" ref={chaptersRef}>
+            <div className="sky" style={{ background: fixed.sky }} />
+            {fixed.chaps.map((c) => (
+              <div key={c.key} className={'chap' + (c.travel ? ' travel' : '')} style={{ left: c.left, width: c.width, background: c.color }}
+                aria-current={String(!ceremony && t >= c.from && t <= c.to) as 'true' | 'false'}>{c.label}</div>
+            ))}
+            {fixed.dots.map((d) => <span key={d.key} className="pdot" style={{ left: d.left }} />)}
+            {fixed.way.map((d) => (
+              <button key={d.ph.id} type="button" className="pdot way" style={{ left: d.left, background: d.color }} aria-label={d.label} title={d.label}
+                onPointerDown={(e) => e.stopPropagation()} onClick={() => ctl?.clickWayPhoto(d.ph)} />
+            ))}
+          </div>
+          {!ceremony && <div className="playhead" style={{ left: pct(t) }} />}
         </div>
-        <div className="playhead" style={{ left: pct(t) }} />
+        {M.ceremony.length > 0 && (
+          <div className="cer">
+            <button type="button" className="cerblock" aria-current={ceremony} aria-label="Award ceremony" title="Award ceremony"
+              onClick={() => ctl?.goToCeremony()}>{TROPHY}<span>Awards</span></button>
+            {ceremony && <div className="playhead" />}
+          </div>
+        )}
       </div>
     </div>
   )

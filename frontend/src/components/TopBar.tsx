@@ -12,6 +12,9 @@ const STEPS = [
 
 type StepKey = (typeof STEPS)[number]['key']
 
+/** Where each step lives inside a day. */
+const STEP_PATH: Record<StepKey, string> = { create: '', photos: '', build: '/build', relive: '/play' }
+
 /** Which step crumb a path belongs to (null for pages outside the flow). */
 function stepFor(pathname: string): StepKey | null {
   if (pathname === '/') return 'create'
@@ -67,6 +70,7 @@ export default function TopBar() {
   const { pathname } = useLocation()
   const current = stepFor(pathname)
   const currentIndex = STEPS.findIndex((s) => s.key === current)
+  const dayId = pathname.match(/^\/d\/([^/]+)/)?.[1] ?? null
   const badge = BADGE[useApiHealth()]
 
   return (
@@ -76,16 +80,28 @@ export default function TopBar() {
         Lore <small>working name</small>
       </Link>
       <nav className="crumbs" aria-label="Steps">
-        {STEPS.map((s, i) => (
-          <span
-            key={s.key}
-            className={currentIndex >= 0 && i < currentIndex ? 'crumb done' : 'crumb'}
-            aria-current={i === currentIndex ? 'step' : undefined}
-          >
-            {i + 1} {s.label}
-          </span>
-        ))}
+        {STEPS.map((s, i) => {
+          const cls = currentIndex >= 0 && i < currentIndex ? 'crumb done' : 'crumb'
+          const step = i === currentIndex ? 'step' : undefined
+          // Inside a day the steps are links: from the player back to the Room (people, photos, build)
+          const to = s.key === 'create' ? '/' : dayId ? `/d/${dayId}${STEP_PATH[s.key]}` : null
+          return to && i !== currentIndex ? (
+            <Link key={s.key} className={cls} to={to}>
+              {i + 1} {s.label}
+            </Link>
+          ) : (
+            <span key={s.key} className={cls} aria-current={step}>
+              {i + 1} {s.label}
+            </span>
+          )
+        })}
       </nav>
+      {dayId && current !== 'photos' && (
+        // phones hide the steps: one link back to the day's Room instead
+        <Link className="dayback" to={`/d/${dayId}`}>
+          ← Day
+        </Link>
+      )}
       <span className="spacer" />
       <span className={`health ${badge.cls}`} role="status" title="Checks /api/health every 10 s">
         {badge.text}

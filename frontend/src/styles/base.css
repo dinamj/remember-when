@@ -18,6 +18,9 @@ h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; letter-
 .crumb { font-size: 13px; color: var(--muted); padding: 6px 10px; border-radius: 999px; }
 .crumb[aria-current="step"] { background: var(--accent-soft); color: var(--accent-deep); font-weight: 600; }
 .crumb.done { color: var(--ink); }
+a.crumb { text-decoration: none; }
+a.crumb:hover { background: var(--accent-soft); color: var(--accent-deep); }
+.dayback { display: none; font-size: 14px; font-weight: 600; color: var(--accent-deep); text-decoration: none; padding: 6px 10px; margin-left: 4px; border-radius: 999px; }
 .spacer { flex: 1 1 auto; }
 .seg { display: flex; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
 .seg button { border: 0; background: transparent; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; color: var(--muted); min-height: 32px; }
@@ -43,6 +46,7 @@ h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; letter-
 
 @media (max-width: 1100px) {
   .crumbs { display: none; }
+  .dayback { display: inline-block; }
 }
 /* Phone: one column everywhere. */
 @media (max-width: 640px) {

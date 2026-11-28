@@ -60,6 +60,7 @@ export interface PlayerUi {
 }
 
 export const SHARE_NOTE = 'Everyone in this day gets the same episode.';
+const EXPLORE_LINE = 'Explore on your own: drag the timeline, click a place or a violet pole. Press play to continue.';
 
 export class PlayerController {
   readonly M: EpisodeModel;
@@ -150,6 +151,13 @@ export class PlayerController {
   setHover(h: PlayerUi['hover']): void { if (h || this.ui.hover) this.set({ hover: h }); }
 
   /* ------------------------------------------------------------ views */
+  /** Leaving the ceremony's stage for the day (timeline, previous, map, Escape): stop its beats, and when paused show
+   *  the explore line instead of the ceremony's last line. */
+  private leaveCeremony(): void {
+    if (this.ui.ceremony) this.closeCeremony(true);
+    if (this.ui.active === 'ceremony' && !this.ui.playing) this.setSubtitle('Paused', EXPLORE_LINE);
+  }
+
   private async fadeSwap(fn: () => void) {
     this.set({ fade: true }); await sleep(reduceMotion() ? 0 : 420);
     if (this.disposed) return;
@@ -157,7 +165,7 @@ export class PlayerController {
   }
 
   showMap(instant?: boolean): Promise<void> {
-    if (this.ui.ceremony) this.closeCeremony(true);
+    this.leaveCeremony();
     this.set({ view: 'map' }); this.closePhoto();
     if (instant) { this.E.mapInstant(); this.set({ active: 'map' }); return Promise.resolve(); }
     // from a place: its scene cross-fades into the map close above it, and the camera rises to the whole day
@@ -167,7 +175,7 @@ export class PlayerController {
 
   /** The walkthrough leaves a place for the trip at time t: the map close above the place, where the trip starts. */
   private leaveToTrip(t: number): Promise<void> {
-    if (this.ui.ceremony) this.closeCeremony(true);
+    this.leaveCeremony();
     this.set({ view: 'map', active: 'map' }); this.closePhoto();
     return this.E.leaveToMap(t);
   }
@@ -175,7 +183,7 @@ export class PlayerController {
   async enterPlace(id: string, quick?: boolean): Promise<void> {
     if (this.ui.view === id) return;
     this.closePhoto(); this.setFollow(false);
-    if (this.ui.ceremony) this.closeCeremony(true);
+    this.leaveCeremony();
     if (this.E.active === 'map' && !quick) {
       // map is map, diorama is diorama: dive down to the place's real spot, then cross-fade into its
       // scene, straight from the dive. The place is ready long before (PlayerEngine.preparePlace); waits only if not.
@@ -265,6 +273,14 @@ export class PlayerController {
     const P = this.M.places, cur = placeAt(this.M, this.ui.t);
     const idx = cur ? P.indexOf(cur) - 1 : P.filter((pl) => pl.to < this.ui.t).length - 1;
     if (idx >= 0) { this.setTime(P[idx].from + 5); void this.enterPlace(P[idx].id); } else { this.setTime(this.M.DAY.start); void this.showMap(); }
+  }
+
+  /** The ceremony's block on the timeline, after the day's end: the end of the day and the award ceremony, playing on
+   *  its own, the same as when the walkthrough reaches the end. Already running: nothing (a finished one starts again). */
+  goToCeremony(): void {
+    if (this.ui.ceremony) return;
+    this.pause(); clearTimeout(this.syncTimer);   // a scrub just before must not take the stage back to the day
+    this.setTime(this.M.DAY.end); void this.openCeremony(true);
   }
 
   /** Escape: close the share screen, else stop the ceremony (back to the map), else close the photo. */
@@ -357,7 +373,7 @@ export class PlayerController {
     if (!this.ui.playing) return;
     this.token++; this.setPlaying(false);
     this.engine?.setControlsEnabled(true, true);
-    this.setSubtitle('Paused', 'Explore on your own: drag the timeline, click a place or a violet pole. Press play to continue.');
+    this.setSubtitle('Paused', EXPLORE_LINE);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
   }
 
