@@ -1,11 +1,10 @@
 """Step 5: the narrator's script. One call per day and genre, text only, from <day>/out/day.json and the layouts.
 
-    .venv/bin/python pipeline/script.py testdata/berlin-day --genre nature            # one genre, Neon
-    .venv/bin/python pipeline/script.py testdata/berlin-day --genre all --model both  # every genre, Neon and Flash
+    .venv/bin/python backend/cli.py script testdata/berlin-day --genre nature            # one genre, Neon
+    .venv/bin/python backend/cli.py script testdata/berlin-day --genre all --model both  # every genre, Neon and Flash
 
 Writes <day>/out/script/<genre>.<model>.json (cached; --redo reruns) and <day>/out/script/review.html.
 """
-import argparse
 import collections
 import concurrent.futures
 import datetime as dt
@@ -13,10 +12,8 @@ import html
 import json
 import pathlib
 import re
-import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from gemini import PaidCallBlocked, generate_json   # noqa: E402
+from .gemini import PaidCallBlocked, generate_json
 
 MODELS = {"neon": "gemini-4-neon", "flash": "gemini-3.8-flash"}
 
@@ -261,7 +258,7 @@ show(document.querySelector(`nav button[data-k="${{k}}"]`) ? k : document.queryS
 
 def run(day, genres, model="neon", redo=False, on_step=None):
     """Write the scripts for these genres with these models ("neon", "flash" or "both"), cached, and rebuild the review
-    page (what the CLI runs). on_step(key, status, info): optional progress callback for the step "script", with info
+    page (the CLI's script command, and build.build). on_step(key, status, info): optional progress callback for the step "script", with info
     {"detail": str, "cost": float (USD spent now), "cached": bool}. Returns {(genre, model key): result}."""
     def step(status, detail="", **info):
         if on_step:
@@ -298,16 +295,6 @@ def run(day, genres, model="neon", redo=False, on_step=None):
     return results
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("day")
-    ap.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
-    ap.add_argument("--model", default="neon", choices=list(MODELS) + ["both"])
-    ap.add_argument("--redo", action="store_true")
-    a = ap.parse_args()
-    run(pathlib.Path(a.day), list(GENRES) if a.genre == "all" else [a.genre], a.model, a.redo)
-
-
 def main_review(day, d=None):
     """Rebuild the review page from every cached script (and award ceremony)."""
     d = d or json.loads((day / "out" / "day.json").read_text())
@@ -316,7 +303,3 @@ def main_review(day, d=None):
     results.sort(key=lambda r: (order[r["genre"]], r["model"] != MODELS["neon"]))
     review_page(day, results, d)
     print("wrote", day / "out" / "script" / "review.html")
-
-
-if __name__ == "__main__":
-    main()

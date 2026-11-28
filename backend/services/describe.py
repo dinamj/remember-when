@@ -2,10 +2,9 @@
 (shot type, how much of the place is visible, objects as catalog types, clothes) in one JSON."""
 import pathlib
 
-from catalog import CATALOG, GROUND
-from faces import where
-from gemini import generate_json, image_part
-from venue_call import load_palette
+from .catalog import CATALOG, GROUND, load_palette
+from .faces import where
+from .gemini import generate_json, image_part
 
 MODEL = "gemini-3.8-flash"
 

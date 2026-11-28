@@ -19,7 +19,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import store
-from pipeline_bridge import REPO, people_palette, read_exif
+from services import REPO
+from services.export import people_palette
+from services.photos import read_exif
 
 router = APIRouter()
 
@@ -82,7 +84,7 @@ def people_of(conn, day_id: str) -> list[dict]:
 
 
 def built_genres(day_id: str) -> list[str]:
-    """The genres with an episode file in out/ (pipeline/export.py), so the room can offer "Watch"."""
+    """The genres with an episode file in out/ (services/export.py), so the room can offer "Watch"."""
     out = store.day_dir(day_id) / "out"
     return [g for g in GENRES if (out / f"episode-{g}.json").is_file()]
 

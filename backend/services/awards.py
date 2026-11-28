@@ -1,14 +1,13 @@
 """Step 6: the award ceremony. Code computes every award in the catalog from <day>/out/day.json; one Neon call picks a
 few that are eligible and writes the narration in the episode's genre.
 
-    .venv/bin/python pipeline/awards.py testdata/berlin-day --genre all
+    .venv/bin/python backend/cli.py awards testdata/berlin-day --genre all
 
 Writes <day>/out/awards/<genre>.json and adds the ceremony to <day>/out/script/review.html.
 
 Why code first: the winners and numbers must be right (they're about real people), so code decides who wins what and
 the model only chooses which awards make the best show and writes the lines.
 """
-import argparse
 import collections
 import concurrent.futures
 import datetime as dt
@@ -16,11 +15,10 @@ import json
 import pathlib
 import random
 import re
-import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from gemini import generate_json   # noqa: E402
-from script import GENRES          # noqa: E402
+from . import script
+from .gemini import PaidCallBlocked, generate_json
+from .script import GENRES
 
 MODEL = "gemini-4-neon"
 FOOD = re.compile(r"\beat|croissant|pastr|pretzel|hot dog|sausage|chips|sandwich|snack|bite", re.I)
@@ -250,27 +248,23 @@ def ceremony(day, genre, redo=False):
     return res
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("day")
-    ap.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
-    ap.add_argument("--redo", action="store_true")
-    a = ap.parse_args()
-    day = pathlib.Path(a.day)
-    genres = list(GENRES) if a.genre == "all" else [a.genre]
+def run(day, genres, redo=False):
+    """The ceremonies for these genres, cached, then the review page rebuilt with them (the CLI's awards command).
+    Returns {genre: result}; a genre that failed is left out (and printed), except a blocked paid call, which stops."""
+    day = pathlib.Path(day)
+    results = {}
     with concurrent.futures.ThreadPoolExecutor(len(genres)) as ex:
-        futs = {ex.submit(ceremony, day, g, a.redo): g for g in genres}
+        futs = {ex.submit(ceremony, day, g, redo): g for g in genres}
         for f in concurrent.futures.as_completed(futs):
             g = futs[f]
             try:
                 r = f.result()
+                results[g] = r
                 print(f"{g}: {r['meta']['seconds']} s, ${r['meta']['cost']:.3f}, eligible {len(r['eligible'])}, "
                       f"given {[(c['name'], c['winner']) for c in r['awards']]}, problems {r['problems'] or 'none'}")
             except Exception as e:
+                if isinstance(e, PaidCallBlocked):   # the guard: stop, don't skip
+                    raise
                 print(f"{g} FAILED:", str(e)[:300])
-    import script   # rebuild the review page with the ceremonies
-    script.main_review(day)
-
-
-if __name__ == "__main__":
-    main()
+    script.main_review(day)   # rebuild the review page with the ceremonies
+    return results

@@ -7,12 +7,9 @@ Sources (both free, OSM data, fair use: one request per second, cached per place
 - Nominatim (nominatim.openstreetmap.org) reverse: the nearest point of interest (layer=poi) and the area
   (neighbourhood, district, city). Plain zoom-18 lookups return post boxes, so the poi layer is needed.
 Tried and dropped: Overpass API (timeouts and 502s).
-
-    .venv/bin/python pipeline/placenames.py 52.4396 13.2084
 """
 import json
 import math
-import sys
 import time
 import urllib.parse
 import urllib.request
@@ -83,7 +80,3 @@ def name_places(places, cache_file):
             cache_file.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
         out[pl["id"]] = cache[key]
     return out
-
-
-if __name__ == "__main__":
-    print(json.dumps(lookup(float(sys.argv[1]), float(sys.argv[2])), indent=1, ensure_ascii=False))

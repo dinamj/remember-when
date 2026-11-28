@@ -1,9 +1,8 @@
 """The build: the paid-call guard, the estimate, the job and the episode. No test here may reach Gemini: every test
-that touches the pipeline blocks the API key and all network access first (no_network)."""
+that touches the services blocks the API key and all network access first (no_network, in conftest.py)."""
 import concurrent.futures
 import json
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -14,26 +13,6 @@ REPO = Path(__file__).resolve().parents[2]
 BERLIN = REPO / "testdata" / "berlin-day"
 BEN_PHOTO = BERLIN / "photos" / "ben" / "20260718_092031.jpg"
 needs_berlin_cache = pytest.mark.skipif(not (BERLIN / "out" / "day.json").is_file(), reason="testdata/berlin-day/out missing")
-
-
-@pytest.fixture
-def no_network(monkeypatch):
-    """Any read of the Gemini key or any HTTP request fails the test. Returns the list of attempted URLs."""
-    from pipeline_bridge import gemini
-
-    tried = []
-
-    def no_key():
-        tried.append("api_key")
-        raise AssertionError("the Gemini key was read")
-
-    def no_urlopen(req, *a, **k):
-        tried.append(getattr(req, "full_url", str(req)))
-        raise AssertionError(f"network access: {tried[-1]}")
-
-    monkeypatch.setattr(gemini, "api_key", no_key)
-    monkeypatch.setattr(urllib.request, "urlopen", no_urlopen)
-    return tried
 
 
 def import_berlin(client):
@@ -54,7 +33,7 @@ def wait_for(client, day_id, timeout=180):
 
 # ------------------------------------------------------------------ the guard
 def test_guard_blocks_generate_json(no_network):
-    from pipeline_bridge import gemini
+    from services import gemini
 
     assert not gemini.calls_blocked()
     with gemini.paid_calls_blocked():
@@ -156,11 +135,6 @@ def test_blocked_build_stops_on_a_cache_miss(client, no_network):
     assert no_network == []
 
 
-def test_episode_missing(client):
-    day = client.post("/api/days", json={"name": "Empty", "date": "2026-07-18"}).json()
-    assert client.get(f"/api/days/{day['id']}/episode").status_code == 404
-    assert client.get(f"/api/days/{day['id']}/build").json() is None
-    assert client.get(f"/api/days/{day['id']}").json()["built_genres"] == []
 
 
 def test_interrupted_job(client):

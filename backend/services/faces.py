@@ -1,6 +1,6 @@
 """Step 2: find faces in every photo and match them to the people's join selfies.
 
-OpenCV YuNet (detection) + SFace (recognition), models in pipeline/models/ (see pipeline/README.md).
+OpenCV YuNet (detection) + SFace (recognition), models in backend/services/models/ (gitignored; see README.md here).
 """
 import pathlib
 

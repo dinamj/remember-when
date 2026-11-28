@@ -1,31 +1,28 @@
 """Run the photo pipeline on one day folder and write every step's result to <day>/out/.
 
-    .venv/bin/python pipeline/run_day.py testdata/berlin-day            # all steps, cached
-    .venv/bin/python pipeline/run_day.py testdata/berlin-day --redo venue   # rerun from a step: describe, venue
+    .venv/bin/python backend/cli.py run-day testdata/berlin-day                 # all steps, cached
+    .venv/bin/python backend/cli.py run-day testdata/berlin-day --redo venue    # rerun from a step: describe, venue
 
 Steps: 0 places (EXIF) and their name candidates (OpenStreetMap), 1 sort out (blur, bursts), 2 faces, 3 describe (Gemini Flash per photo),
 4 venue (Gemini Neon per place, with where each person was in each photo).
 """
-import argparse
 import collections
 import concurrent.futures
 import re
 import datetime as dt
 import json
 import pathlib
-import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import photos as P          # noqa: E402
-import sortout as S         # noqa: E402
-from faces import FaceMatcher   # noqa: E402
-from describe import describe   # noqa: E402
-from venue import venue_call    # noqa: E402
-from catalog import BUILT       # noqa: E402
-from placenames import name_places   # noqa: E402
-from route import plan_day       # noqa: E402
-import markers                  # noqa: E402
-from gemini import PaidCallBlocked   # noqa: E402
+from . import markers
+from . import photos as P
+from . import sortout as S
+from .catalog import BUILT
+from .describe import describe
+from .faces import FaceMatcher
+from .gemini import PaidCallBlocked
+from .placenames import name_places
+from .route import plan_day
+from .venue import venue_call
 
 
 def jdump(path, obj):
@@ -124,7 +121,7 @@ def to_layout(v, place, ctx=None):
 
 
 def run(day, redo=None, on_step=None):
-    """All steps on one day folder (what the CLI runs). redo: None, "describe" or "venue" (ignore cached results from
+    """All steps on one day folder (the CLI's run-day; the first part of build.build). redo: None, "describe" or "venue" (ignore cached results from
     that step on). on_step(key, status, info): optional progress callback, called with status "running" (info may carry
     live counts) and "done" for each step: places, names, route, sortout, faces, describe, venue. info: {"detail": str,
     "cost": float (USD spent by this step, venue and describe only), "cached": bool}. Returns the run's report."""
@@ -275,15 +272,3 @@ def run(day, redo=None, on_step=None):
     step("venue", "done", f"{len(visits)} places · " + (f"{called} built now" if called else "cached")
          + (f" · {len(failed)} failed" if failed else ""), cost=report["cost"] - describe_cost, cached=not called and not failed, failed=failed)
     return report
-
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("day")
-    ap.add_argument("--redo", choices=["describe", "venue"], help="ignore cached results from this step on")
-    a = ap.parse_args()
-    run(pathlib.Path(a.day), a.redo)
-
-
-if __name__ == "__main__":
-    main()

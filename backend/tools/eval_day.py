@@ -1,6 +1,6 @@
-"""Compare the pipeline's out/day.json with the test day's ground truth (manifest.json).
+"""Compare the pipeline's out/day.json with the test day's ground truth (manifest.json). Free: reads files only.
 
-    .venv/bin/python pipeline/eval_day.py testdata/berlin-day
+    .venv/bin/python backend/cli.py eval testdata/berlin-day
 """
 import itertools
 import json

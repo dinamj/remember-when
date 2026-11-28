@@ -1,10 +1,9 @@
 """Step 4: one Gemini 4 Neon call per place. Gets the place's best photos as images (at most ~10, chosen for
 coverage) plus every analysed photo's description as text, and returns the venue JSON, including one composed
 scene of the group at this place (scene: where each person stands or sits, based on named photos)."""
-from catalog import CATALOG, EDGE_KINDS, GROUND, prompt_list
-from faces import where
-from gemini import generate_json, image_part
-from venue_call import load_palette
+from .catalog import CATALOG, EDGE_KINDS, GROUND, load_palette, prompt_list
+from .faces import where
+from .gemini import generate_json, image_part
 
 MODEL = "gemini-4-neon"
 MAX_IMAGES = 10

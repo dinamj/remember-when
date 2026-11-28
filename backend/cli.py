@@ -1,0 +1,190 @@
+"""The photo pipeline from the command line, on any day folder. Run from the repo root:
+
+    .venv/bin/python backend/cli.py run-day testdata/berlin-day                  # steps 0-4: places ... venue
+    .venv/bin/python backend/cli.py script testdata/berlin-day --genre all --model both
+    .venv/bin/python backend/cli.py awards testdata/berlin-day --genre all
+    .venv/bin/python backend/cli.py export testdata/berlin-day --genre all --app-js out/episodes.js
+    .venv/bin/python backend/cli.py route testdata/berlin-day
+    .venv/bin/python backend/cli.py eval testdata/berlin-day                     # compare with manifest.json
+    .venv/bin/python backend/cli.py build testdata/berlin-day --genre nature     # what the app's Build button runs
+    .venv/bin/python backend/cli.py estimate testdata/berlin-day --genre nature  # what a build would cost
+
+Every command calls the same service functions as the app's build job (services/), with the same cache in <day>/out/.
+
+Money: paid Gemini calls are blocked by default. Every command runs inside gemini.paid_calls_blocked(), so a missing
+cache entry stops the command with an error instead of spending money. Commands that may call Gemini (run-day, script,
+awards, build) take --allow-paid: the CLI then prints the cost estimate and asks for "y" before it calls anything
+(--yes skips the question). With an estimate of $0.00 it runs blocked anyway.
+"""
+import argparse
+import pathlib
+import sys
+
+from services import build as B
+from services import awards, export, gemini, route, run_day, script
+from services.script import GENRES, MODELS
+
+
+def genres_of(g):
+    return list(GENRES) if g == "all" else [g]
+
+
+def usd(x):
+    return f"${x:.2f}" if x == 0 or x >= 0.1 else f"${x:.3f}"
+
+
+def print_estimate(est):
+    print(f"{est['photos']} photos, {est['places']} places")
+    for s in est["steps"]:
+        if s["paid"]:
+            print(f"  {s['label']:<40} {'cached' if s['cached'] else str(s['calls']) + ' call' + ('s' if s['calls'] != 1 else ''):>10}"
+                  f"  {usd(s['cost'])}")
+    for w in est["warnings"]:
+        print("  warning:", w)
+    print(f"  {'Total':<40} {'':>10}  {usd(est['total'])}")
+
+
+def guarded(a, estimate, work):
+    """Run work() inside the paid-call guard, unless --allow-paid: then show estimate() and ask before running it."""
+    if not getattr(a, "allow_paid", False):
+        with gemini.paid_calls_blocked():
+            return work()
+    est = estimate()
+    print_estimate(est)
+    if est["total"] == 0:
+        print("Everything is cached: running with paid calls blocked anyway.")
+        with gemini.paid_calls_blocked():
+            return work()
+    if not a.yes:
+        answer = input(f"This makes paid Gemini calls for about {usd(est['total'])}. Type y to go on: ")
+        if answer.strip().lower() != "y":
+            print("Stopped. Nothing was spent.")
+            return 1
+    return work()
+
+
+# ------------------------------------------------------------------ commands
+def cmd_run_day(a):
+    def work():
+        failed = []
+        run_day.run(a.day, a.redo, on_step=lambda key, status, info: failed.extend(info.get("failed") or []))
+        return 1 if failed else 0
+
+    return guarded(a, lambda: B.estimate(a.day, [], steps=["describe", "venue"], redo=a.redo), work)
+
+
+def cmd_script(a):
+    models = list(MODELS) if a.model == "both" else [a.model]
+    genres = genres_of(a.genre)
+
+    def work():
+        results = script.run(a.day, genres, a.model, a.redo)
+        return 0 if len(results) == len(genres) * len(models) else 1
+
+    return guarded(a, lambda: B.estimate(a.day, genres, script_models=models, steps=["script"],
+                                         redo="script" if a.redo else None), work)
+
+
+def cmd_awards(a):
+    genres = genres_of(a.genre)
+
+    def work():
+        return 0 if len(awards.run(a.day, genres, a.redo)) == len(genres) else 1
+
+    return guarded(a, lambda: B.estimate(a.day, genres, steps=["awards"], redo="awards" if a.redo else None), work)
+
+
+def cmd_export(a):
+    with gemini.paid_calls_blocked():   # export only reads the cache
+        export.run(a.day, genres_of(a.genre), a.app_js)
+    return 0
+
+
+def cmd_route(a):
+    with gemini.paid_calls_blocked():   # free OSRM lookups, no Gemini
+        route.run(a.day, a.redo)
+    return 0
+
+
+def cmd_eval(a):
+    from tools import eval_day
+    with gemini.paid_calls_blocked():
+        eval_day.main(a.day)
+    return 0
+
+
+def cmd_build(a):
+    def on_step(key, status, info):
+        if status in ("done", "error"):
+            cost = f" · ${info['cost']:.3f}" if info.get("cost") else ""
+            print(f"[{key}] {status}: {info.get('detail', '')}{cost}", flush=True)
+
+    def work():
+        ep = B.build(a.day, a.genre, on_step=on_step)
+        print(f"{pathlib.Path(a.day) / 'out' / f'episode-{a.genre}.json'}: \"{ep['day']['title']}\"")
+        return 0
+
+    return guarded(a, lambda: B.estimate(a.day, [a.genre]), work)
+
+
+def cmd_estimate(a):
+    with gemini.paid_calls_blocked():   # reads cache files only
+        print_estimate(B.estimate(a.day, genres_of(a.genre)))
+    return 0
+
+
+# ------------------------------------------------------------------ arguments
+def parser():
+    ap = argparse.ArgumentParser(prog="cli.py", description="The photo pipeline on a day folder. Paid Gemini calls are blocked unless --allow-paid.")
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
+
+    def add(name, fn, help, paid=False):
+        p = sub.add_parser(name, help=help)
+        p.add_argument("day", type=pathlib.Path, help="the day folder: photos/<person>/*.jpg, selfies/, people.json, out/")
+        if paid:
+            p.add_argument("--allow-paid", action="store_true",
+                           help="allow paid Gemini calls for what isn't cached: shows the estimate and asks first")
+            p.add_argument("--yes", action="store_true", help="with --allow-paid: don't ask")
+        p.set_defaults(fn=fn)
+        return p
+
+    p = add("run-day", cmd_run_day, "steps 0-4: places, names, route, sort out, faces, describe, venue", paid=True)
+    p.add_argument("--redo", choices=["describe", "venue"], help="ignore cached results from this step on (paid)")
+    p = add("script", cmd_script, "step 5: the narrator's script per genre, and out/script/review.html", paid=True)
+    p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
+    p.add_argument("--model", default="neon", choices=list(MODELS) + ["both"])
+    p.add_argument("--redo", action="store_true", help="write the scripts again (paid)")
+    p = add("awards", cmd_awards, "step 6: the award ceremony per genre", paid=True)
+    p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
+    p.add_argument("--redo", action="store_true", help="pick the awards again (paid)")
+    p = add("export", cmd_export, "step 7: the episode file per genre, from the cache (free)")
+    p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
+    p.add_argument("--app-js", help="also write the episodes as window.EPISODES to this .js file")
+    p = add("route", cmd_route, "step 0c: the routes between places, from out/day.json (free OSRM lookups)")
+    p.add_argument("--redo", action="store_true", help="look the routes up again")
+    add("eval", cmd_eval, "compare out/day.json with the test day's manifest.json (free)")
+    p = add("build", cmd_build, "the app's build: run-day, script (Neon), awards and export for one genre", paid=True)
+    p.add_argument("--genre", default="nature", choices=list(GENRES))
+    p = add("estimate", cmd_estimate, "what a build would cost, from the cache files (no calls)")
+    p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
+    return ap
+
+
+def main(argv=None):
+    a = parser().parse_args(argv)
+    if not a.day.is_dir():
+        print(f"No day folder at {a.day}", file=sys.stderr)
+        return 1
+    try:
+        return a.fn(a) or 0
+    except gemini.PaidCallBlocked as exc:
+        print(f"Stopped before a paid call: {exc}. Nothing was spent. Rerun with --allow-paid to see the estimate and "
+              "confirm.", file=sys.stderr)
+        return 2
+    except (B.NoPhotos, B.BuildFailed) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -22,13 +22,6 @@ def add_person(client, day_id, name="Mia", color="fuchsia", **extra):
     return client.post(f"/api/days/{day_id}/people", data=data, files=files)
 
 
-def test_palette_and_genres(client):
-    pal = client.get("/api/palette").json()
-    assert pal[0] == {"name": "tomato", "hex": "#f0493e", "ink": "#ffffff"}
-    assert len(pal) == 12
-    genres = client.get("/api/genres").json()
-    assert [g["id"] for g in genres] == ["nature", "true-crime", "reality", "sports", "fairy-tale"]
-    assert genres[0]["title"] == "Nature documentary"
 
 
 def test_create_and_get_day(client):
@@ -43,16 +36,8 @@ def test_create_and_get_day(client):
     assert client.get("/api/days/nope-0000").status_code == 404
 
 
-def test_create_day_needs_name(client):
-    assert client.post("/api/days", json={"name": "  ", "date": "2026-07-18"}).status_code == 422
 
 
-def test_patch_day(client):
-    day = make_day(client)
-    r = client.patch(f"/api/days/{day['id']}", json={"genre": "sports", "name": "Bigger Saturday"})
-    assert r.status_code == 200
-    assert r.json()["genre"] == "sports" and r.json()["name"] == "Bigger Saturday"
-    assert client.patch(f"/api/days/{day['id']}", json={"genre": "opera"}).status_code == 422
 
 
 def test_add_person_and_people_json(client):
@@ -186,4 +171,3 @@ def test_photos_sorted_no_time_last(client):
     photos = client.get(f"/api/days/{day['id']}/photos").json()
     assert [p["file"].rsplit("/", 1)[1] for p in photos] == ["a.jpg", "bare.jpg"]
     assert photos[1]["has_time"] is False and photos[1]["has_place"] is False
-

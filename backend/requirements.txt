@@ -1,8 +1,9 @@
 fastapi==0.115.6
 uvicorn==0.34.0
 python-multipart==0.0.20
-# the pipeline's own needs (photos.read_exif, selfie conversion with OpenCV)
--r ../pipeline/requirements.txt
+# the services (photo pipeline): sort out, faces, thumbnails, selfie conversion
+opencv-python-headless>=4.10
+numpy>=2
 # tests
 pytest==9.2.0
 httpx==0.28.1

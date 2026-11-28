@@ -6,7 +6,7 @@ __pycache__/
 testdata/berlin-day/refs/
 testdata/berlin-day/raw/
 .venv/
-pipeline/models/
+backend/services/models/
 testdata/*/out/
 backend/data/
 node_modules/

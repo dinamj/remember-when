@@ -1,4 +1,5 @@
-"""Small Gemini generateContent helper for JSON output. Standard library only. Reads GEMINI_API_KEY from .env."""
+"""Small Gemini generateContent helper for JSON output. Standard library only. Reads GEMINI_API_KEY from .env in the
+repo root."""
 import base64
 import contextlib
 import json
@@ -9,7 +10,8 @@ import time
 import urllib.error
 import urllib.request
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+from . import REPO
+
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 # USD per 1M tokens [input, output incl. thinking], official pricing page
 PRICES = {"gemini-3.8-flash": (0.75, 3.75), "gemini-4-hydrogen": (1.5, 7.5), "gemini-4-neon": (3, 15), "gemini-4-carbon": (2, 10)}
@@ -19,9 +21,10 @@ class PaidCallBlocked(RuntimeError):
     """Raised by generate_json while paid calls are blocked (paid_calls_blocked)."""
 
 
-# Paid-call guard for the app (backend/jobs.py): a free build runs inside paid_calls_blocked(), so a wrong cost estimate
-# raises instead of spending money. Process-wide on purpose: the pipeline calls generate_json from worker threads
-# (ThreadPoolExecutor doesn't carry context variables over), and blocking too much fails safe. The CLI never sets it.
+# Paid-call guard: a free build in the app (jobs.py) runs inside paid_calls_blocked(), so a wrong cost estimate raises
+# instead of spending money; the CLI (cli.py) runs every command inside it unless --allow-paid is given. Process-wide on
+# purpose: the steps call generate_json from worker threads (ThreadPoolExecutor doesn't carry context variables over),
+# and blocking too much fails safe.
 _blocked = 0
 _blocked_lock = threading.Lock()
 
@@ -44,7 +47,7 @@ def calls_blocked():
 
 
 def api_key():
-    for line in (ROOT / ".env").read_text().splitlines():
+    for line in (REPO / ".env").read_text().splitlines():
         m = re.match(r"\s*GEMINI_API_KEY\s*=\s*(.*)\s*$", line)
         if m:
             return m.group(1).strip().strip('"').strip("'")

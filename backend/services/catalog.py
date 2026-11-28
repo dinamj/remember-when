@@ -1,7 +1,12 @@
 """The prop catalog: every prop type a scene may use, with a description for the prompts.
 
 Every type has a builder in the scene kit (PROPS).
+Also the master palette's colour names (load_palette), which the prompts offer for props and clothes.
 """
+import re
+
+from . import REPO
+
 CATALOG = {
     # generic
     "block": "A box: stage tiers, podiums, platforms, crates, counters, any solid block. size = [width, height, depth] in m.",
@@ -62,3 +67,14 @@ EDGE_KINDS = ["water", "tree line", "street", "building front", "fence or hedge"
 
 def prompt_list():
     return "\n".join(f"- {k}: {v}" for k, v in CATALOG.items())
+
+
+def load_palette():
+    """Master palette names, hex and typical use, read from shared/palette.js. Without violet (app UI only)."""
+    src = (REPO / "shared/palette.js").read_text()
+    out = []
+    for name, hexv, note in re.findall(r"^\s*(\w+):\s*0x([0-9a-fA-F]{6}),\s*(?://\s*(.*))?$", src, re.M):
+        if name == "violet":
+            continue
+        out.append((name, "#" + hexv.lower(), (note or "").replace("(new)", "").strip()))
+    return out

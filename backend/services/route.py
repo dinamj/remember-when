@@ -10,7 +10,7 @@ straight line through the same points.
 
 Free and fair use; results are cached in <day>/out/route.json, keyed by the two places.
 
-    .venv/bin/python pipeline/route.py testdata/berlin-day
+    .venv/bin/python backend/cli.py route testdata/berlin-day
 """
 import datetime as dt
 import json
@@ -123,18 +123,12 @@ def plan_day(places, cache_file, redo=False, photos=()):
     return out
 
 
-def main():
-    import argparse
-    ap = argparse.ArgumentParser()
-    ap.add_argument("day")
-    ap.add_argument("--redo", action="store_true")
-    a = ap.parse_args()
-    out = pathlib.Path(a.day) / "out"
+def run(day, redo=False):
+    """The routes of a day that has out/day.json (the CLI's route command): prints each gap. Returns the gaps."""
+    out = pathlib.Path(day) / "out"
     d = json.loads((out / "day.json").read_text())
-    for g in plan_day(d["places"], out / "route.json", a.redo, d["photos"]):
+    gaps = plan_day(d["places"], out / "route.json", redo, d["photos"])
+    for g in gaps:
         print(f"{g['from']} -> {g['to']}: {g['how']} ({g['profile']}), {g['depart']}-{g['arrive']}, {g['m']} m, via {g.get('via', 0)} photos "
               f"({g['crow_m']} m as the crow flies), {len(g['pts'])} points")
-
-
-if __name__ == "__main__":
-    main()
+    return gaps
