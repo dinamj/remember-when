@@ -1,0 +1,10 @@
+# Only what the image needs (Dockerfile): backend/ and shared/. Never the settings.
+*
+!backend/
+!shared/
+.env*
+**/__pycache__/
+**/.DS_Store
+backend/data/
+backend/tests/
+backend/services/models/

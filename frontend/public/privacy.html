@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy – Remember When</title>
+<style>
+  body { font: 16px/1.55 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1.25rem; color: #222; }
+  h1 { font-size: 1.6rem; } h2 { font-size: 1.1rem; margin-top: 2rem; }
+  a { color: #2a5bd7; }
+</style>
+</head>
+<body>
+<h1>Privacy</h1>
+<p>Remember When is a hackathon project (Berlin, November 2026). It turns a group's photos of a day into a narrated replay. This page says what it stores and why.</p>
+
+<h2>What we store</h2>
+<ul>
+  <li><strong>Your Google account's name and email</strong>, to sign you in and show who is in a day.</li>
+  <li><strong>Photos you upload</strong> to a day, including their time and location data.</li>
+  <li><strong>A selfie</strong>, if you add one, and <strong>face data</strong> (face embeddings) from your selfie and the day's photos, to find who is in which photo.</li>
+  <li><strong>The episode built from a day</strong>: its script, scenes and narration audio.</li>
+</ul>
+
+<h2>Who sees it</h2>
+<ul>
+  <li>Only the people in the same day see its photos and episode.</li>
+  <li>We don't sell or share your data, and there are no ads or trackers.</li>
+</ul>
+
+<h2>Services that process it for us</h2>
+<ul>
+  <li>Supabase (sign-in, database, photo storage)</li>
+  <li>Google Cloud (the app's server) and Google Gemini (describing photos, writing the script)</li>
+  <li>Gradium (the narrator's voice; only the script's text is sent)</li>
+  <li>Cloudflare (serving this website)</li>
+</ul>
+
+<h2>Deleting your data</h2>
+<p>Deleting a photo, a person or a day deletes its stored data, face data included. To have everything about you deleted, ask the team that runs Remember When.</p>
+
+<p><a href="/">Back to Remember When</a></p>
+</body>
+</html>

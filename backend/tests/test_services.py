@@ -74,6 +74,19 @@ def retimed_copy(src, dst, stamp):
 
 
 @needs_berlin_cache
+def test_people_order_doesnt_follow_the_folder_listing(tmp_path):
+    """day.json's people order is part of the script's cache key, and the folder listing order differs between file
+    systems (a Mac and Cloud Run): the order comes from the last day.json, then people.json, then the names."""
+    day = tmp_path / "day"
+    for k in ("ben", "mia", "lea", "jonas"):
+        (day / "photos" / k).mkdir(parents=True)
+    (day / "people.json").write_text(json.dumps({k: {"name": k.capitalize()} for k in ("mia", "jonas", "ben")}))
+    assert list(run_day.people_of(day)[0]) == ["mia", "jonas", "ben", "lea"]
+    (day / "out").mkdir()
+    (day / "out" / "day.json").write_text(json.dumps({"people": {"gone": "Gone", "jonas": "Jonas", "ben": "Ben"}}))
+    assert list(run_day.people_of(day)[0]) == ["jonas", "ben", "mia", "lea"]
+
+
 def test_added_photos_dont_get_other_photos_results(berlin, no_network):
     """Photo ids follow time order, so two photos added before the day's first one shift every id by two. The caches are
     keyed by the photos themselves: only the new photos' descriptions are missing, the venues stay cached, the script

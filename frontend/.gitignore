@@ -25,3 +25,6 @@ dist-ssr
 
 # dev fixture for the player (?fixture=1), ~1 MB
 public/dev-fixtures/
+
+# Cloudflare wrangler (Pages) local state
+.wrangler

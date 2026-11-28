@@ -38,13 +38,27 @@ def jdump(path, obj):
     path.write_text(json.dumps(obj, indent=1, ensure_ascii=False, default=lambda o: o.isoformat() if isinstance(o, dt.datetime) else str(o)))
 
 
+def people_order(day, profiles):
+    """The ids of the photo folders, in a fixed order: as in the day's last out/day.json, then as in people.json, then
+    by name. Not the folder listing's order, which depends on the file system (APFS on a Mac, the in-memory one on
+    Cloud Run): day.json's people order is part of the script's day text, so a cached day built on a Mac would
+    otherwise miss its cached script on Linux."""
+    ids = {d.name for d in (day / "photos").iterdir() if d.is_dir()}
+    try:
+        before = list(json.loads((day / "out" / "day.json").read_text())["people"])
+    except (OSError, ValueError, KeyError, TypeError):
+        before = []
+    ranked = list(dict.fromkeys([*before, *profiles, *sorted(ids)]))
+    return [k for k in ranked if k in ids]
+
+
 def people_of(day):
     """The group: ({id: name}, {id: pronouns}, {id: people palette name}) from <day>/people.json ({id: {name, pronouns,
     color}}) if present, else the photo folder names."""
     day = pathlib.Path(day)
     pf = day / "people.json"
     profiles = json.loads(pf.read_text()) if pf.exists() else {}
-    people = {d.name: profiles.get(d.name, {}).get("name") or d.name.capitalize() for d in (day / "photos").iterdir() if d.is_dir()}
+    people = {k: profiles.get(k, {}).get("name") or k.capitalize() for k in people_order(day, profiles)}
     pronouns = {k: profiles[k]["pronouns"] for k in people if profiles.get(k, {}).get("pronouns")}
     colors = {k: profiles[k]["color"] for k in people if profiles.get(k, {}).get("color")}   # people palette names
     return people, pronouns, colors

@@ -1,0 +1,14 @@
+# What `gcloud builds submit` (deploy.sh) leaves out of the upload: all but backend/, shared/ and the
+# Dockerfile; .dockerignore then picks the image's files. Never the settings.
+.env*
+google-application-credentials.json
+.git/
+.venv/
+**/__pycache__/
+**/.DS_Store
+**/node_modules/
+frontend/
+backend/data/
+backend/services/models/
+testdata/
+supabase/
