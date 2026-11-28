@@ -226,6 +226,10 @@ class PgRepo:
         self.conn.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE id = %s", (*args, job_id))
 
     # ---------------------------------------------------------------- tests and tools
+    def user_exists(self, user_id: str) -> bool:
+        """A Supabase Auth user with this id (tools/move_day.py checks --host-user)."""
+        return self._one("SELECT 1 FROM auth.users WHERE id = %s", (user_id,)) is not None
+
     def delete_day(self, day_id: str) -> None:
         """The day and (by cascade) its people, photos and jobs. Its files in Storage stay: files.delete_day."""
         self.conn.execute("DELETE FROM days WHERE id = %s", (day_id,))

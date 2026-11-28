@@ -8,17 +8,19 @@ Without the stack the tests skip. Logins are real anonymous sign-ins on the loca
 """
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
 
+from conftest import on_this_machine
+
 REPO = Path(__file__).resolve().parents[2]
 BERLIN = REPO / "testdata" / "berlin-day"
 BEN_PHOTO = BERLIN / "photos" / "ben" / "20260718_092031.jpg"
 ENV_FILE = REPO / ".env.supabase-local"
-LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CLI = ["npx", "--yes", "supabase@3.1.0"]
 
 
@@ -45,6 +47,14 @@ def local_settings() -> dict | None:
     return {k: cfg[k] for k in keys} if all(cfg.get(k) for k in keys) else None
 
 
+def refuse_hosted(cfg: dict) -> None:
+    """Skip unless both URLs point at this machine: never a hosted project, whatever the settings say."""
+    for key in ("DATABASE_URL", "SUPABASE_URL"):
+        if not on_this_machine(cfg.get(key)):
+            pytest.skip(f"{key} isn't on this machine: these tests only run against the local Supabase stack, "
+                        "never a hosted project")
+
+
 @pytest.fixture(scope="session")
 def supa():
     import httpx
@@ -53,9 +63,7 @@ def supa():
     cfg = local_settings()
     if cfg is None:
         pytest.skip("local Supabase stack not running (npx --yes supabase@3.1.0 start)")
-    for key in ("DATABASE_URL", "SUPABASE_URL"):
-        if urlparse(cfg[key]).hostname not in LOCAL_HOSTS:
-            pytest.skip(f"{key} isn't on this machine: these tests only run against the local Supabase stack")
+    refuse_hosted(cfg)
     try:
         httpx.get(f"{cfg['SUPABASE_URL']}/auth/v1/health", headers={"apikey": cfg["SUPABASE_PUBLISHABLE_KEY"]}, timeout=3).raise_for_status()
         psycopg.connect(cfg["DATABASE_URL"], connect_timeout=3).close()
@@ -537,3 +545,128 @@ def test_stale_job_recovery_spares_fresh_jobs(api, users, supa):
     got = api.get(f"/api/days/{stale_day['id']}/build", headers=h(host)).json()
     assert got["error"] == "interrupted" and got["steps"][3]["status"] == "error"
     assert api.get(f"/api/days/{fresh_day['id']}/build", headers=h(host)).json()["status"] == "running"
+
+
+# ------------------------------------------------------------------ never a hosted project (step 5)
+def test_tests_never_reach_a_hosted_project(tmp_path):
+    """A developer's .env holds the hosted project's settings, and the app loads them by default (store.load_env_file). The
+    tests never get them: conftest turns the loading off and drops a shell's hosted settings, a local stack's settings
+    are never topped up with a hosted project's keys, and the Supabase tests skip for anything not on this machine."""
+    import store
+
+    hosted = {"SUPABASE_URL": "https://abcdefghijklmnopqrst.supabase.co",
+              "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_hosted", "SUPABASE_SECRET_KEY": "sb_secret_hosted",
+              "DATABASE_URL": "postgresql://postgres.abcdefghijklmnopqrst:pw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres"}
+    env_file = tmp_path / ".env"
+    env_file.write_text("GEMINI_API_KEY=x\n" + "".join(f"{k}={v}\n" for k, v in hosted.items()))
+
+    assert os.environ["RELIVE_DOTENV"] == "0"
+    assert all(on_this_machine(os.environ[k]) for k in ("SUPABASE_URL", "DATABASE_URL") if os.environ.get(k))
+    environ = {"RELIVE_DOTENV": os.environ["RELIVE_DOTENV"]}
+    assert store.load_env_file(env_file, environ) == [] and environ == {"RELIVE_DOTENV": "0"}
+    # without the switch the file would be read (so the switch is what keeps it out of the tests) ...
+    environ = {}
+    assert store.load_env_file(env_file, environ) == list(hosted) and environ == hosted
+    # ... but never on top of a local stack's settings, not even the keys
+    local = {"SUPABASE_URL": "http://127.0.0.1:54321", "DATABASE_URL": "postgresql://postgres:postgres@127.0.0.1:54322/postgres"}
+    environ = dict(local)
+    assert store.load_env_file(env_file, environ) == [] and environ == local
+
+    for cfg in (hosted, {**local, "SUPABASE_URL": hosted["SUPABASE_URL"]}, {**local, "DATABASE_URL": hosted["DATABASE_URL"]}):
+        with pytest.raises(pytest.skip.Exception, match="isn't on this machine"):
+            refuse_hosted(cfg)
+    refuse_hosted(local)
+
+
+# ------------------------------------------------------------------ moving a local day (step 5)
+@needs_berlin_cache
+def test_move_a_local_day_keeps_it_free(supa_env, supa, users, monkeypatch, no_network, tmp_path, capsys):
+    """A local day moves into Supabase with its id, people, photo rows and files, and builds there for $0.00 with
+    Gemini blocked, also when local mode rewrote its people.json in the indented layout (which changes the day-inputs
+    key). A move that fails half-way leaves nothing behind; a second move of the same day is refused."""
+    import re
+
+    from fastapi.testclient import TestClient
+
+    import cli
+    import dayfolder
+    import days
+    import files
+    import main
+    import store
+    from conftest import ceremony_or_stand_in
+    from tools import move_day
+
+    host = users["host"]
+    fields = ("id", "person_id", "file", "taken_at", "lat", "lng", "has_time", "has_place")
+    person_fields = ("id", "name", "pronouns", "color", "has_selfie", "consent", "photo_count")
+
+    # a local Berlin day whose people.json local mode rewrote (as after someone joins), built locally for free
+    monkeypatch.setenv("RELIVE_BACKEND", "local")
+    with TestClient(main.app) as c:
+        day_id = c.post("/api/days/import/berlin").json()["id"]
+        folder = store.day_dir(day_id)
+        ceremony_or_stand_in(folder)
+        with store.SqliteRepo() as r:
+            days.write_people_json(r, day_id)
+            people, rows = r.people(day_id), r.photos(day_id)
+        assert (folder / "people.json").read_text() != dayfolder.people_json_text(people)   # the indented layout
+        assert cli.main(["run-day", str(folder)]) == 0                                     # blocked, free
+        assert move_day.estimate(folder, "nature")["total"] == 0
+        local_day = c.get(f"/api/days/{day_id}").json()
+        local_photos = c.get(f"/api/days/{day_id}/photos").json()
+    # the problem is real: downloaded from Supabase as it is, the day would count its cached script and awards
+    move_day.stage(folder, tmp_path / "check" / day_id, people, rows)
+    assert move_day.estimate(tmp_path / "check" / day_id, "nature")["total"] > 0
+
+    def in_supabase():
+        return (db(supa, "SELECT count(*) FROM days WHERE id = %s", (day_id,))[0][0],
+                sum(len(fs.list(day_id, top)) for top in ("photos", "selfies", "thumbs", "out")))
+
+    # half-way: the upload breaks after some files; the rows and files already made are deleted again
+    fs = files.SupabaseFiles()
+    real_put, puts = files.SupabaseFiles.put, []
+
+    def flaky_put(self, *args, **kw):
+        puts.append(args[1])
+        if len(puts) == 40:
+            raise RuntimeError("the network went away")
+        return real_put(self, *args, **kw)
+
+    monkeypatch.setattr(files.SupabaseFiles, "put", flaky_put)
+    with pytest.raises(RuntimeError, match="network went away"):
+        cli.main(["move", day_id, "--host-user", host["id"]])
+    assert len(puts) >= 40 and in_supabase() == (0, 0)
+    monkeypatch.setattr(files.SupabaseFiles, "put", real_put)
+    capsys.readouterr()
+
+    assert cli.main(["move", day_id, "--host-user", host["id"]]) == 0
+    out = capsys.readouterr().out
+    assert "Refreshing the day's inputs" in out and re.search(r"Total\s+\$0\.00", out), out
+    assert store.supabase()
+
+    with TestClient(main.app) as c:
+        got = c.get(f"/api/days/{day_id}", headers=h(host)).json()
+        keys = ("id", "name", "date", "genre", "host_person", "built", "has_episode")
+        assert {k: got[k] for k in keys} == {k: local_day[k] for k in keys}
+        assert (got["me"], got["is_host"]) == ("mia", True) and len(got["invite_token"]) >= 22
+        assert [{k: p[k] for k in person_fields} for p in got["people"]] == [{k: p[k] for k in person_fields} for p in local_day["people"]]
+        remote_photos = c.get(f"/api/days/{day_id}/photos", headers=h(host)).json()
+        assert [{k: p[k] for k in fields} for p in remote_photos] == [{k: p[k] for k in fields} for p in local_photos]
+
+        est = c.post(f"/api/days/{day_id}/build/estimate", headers=h(host)).json()
+        assert est["total"] == 0 and all(s["cached"] for s in est["steps"])
+        r = c.post(f"/api/days/{day_id}/build", json={}, headers=h(host))
+        assert r.status_code == 202 and r.json()["paid"] is False, r.text
+        job = wait_for(c, {"id": day_id}, host)
+        assert job["status"] == "done" and job["cost_so_far"] == 0, job
+    assert no_network == []
+
+    users_of = dict(db(supa, "SELECT id, user_id::text FROM people WHERE day_id = %s", (day_id,)))
+    assert users_of == {"mia": host["id"], "jonas": None, "ben": None, "lea": None}
+    stored = fs.list(day_id, "photos")   # as stored, byte for byte: the cached descriptions are keyed by these bytes
+    assert {rel: dayfolder.etag_md5(m) for rel, m in stored.items()} == {p["file"]: dayfolder.md5((folder / p["file"]).read_bytes()) for p in rows}
+    assert len(fs.list(day_id, "thumbs")) == len(rows) and len(fs.list(day_id, "selfies")) == 4
+
+    assert cli.main(["move", day_id, "--host-user", host["id"]]) == 1   # already there
+    assert "already has a day" in capsys.readouterr().err

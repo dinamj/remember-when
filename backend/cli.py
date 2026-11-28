@@ -12,6 +12,7 @@
     .venv/bin/python backend/cli.py estimate testdata/berlin-day --genre nature  # what a build would cost
     .venv/bin/python backend/cli.py pull <day id> /tmp/day                      # a Supabase day into a local folder
     .venv/bin/python backend/cli.py push /tmp/day <day id>                      # its new or changed out/ files back
+    .venv/bin/python backend/cli.py move <day id> --host-user <auth user id>    # a local day into Supabase, same id
 
 Every command calls the same service functions as the app's build job (services/), with the same cache in <day>/out/.
 
@@ -21,7 +22,9 @@ awards, build) take --allow-paid: the CLI then prints the cost estimate and asks
 (--yes skips the question). With an estimate of $0.00 it runs blocked anyway.
 
 pull and push copy a day between the Supabase backend and a local folder, e.g. for a paid build from the terminal
-(pull, build --allow-paid, push). They read DATABASE_URL, SUPABASE_URL and SUPABASE_SECRET_KEY from the environment.
+(pull, build --allow-paid, push). move copies a day of the local backend (backend/data or $RELIVE_DATA_DIR) into
+Supabase for good (tools/move_day.py). They read DATABASE_URL, SUPABASE_URL and SUPABASE_SECRET_KEY from the
+environment, else from the repo's .env (store.load_env_file).
 """
 import argparse
 import json
@@ -173,11 +176,13 @@ def cmd_estimate(a):
 
 # ------------------------------------------------------------------ Supabase days
 def supabase_env():
-    """Point store.py at the Supabase backend, with the settings from the environment."""
+    """Point store.py at the Supabase backend, with the settings from the environment (else .env). Says which."""
     os.environ["RELIVE_BACKEND"] = "supabase"
+    import store
     import store_pg
 
     store_pg.check_config()
+    print(f"Backend: {store.describe()}", file=sys.stderr)
 
 
 def cmd_pull(a):
@@ -267,6 +272,22 @@ def cmd_push(a):
     return 0
 
 
+def cmd_move(a):
+    """A local day (SQLite and its folder) into Supabase with the same id, free to build there (tools/move_day.py)."""
+    from tools import move_day
+
+    supabase_env()
+    try:
+        est = move_day.move(a.day_id, a.host_user)
+    except move_day.Refused as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"Moved {a.day_id} into Supabase. A build there would cost:" if est else f"Moved {a.day_id} (no photos yet).")
+    if est:
+        print_estimate(est)
+    return 0
+
+
 # ------------------------------------------------------------------ arguments
 def parser():
     ap = argparse.ArgumentParser(prog="cli.py", description="The photo pipeline on a day folder. Paid Gemini calls are blocked unless --allow-paid.")
@@ -312,6 +333,10 @@ def parser():
     p.add_argument("folder", type=pathlib.Path, help="the day folder, usually one made by pull")
     p.add_argument("day_id", help="the day's id")
     p.set_defaults(fn=cmd_push)
+    p = sub.add_parser("move", help="a local day (SQLite and its folder) into Supabase with the same id, free to build there")
+    p.add_argument("day_id", help="the local day's id (backend/data/days/<id>)")
+    p.add_argument("--host-user", required=True, help="the Supabase auth user id (UUID) who becomes the host")
+    p.set_defaults(fn=cmd_move)
     return ap
 
 

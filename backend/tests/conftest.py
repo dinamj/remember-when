@@ -1,11 +1,31 @@
+import os
 import sys
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 
 # main.py, store.py, cli.py and the services package live in backend/ (uvicorn runs with --app-dir backend).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+# Tests never reach a hosted Supabase project (`lore`, real data). Its settings live in the repo's .env, so:
+# - store.load_env_file must not read .env in tests (it checks RELIVE_DOTENV before store is first imported);
+# - settings a shell exported (e.g. after `set -a; . ./.env`) are dropped unless they point at this machine.
+# The Supabase tests take the local stack's settings from .env.supabase-local or `supabase status` only, and refuse
+# anything not on this machine too (test_supabase.refuse_hosted).
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+BACKEND_SETTINGS = ("RELIVE_BACKEND", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "DATABASE_URL")
+
+
+def on_this_machine(url: str | None) -> bool:
+    return bool(url) and urlparse(url).hostname in LOCAL_HOSTS
+
+
+os.environ["RELIVE_DOTENV"] = "0"
+if any(os.environ.get(k) and not on_this_machine(os.environ[k]) for k in ("SUPABASE_URL", "DATABASE_URL")):
+    for k in BACKEND_SETTINGS:
+        os.environ.pop(k, None)
 
 
 @pytest.fixture

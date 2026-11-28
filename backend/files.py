@@ -11,6 +11,7 @@ Storage is plain HTTP to Supabase's Storage API with the secret key (httpx, alre
 (upload, download, HEAD, sign, delete/list), so no extra client library and no version to keep in step with it.
 """
 import os
+import time
 from contextlib import contextmanager
 
 import httpx
@@ -59,6 +60,24 @@ class LocalFiles:
         return {rel: f"/api/days/{day_id}/files/{rel}" for rel in rels}
 
 
+class RetryTransport(httpx.HTTPTransport):
+    """Retries a Storage call that was rate limited (429) or briefly unavailable (503), waiting as the answer says
+    (Retry-After) or 1, 2, 4, 8 s. Moving a whole day makes a few hundred calls, and lore answered 429 more than once."""
+
+    def handle_request(self, request):
+        for attempt in range(5):
+            r = super().handle_request(request)
+            if r.status_code not in (429, 503) or attempt == 4:
+                return r
+            r.read(); r.close()
+            try:
+                wait = min(30.0, float(r.headers.get("retry-after", "")))
+            except ValueError:
+                wait = 2.0 ** attempt
+            time.sleep(wait)
+        return r
+
+
 class SupabaseFiles:
     def __init__(self):
         self.base = os.environ["SUPABASE_URL"].rstrip("/") + "/storage/v1"
@@ -77,14 +96,14 @@ class SupabaseFiles:
         if getattr(self, "_shared", None) is not None:
             yield self._shared
             return
-        with httpx.Client(timeout=30, headers=self.headers) as http:
+        with httpx.Client(timeout=30, headers=self.headers, transport=RetryTransport()) as http:
             yield http
 
     @contextmanager
     def session(self):
         """One connection pool for many calls (also from worker threads: httpx.Client is thread-safe), e.g. copying a
         whole day."""
-        with httpx.Client(timeout=60, headers=self.headers, limits=httpx.Limits(max_connections=16)) as http:
+        with httpx.Client(timeout=60, headers=self.headers, transport=RetryTransport(limits=httpx.Limits(max_connections=16))) as http:
             self._shared = http
             try:
                 yield self

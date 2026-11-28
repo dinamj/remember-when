@@ -1,10 +1,15 @@
 """Storage for the app: days, people, photos and build jobs, behind a switch.
 
 RELIVE_BACKEND picks where they live (read on every call, so tests can flip it):
-- "local" (the default): SQLite at <data>/app.db, and each day's files at <data>/days/<day id>/ (the pipeline's
-  day-folder layout). <data> is $RELIVE_DATA_DIR, or <repo>/backend/data. No logins.
+- "local": SQLite at <data>/app.db, and each day's files at <data>/days/<day id>/ (the pipeline's day-folder layout).
+  <data> is $RELIVE_DATA_DIR, or <repo>/backend/data. No logins.
 - "supabase": Postgres (DATABASE_URL, store_pg.py) and Supabase Storage (files.py), with Supabase Auth logins
   (auth.py).
+- not set: "supabase" when SUPABASE_URL and DATABASE_URL are set, else "local" (step 5).
+
+The settings (RELIVE_BACKEND, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, DATABASE_URL) come from the
+environment, and from the repo's .env for those the environment doesn't set (load_env_file, at import). So with
+`lore`'s settings in .env the app runs on `lore` by default.
 
 The routes talk to the database only through a repository: `with store.repo() as r:` gives a SqliteRepo or a
 store_pg.PgRepo with the same methods and the same plain-dict rows, and `with r.tx():` groups writes into one
@@ -13,12 +18,16 @@ transaction.
 import datetime as dt
 import json
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent
 MODES = ("local", "supabase")
+ENV_FILE = BACKEND.parent / ".env"
+SUPABASE_SETTINGS = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "DATABASE_URL")
+SETTINGS = ("RELIVE_BACKEND", *SUPABASE_SETTINGS)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS days (
@@ -64,9 +73,35 @@ CREATE TABLE IF NOT EXISTS jobs (
 """
 
 
+def load_env_file(path: Path = ENV_FILE, environ=os.environ) -> list[str]:
+    """The backend's settings (SETTINGS) from the repo's .env, for those the environment doesn't set: the environment
+    always wins. The Supabase ones only come as a group: if the environment has any of them (e.g. the local stack's,
+    from .env.supabase-local), none come from the file, so a local stack's settings never mix with a hosted project's
+    keys. Off with RELIVE_DOTENV=0 (the tests set it: they must never reach a hosted project). Same parsing as
+    services/gemini.py. Returns the names it set."""
+    if environ.get("RELIVE_DOTENV", "1").strip() == "0" or not Path(path).is_file():
+        return []
+    found = {}
+    for line in Path(path).read_text().splitlines():
+        m = re.match(r"\s*(?:export\s+)?([A-Z_]+)\s*=\s*(.*?)\s*$", line)
+        if m and m.group(1) in SETTINGS:
+            found[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+    group_set = any(environ.get(k) for k in SUPABASE_SETTINGS)
+    taken = [k for k in SETTINGS if found.get(k) and not environ.get(k) and not (group_set and k in SUPABASE_SETTINGS)]
+    for k in taken:
+        environ[k] = found[k]
+    return taken
+
+
+load_env_file()
+
+
 def mode() -> str:
-    """"local" or "supabase", from RELIVE_BACKEND (default local)."""
-    m = (os.environ.get("RELIVE_BACKEND") or "local").strip().lower()
+    """"local" or "supabase": RELIVE_BACKEND if set; otherwise "supabase" when SUPABASE_URL and DATABASE_URL are set,
+    else "local"."""
+    m = (os.environ.get("RELIVE_BACKEND") or "").strip().lower()
+    if not m:
+        m = "supabase" if os.environ.get("SUPABASE_URL") and os.environ.get("DATABASE_URL") else "local"
     if m not in MODES:
         raise RuntimeError(f"RELIVE_BACKEND must be one of {', '.join(MODES)}, not {m!r}.")
     return m
@@ -74,6 +109,16 @@ def mode() -> str:
 
 def supabase() -> bool:
     return mode() == "supabase"
+
+
+def describe() -> str:
+    """Which backend runs, for the logs: the mode and where (never a key or password)."""
+    if supabase():
+        from urllib.parse import urlparse
+
+        host = urlparse(os.environ.get("SUPABASE_URL") or "").hostname or "SUPABASE_URL not set"
+        return f"supabase ({host})"
+    return f"local (SQLite and day folders in {data_dir()})"
 
 
 def data_dir() -> Path:

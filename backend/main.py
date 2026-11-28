@@ -2,8 +2,9 @@
 
     .venv/bin/uvicorn main:app --app-dir backend --port 8000
 
-RELIVE_BACKEND=local (the default) keeps everything in SQLite and day folders; RELIVE_BACKEND=supabase uses Postgres,
-Storage and logins (store.py).
+RELIVE_BACKEND=local keeps everything in SQLite and day folders; RELIVE_BACKEND=supabase uses Postgres, Storage and
+logins (store.py). Without RELIVE_BACKEND: Supabase when SUPABASE_URL and DATABASE_URL are set
+(the environment, else the repo's .env), else local. The backend in use is printed at startup.
 """
 import os
 from contextlib import asynccontextmanager
@@ -19,6 +20,7 @@ VERSION = "0.1"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    print(f"Backend: {store.describe()}", flush=True)
     store.init()
     jobs.recover()   # Supabase: only jobs without a heartbeat for a while (another instance may run the others)
     yield

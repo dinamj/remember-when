@@ -1,26 +1,35 @@
 #!/usr/bin/env bash
 # Starts the app: API (uvicorn, port 8000) and web (Vite, port 5173) together. Ctrl+C stops both.
-#   ./dev.sh             local mode: SQLite and day folders, no logins, only this computer (localhost)
-#   ./dev.sh --supabase  the API on the LOCAL Supabase stack (Postgres, Storage, anonymous logins), with the settings
-#                        from .env.supabase-local; starts the stack first if it isn't running (needs Docker Desktop)
-#   ./dev.sh --lan       also phones on the same Wi-Fi: Vite listens on all interfaces and prints the address for phones.
-#                        In local mode anyone on that network can then open every day on this computer (no accounts).
-#                        The API stays on 127.0.0.1; phones reach it through Vite's /api proxy.
-#                        With --supabase on the local stack, photos don't load on phones: their signed URLs point at
-#                        127.0.0.1 (the local stack). Fine once the app runs on the hosted project.
-# --supabase and --lan can be combined, in any order.
+#   ./dev.sh                   the default backend: Supabase when SUPABASE_URL and DATABASE_URL are set (in the
+#                              environment, else in .env: the hosted project `lore`), otherwise local mode
+#   ./dev.sh --local           local mode: SQLite and day folders in backend/data, no logins
+#   ./dev.sh --supabase-local  the LOCAL Supabase stack (Postgres, Storage, anonymous logins), with the settings from
+#                              .env.supabase-local; starts the stack first if it isn't running (needs Docker Desktop)
+#   ./dev.sh --lan             also phones on the same Wi-Fi: Vite listens on all interfaces and prints the address for
+#                              phones. In local mode anyone on that network can then open every day on this computer
+#                              (no accounts). The API stays on 127.0.0.1; phones reach it through Vite's /api proxy.
+#                              With --supabase-local, photos don't load on phones: their signed URLs point at 127.0.0.1
+#                              (the local stack). Fine on `lore`.
+# --lan combines with any of them, in any order. The backend in use is printed before the servers start.
+# (--supabase was the local stack until step 5; it is now --supabase-local, so it can't be mistaken for `lore`.)
 cd "$(dirname "$0")" || exit 1
 unset LAN
-SUPA=
+MODE=
+usage() { echo "usage: ./dev.sh [--local | --supabase-local] [--lan]" >&2; exit 2; }
 for arg in "$@"; do
   case "$arg" in
     --lan) export LAN=1 ;;
-    --supabase) SUPA=1 ;;
-    *) echo "usage: ./dev.sh [--supabase] [--lan]" >&2; exit 2 ;;
+    --local|--supabase-local) [ -z "$MODE" ] || usage; MODE=$arg ;;
+    --supabase)
+      echo "--supabase is now --supabase-local (the local stack). Plain ./dev.sh uses Supabase (lore) when .env has its settings." >&2
+      exit 2 ;;
+    *) usage ;;
   esac
 done
 
-if [ -n "$SUPA" ]; then
+if [ "$MODE" = --local ]; then
+  export RELIVE_BACKEND=local
+elif [ "$MODE" = --supabase-local ]; then
   SUPABASE_CLI=(npx --yes supabase@3.1.0)
   if [ ! -f .env.supabase-local ]; then
     cat >&2 <<'EOF'
@@ -39,12 +48,12 @@ EOF
   . ./.env.supabase-local
   set +a
   export RELIVE_BACKEND=supabase
-  case "$SUPABASE_URL$DATABASE_URL" in
-    *127.0.0.1*|*localhost*) ;;
-    *) echo "warning: .env.supabase-local doesn't point at this machine" >&2 ;;
-  esac
-  echo "API on Supabase: $SUPABASE_URL"
+  case "$SUPABASE_URL" in *127.0.0.1*|*localhost*) ;; *) echo ".env.supabase-local's SUPABASE_URL isn't on this machine" >&2; exit 1 ;; esac
+  case "$DATABASE_URL" in *127.0.0.1*|*localhost*) ;; *) echo ".env.supabase-local's DATABASE_URL isn't on this machine" >&2; exit 1 ;; esac
 fi
+
+# the mode and host only (store.describe), never a key; the same settings rule as the API (store.load_env_file)
+.venv/bin/python -c 'import sys; sys.path.insert(0, "backend"); import store; print("Backend:", store.describe())' || exit 1
 
 trap 'trap - INT TERM EXIT; kill 0' INT TERM EXIT
 .venv/bin/uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload --reload-dir backend &
