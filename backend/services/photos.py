@@ -98,6 +98,8 @@ def metres(a, b):
 RADIUS_M = 200          # a photo further than this from the current stop's centre starts a new visit
 MIN_STAY_MIN = 15       # a visit counts as a place if the group stayed at least this long ...
 MIN_PHOTOS = 5          # ... or took at least this many photos there; shorter visits are "on the way"
+MIN_PHOTOS_LOW = 2      # on days with few photos the minimum drops: one per PHOTOS_PER_MIN photos of the day, at least this
+PHOTOS_PER_MIN = 8      # (an 18-photo day in New York had 1-3 photos per stop and gave only 1 place)
 MAX_PLACES = 5          # at most this many places per day; beyond that the smallest become "on the way"
 
 
@@ -118,7 +120,12 @@ def _merge_same_spot(visits, radius_m):
     return out
 
 
-def group_places(photos, radius_m=RADIUS_M, attach_window_min=90, min_stay_min=MIN_STAY_MIN, min_photos=MIN_PHOTOS,
+def min_photos_for(n_photos):
+    """Photos a short visit needs to count as a place: MIN_PHOTOS, lower on days with few photos."""
+    return max(MIN_PHOTOS_LOW, min(MIN_PHOTOS, n_photos // PHOTOS_PER_MIN))
+
+
+def group_places(photos, radius_m=RADIUS_M, attach_window_min=90, min_stay_min=MIN_STAY_MIN, min_photos=None,
                  max_places=MAX_PLACES):
     """Group the time-sorted photos into the day's places. Deterministic, no AI.
 
@@ -131,6 +138,8 @@ def group_places(photos, radius_m=RADIUS_M, attach_window_min=90, min_stay_min=M
        place['site'] = the earlier place's id, so the app can reuse its 3D scene. Otherwise site = its own id.
     Photos without GPS join the photo nearest in time, preferring the same uploader within attach_window_min.
     Returns the places, in time order, with ids place1, place2, ..."""
+    if min_photos is None:
+        min_photos = min_photos_for(len(photos))
     visits = []
     for p in (q for q in photos if q["gps"] and q["time"]):
         cur = visits[-1] if visits else None

@@ -39,12 +39,10 @@ def metres(a, b):
     return math.hypot((b[0] - a[0]) * 111320, (b[1] - a[1]) * 111320 * math.cos(math.radians(a[0])))
 
 
-def simplify(pts, tol=SIMPLIFY_M):
-    """Douglas-Peucker on [lat, lng] points, tolerance in metres."""
-    if len(pts) < 3:
-        return pts
-    k = math.cos(math.radians(pts[0][0]))
-    xy = [(p[1] * 111320 * k, p[0] * 111320) for p in pts]
+def dp_keep(xy, tol):
+    """Douglas-Peucker on (x, y) points in metres: the indices to keep, in order."""
+    if len(xy) < 3:
+        return list(range(len(xy)))
 
     def dist(p, a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -52,7 +50,7 @@ def simplify(pts, tol=SIMPLIFY_M):
         t = 0 if n == 0 else max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / n))
         return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
 
-    keep, stack = {0, len(pts) - 1}, [(0, len(pts) - 1)]
+    keep, stack = {0, len(xy) - 1}, [(0, len(xy) - 1)]
     while stack:
         i, j = stack.pop()
         far, fi = 0, None
@@ -62,7 +60,16 @@ def simplify(pts, tol=SIMPLIFY_M):
                 far, fi = d, m
         if fi is not None and far > tol:
             keep.add(fi); stack += [(i, fi), (fi, j)]
-    return [[round(pts[m][0], 6), round(pts[m][1], 6)] for m in sorted(keep)]
+    return sorted(keep)
+
+
+def simplify(pts, tol=SIMPLIFY_M):
+    """Douglas-Peucker on [lat, lng] points, tolerance in metres."""
+    if len(pts) < 3:
+        return pts
+    k = math.cos(math.radians(pts[0][0]))
+    xy = [(p[1] * 111320 * k, p[0] * 111320) for p in pts]
+    return [[round(pts[m][0], 6), round(pts[m][1], 6)] for m in dp_keep(xy, tol)]
 
 
 def street_route(points, profile):

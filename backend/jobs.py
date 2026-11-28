@@ -16,6 +16,7 @@ import time
 import traceback
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import store
@@ -209,3 +210,18 @@ def episode(day_id: str, genre: str | None = None):
         p["url"] = f"/api/days/{day_id}/files/{p['file']}"
     return ep
 
+
+
+@router.get("/days/{day_id}/map")
+def day_map(day_id: str):
+    """The day's map (services/basemap.py: OpenStreetMap areas, roads, detail around the places), made by the build.
+    404 until a build made it; the player then shows plain ground."""
+    conn = store.connect()
+    try:
+        day_row(conn, day_id)   # 404 for an unknown day
+    finally:
+        conn.close()
+    f = store.day_dir(day_id) / "out" / "map.json"
+    if not f.is_file():
+        raise HTTPException(404, "No map yet. Build the day first.")
+    return FileResponse(f, media_type="application/json")

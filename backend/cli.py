@@ -5,6 +5,7 @@
     .venv/bin/python backend/cli.py awards testdata/berlin-day --genre all
     .venv/bin/python backend/cli.py export testdata/berlin-day --genre all --app-js out/episodes.js
     .venv/bin/python backend/cli.py route testdata/berlin-day
+    .venv/bin/python backend/cli.py map testdata/berlin-day                      # the map of the day (free OSM data)
     .venv/bin/python backend/cli.py eval testdata/berlin-day                     # compare with manifest.json
     .venv/bin/python backend/cli.py build testdata/berlin-day --genre nature     # what the app's Build button runs
     .venv/bin/python backend/cli.py estimate testdata/berlin-day --genre nature  # what a build would cost
@@ -21,7 +22,7 @@ import pathlib
 import sys
 
 from services import build as B
-from services import awards, export, gemini, route, run_day, script
+from services import awards, basemap, export, gemini, route, run_day, script
 from services.script import GENRES, MODELS
 
 
@@ -36,6 +37,8 @@ def usd(x):
 def print_estimate(est):
     print(f"{est['photos']} photos, {est['places']} places")
     for s in est["steps"]:
+        if s["key"] == "map":   # free, but it may ask OpenStreetMap (Overpass)
+            print(f"  {s['label']:<40} {'cached' if s['cached'] else str(s['calls']) + ' requests':>10}  free")
         if s["paid"]:
             print(f"  {s['label']:<40} {'cached' if s['cached'] else str(s['calls']) + ' call' + ('s' if s['calls'] != 1 else ''):>10}"
                   f"  {usd(s['cost'])}")
@@ -106,6 +109,12 @@ def cmd_route(a):
     return 0
 
 
+def cmd_map(a):
+    with gemini.paid_calls_blocked():   # free Overpass lookups, no Gemini
+        basemap.run(a.day)
+    return 0
+
+
 def cmd_eval(a):
     from tools import eval_day
     with gemini.paid_calls_blocked():
@@ -148,7 +157,7 @@ def parser():
         p.set_defaults(fn=fn)
         return p
 
-    p = add("run-day", cmd_run_day, "steps 0-4: places, names, route, sort out, faces, describe, venue", paid=True)
+    p = add("run-day", cmd_run_day, "steps 0-4: places, names, route, map, sort out, faces, describe, venue", paid=True)
     p.add_argument("--redo", choices=["describe", "venue"], help="ignore cached results from this step on (paid)")
     p = add("script", cmd_script, "step 5: the narrator's script per genre, and out/script/review.html", paid=True)
     p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
@@ -162,6 +171,7 @@ def parser():
     p.add_argument("--app-js", help="also write the episodes as window.EPISODES to this .js file")
     p = add("route", cmd_route, "step 0c: the routes between places, from out/day.json (free OSRM lookups)")
     p.add_argument("--redo", action="store_true", help="look the routes up again")
+    add("map", cmd_map, "step 0d: the map of the day from OpenStreetMap, from out/day.json and out/route.json (free, cached)")
     add("eval", cmd_eval, "compare out/day.json with the test day's manifest.json (free)")
     p = add("build", cmd_build, "the app's build: run-day, script (Neon), awards and export for one genre", paid=True)
     p.add_argument("--genre", default="nature", choices=list(GENRES))

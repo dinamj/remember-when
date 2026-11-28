@@ -134,31 +134,47 @@ export interface EpisodeFile {
   awards?: { intro: Line; items: EpisodeAward[]; podium: { person: string; rank: number; stars: number; line: Line }[]; outro: Line };
 }
 
-/* ================================================================ the Berlin map */
-/** The hand-made Berlin map (public/berlin-map.json). Metres from `origin` ([lng, lat]): x east, z south. */
-export interface BerlinMap {
+/* ================================================================ the map of the day */
+/** The day's map from OpenStreetMap: GET /api/days/:dayId/map (backend/services/basemap.py, made by the build), or in
+ *  dev mode (?fixture=1) the hand-made Berlin map, public/berlin-map.json. Metres from `origin` ([lng, lat]): x east,
+ *  z south. */
+export interface DayMap {
   origin: [number, number];
   /** [x0, z0, x1, z1] */
   bb: [number, number, number, number];
-  /** polygons: rings of flat [x, z, x, z, ...] */
+  /** polygons: rings of flat [x, z, x, z, ...] (wood, park, water, grass, built, cemetery) */
   areas: Record<string, number[][][]>;
-  /** lines of flat [x, z, ...] */
+  /** lines of flat [x, z, ...]: roads by class (motorway ... tertiary), rail, transit (suburban and subway lines above
+   *  ground; `sbahn` in the Berlin fixture) */
   lines: Record<string, number[][]>;
-  /** per place key: small streets, paths, and buildings ([height, x, z, x, z, ...]) */
+  /** per place (the episode's place ids; 'code' and 'lake' in the Berlin fixture): small streets, paths, and buildings
+   *  ([height, x, z, x, z, ...]) */
   detail: Record<string, { path?: number[][]; minor?: number[][]; bld?: number[][] }>;
   stations: Record<string, [number, number]>;
+  /** where the places of `detail` are */
   places: Record<string, [number, number]>;
   /** flat [x, z, ...] */
   trees: number[];
 }
 
-let mapPromise: Promise<BerlinMap> | null = null;
-export function loadBerlinMap(): Promise<BerlinMap> {
-  mapPromise ??= fetch('/berlin-map.json').then((r) => {
-    if (!r.ok) throw new Error('Could not load the map (' + r.status + ')');
-    return r.json() as Promise<BerlinMap>;
-  }).catch((err) => { mapPromise = null; throw err; });
-  return mapPromise;
+/** The day's map; null when the day has none (built before the map step, or OpenStreetMap was down): the player then
+ *  shows plain ground (blankMap). */
+export async function loadDayMap(dayId: string, fixture: boolean): Promise<DayMap | null> {
+  const r = await fetch(fixture ? '/berlin-map.json' : '/api/days/' + encodeURIComponent(dayId) + '/map');
+  if (r.status === 404 && !fixture) return null;
+  if (!r.ok) throw new Error('Could not load the map (' + r.status + ')');
+  return (await r.json()) as DayMap;
+}
+
+/** Plain ground around the episode's places and routes, for a day without a map. */
+export function blankMap(ep: EpisodeFile): DayMap {
+  const pts: [number, number][] = [...ep.places.map((p) => [p.lat, p.lng] as [number, number]), ...(ep.travels || []).flatMap((t) => t.pts)];
+  const lats = pts.map((p) => p[0]), lngs = pts.map((p) => p[1]);
+  const origin: [number, number] = [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2];
+  const toMap = toMapOf({ origin }), xs = pts.map((p) => toMap(p[0], p[1]).x * U), zs = pts.map((p) => toMap(p[0], p[1]).z * U);
+  const mx = Math.max(1500, (Math.max(...xs) - Math.min(...xs)) * 0.15), mz = Math.max(1500, (Math.max(...zs) - Math.min(...zs)) * 0.15);
+  return { origin, bb: [Math.min(...xs) - mx, Math.min(...zs) - mz, Math.max(...xs) + mx, Math.max(...zs) + mz], areas: {}, lines: {}, detail: {},
+    stations: {}, places: {}, trees: [] };
 }
 
 /* ================================================================ loading */
@@ -323,7 +339,9 @@ export interface EpisodeModel {
   genre: string;
   genres: string[];
   dayName: string;
-  map: BerlinMap;
+  /** the city most places are in (the last part of their OSM area, "Neukölln, Berlin"), null when unknown */
+  city: string | null;
+  map: DayMap;
   people: PPerson[];
   P: Record<string, PPerson>;
   DAY: { start: number; end: number };
@@ -355,11 +373,11 @@ const venueOf = (L: SceneLayout): Venue => (L.venue && typeof L.venue === 'objec
 const isUrl = (s: string) => /^(\/|https?:|data:|blob:)/.test(s);
 
 /** map position: metres from the map's origin / U, x east, z south */
-export function toMapOf(map: BerlinMap) {
+export function toMapOf(map: Pick<DayMap, 'origin'>) {
   return (lat: number, lng: number) => ({ x: (lng - map.origin[0]) * 111320 * Math.cos(map.origin[1] * Math.PI / 180) / U, z: -(lat - map.origin[1]) * 111320 / U });
 }
 
-export function adaptEpisode(loaded: LoadedEpisode, map: BerlinMap): EpisodeModel {
+export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   const { ep, fileBase } = loaded;
   const photoUrl = (p: EpisodePhoto) => p.url || (p.file && isUrl(p.file) ? p.file : p.file && fileBase ? fileBase + p.file : '') || p.thumb || '';
 
@@ -439,7 +457,10 @@ export function adaptEpisode(loaded: LoadedEpisode, map: BerlinMap): EpisodeMode
     tease: a.tease.text, line: a.line.text, photo: urlOf(a.photo) }));
   const ranking: CerRank[] = (ep.awards ? ep.awards.podium : []).slice().reverse().map((r) => ({ who: r.person, place: r.rank, line: r.line.text, stars: r.stars }));
 
-  return { ep, genre: loaded.genre, genres: loaded.genres, dayName: loaded.dayName || ep.day.title, map, people, P, DAY, places, routes, legT, legLines, travels, allPhotos,
+  const cities = ep.places.map((pl) => (pl.area || '').split(',').pop()!.trim()).filter(Boolean);
+  const city = cities.sort((a, b) => cities.filter((c) => c === b).length - cities.filter((c) => c === a).length)[0] ?? null;
+
+  return { ep, genre: loaded.genre, genres: loaded.genres, dayName: loaded.dayName || ep.day.title, city, map, people, P, DAY, places, routes, legT, legLines, travels, allPhotos,
     wayPhotos, photoCount: ep.photos.length, ceremony, ranking, seconds: ep.day.narration_seconds ?? 0 };
 }
 

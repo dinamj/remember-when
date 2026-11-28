@@ -60,7 +60,7 @@ def test_estimate_berlin_is_free(client, no_network):
     assert r.status_code == 200, r.text
     est = r.json()
     assert est["total"] == 0 and est["paid"] is False
-    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "sortout", "faces", "describe", "venue", "script", "awards", "export"]
+    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "map", "sortout", "faces", "describe", "venue", "script", "awards", "export"]
     assert all(s["cached"] and s["calls"] == 0 for s in est["steps"])
     assert est["photos"] == 34 and est["places"] == 3 and est["warnings"] == []
     assert no_network == []
@@ -100,7 +100,7 @@ def test_cached_build_of_berlin(client, no_network):
     assert r.json()["status"] in ("queued", "running") and r.json()["paid"] is False
     job = wait_for(client, day["id"])
     assert job["status"] == "done", job
-    assert [s["status"] for s in job["steps"]] == ["done"] * 10
+    assert [s["status"] for s in job["steps"]] == ["done"] * 11
     assert job["cost_so_far"] == 0 and job["genre"] == "nature"
     assert {s["key"]: s["detail"] for s in job["steps"]}["describe"] == "25 photos · cached"
     assert episode.stat().st_mtime_ns > before

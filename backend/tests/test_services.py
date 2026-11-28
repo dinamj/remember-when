@@ -17,7 +17,7 @@ BERLIN = REPO / "testdata" / "berlin-day"
 needs_berlin_cache = pytest.mark.skipif(not (BERLIN / "out" / "day.json").is_file(), reason="testdata/berlin-day/out missing")
 
 GENRE = "nature"
-BUILT = ["day.json", "route.json", "layout-place1.json", "layout-place2.json", "layout-place3.json",
+BUILT = ["day.json", "route.json", "map.json", "layout-place1.json", "layout-place2.json", "layout-place3.json",
          f"script/{GENRE}.neon.json", f"awards/{GENRE}.json", f"episode-{GENRE}.json"]
 
 

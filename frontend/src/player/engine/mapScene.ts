@@ -1,11 +1,12 @@
-/* The map of the day: real Berlin from OpenStreetMap (public/berlin-map.json), painted in the scene colours.
+/* The map of the day: OpenStreetMap data for the day's area (the build's map step, backend/services/basemap.py; the
+   Berlin fixture public/berlin-map.json in dev mode), painted in the scene colours.
    Overview texture for the whole area, sharper patches with small streets around the places, real buildings near
-   them, forest trees by the lake, the places as small dioramas from the scene kit, the routes between them as dots,
+   them, forest trees around them, the places as small dioramas from the scene kit, the routes between them as dots,
    the photos taken on the way as small framed pins along them, and the people as round avatars. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SceneKit } from '../../three/sceneKit.ts';
-import { legAt, U, type BerlinMap, type EpisodeModel, type PPerson, type PPhoto, type PPlace, type RouteLeg } from '../episode.ts';
+import { legAt, U, type DayMap, type EpisodeModel, type PPerson, type PPhoto, type PPlace, type RouteLeg } from '../episode.ts';
 import { RULES } from '../rules.ts';
 import { clamp, fmt } from '../util.ts';
 import { lightRig, type LightRig } from './lights.ts';
@@ -34,6 +35,12 @@ export interface WayPin {
   passed: number;
 }
 
+/** no buildings this close to a place (metres): its tile stands there (the tiles are about 330 m across) */
+const TILE_CLEAR_M = 220;
+// opening view: camera distance = span of the places × HOME_PER_SPAN (map units of 50 m), at least HOME_MIN.
+// HOME_BERLIN is the distance the Berlin day had before (355 units), which the label stacking rule was tuned for.
+const HOME_BERLIN = Math.hypot(300, 190), HOME_PER_SPAN = 1.13, HOME_MIN = 80;
+
 /** the pin's height, as a fraction of the view height (the avatars are 0.042 across) */
 const PIN_H = 0.046;
 
@@ -50,7 +57,7 @@ export interface MapScene {
   home: { pos: THREE.Vector3; target: THREE.Vector3 };
 }
 
-function paintMap(BM: BerlinMap, g: CanvasRenderingContext2D, win: number[], w: number, h: number, detailKey?: string) {
+function paintMap(BM: DayMap, g: CanvasRenderingContext2D, win: number[], w: number, h: number, detailKey?: string) {
   const [x0, z0, x1, z1] = win, sx = w / (x1 - x0), sz = h / (z1 - z0), mpp = 1 / sx;
   const X = (x: number) => (x - x0) * sx, Z = (z: number) => (z - z0) * sz;
   g.fillStyle = '#e8e2d3'; g.fillRect(0, 0, w, h);
@@ -59,7 +66,7 @@ function paintMap(BM: BerlinMap, g: CanvasRenderingContext2D, win: number[], w: 
   const lines = (list: number[][] | undefined, col: string, wm: number, minPx: number, dash?: number[]) => { if (!list) return; g.strokeStyle = col; g.lineWidth = Math.max(minPx, wm / mpp); g.lineCap = 'round'; g.lineJoin = 'round'; g.setLineDash(dash || []); g.beginPath(); list.forEach((l) => { for (let i = 0; i < l.length; i += 2) if (i) g.lineTo(X(l[i]), Z(l[i + 1])); else g.moveTo(X(l[i]), Z(l[i + 1])); }); g.stroke(); g.setLineDash([]); };
   if (detailKey) { const d = BM.detail[detailKey]; lines(d.path, '#e2d6b8', 2, 0.6, [4, 4]); lines(d.minor, '#ffffff', 7, 0.8); }
   lines(BM.lines.rail, '#c9c1b5', 4, 0.7);
-  lines(BM.lines.sbahn, '#bdb6aa', 5, 0.8);
+  lines(BM.lines.transit ?? BM.lines.sbahn, '#bdb6aa', 5, 0.8);
   lines(BM.lines.tertiary, '#ffffff', 9, 0.8);
   lines(BM.lines.secondary, '#ffffff', 12, 1);
   lines(BM.lines.primary, '#fbf0d2', 15, 1.2);
@@ -101,28 +108,28 @@ export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapS
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, 0, cz); ground.receiveShadow = true; scene.add(ground);
   const slab = new THREE.Mesh(new THREE.BoxGeometry(W + 1.2, 4, D + 1.2), new THREE.MeshStandardMaterial({ color: '#d4c5ad', roughness: 0.9 }));
   slab.position.set(cx, -2.6, cz); scene.add(slab);
-  // sharper patches with small streets and paths around the places
-  Object.entries(BM.places).filter(([k]) => k !== 'shore').forEach(([key, p]) => {
+  // sharper patches with small streets and paths around the places (the map's own places: one per site)
+  const detailAt = Object.entries(BM.detail).filter(([key]) => BM.places[key]).map(([key, d]) => ({ key, d, p: BM.places[key] }));
+  detailAt.forEach(({ key, p }) => {
     const R = 1800, N = 2048, win = [p[0] - R, p[1] - R, p[0] + R, p[1] + R];
     const tex = canvasTex(N, N, (g) => { paintMap(BM, g, win, N, N, key); g.globalCompositeOperation = 'destination-in'; const gr = g.createRadialGradient(N / 2, N / 2, N * 0.3, N / 2, N / 2, N * 0.5); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, N, N); });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(2 * R / U, 2 * R / U), new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.95 }));
     m.material.polygonOffset = true; m.material.polygonOffsetFactor = -2; m.material.polygonOffsetUnits = -2;
     m.rotation.x = -Math.PI / 2; m.position.set(p[0] / U, 0.04, p[1] / U); m.receiveShadow = true; m.renderOrder = 1; scene.add(m);
   });
-  // real buildings near the places (heights from OSM, slightly exaggerated)
+  // real buildings near the places (heights from OSM, slightly exaggerated), none where a place's tile stands
   const geos: THREE.BufferGeometry[] = [];
-  ['code', 'lake'].forEach((key) => {
-    const p = BM.places[key], keep = key === 'code' ? 230 : 200;
-    if (!p || !BM.detail[key]) return;
-    (BM.detail[key].bld || []).forEach((b) => {
+  const clear = [...detailAt.map(({ p }) => p), ...M.places.map((pl) => [pl.map.x * U, pl.map.z * U])];
+  detailAt.forEach(({ d }) => {
+    (d.bld || []).forEach((b) => {
       const h = b[0], pts = b.slice(1); let mx = 0, mz = 0; for (let i = 0; i < pts.length; i += 2) { mx += pts[i]; mz += pts[i + 1]; } mx /= pts.length / 2; mz /= pts.length / 2;
-      if (Math.hypot(mx - p[0], mz - p[1]) < keep) return;
+      if (clear.some((c) => Math.hypot(mx - c[0], mz - c[1]) < TILE_CLEAR_M)) return;
       const sh = new THREE.Shape(); for (let i = 0; i < pts.length; i += 2) { const x = pts[i] / U, y = -pts[i + 1] / U; if (i) sh.lineTo(x, y); else sh.moveTo(x, y); }
       const geo = new THREE.ExtrudeGeometry(sh, { depth: Math.min(h, 60) * 1.5 / U, bevelEnabled: false, curveSegments: 1 }); geo.rotateX(-Math.PI / 2); geos.push(geo);
     });
   });
   if (geos.length) { const bm = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ color: '#f2ede4', roughness: 0.85, flatShading: true })); bm.castShadow = bm.receiveShadow = true; scene.add(bm); geos.forEach((g) => g.dispose()); }
-  // forest trees around the lake
+  // forest trees around the places
   const tr = BM.trees, nT = tr.length / 2;
   const treeGeo = new THREE.ConeGeometry(0.2, 0.62, 6); treeGeo.translate(0, 0.31, 0);
   const trees = new THREE.InstancedMesh(treeGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, flatShading: true }), nT);
@@ -131,10 +138,16 @@ export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapS
   trees.castShadow = true; trees.receiveShadow = true; scene.add(trees);
   // place tiles: the dioramas, much larger than real life so they read like pins
   const PLACES = M.places;
+  // the opening view frames all places: the camera's distance follows how far apart they are (Berlin: 16 km, so the
+  // view from about 18 km; a day within 2 km gets a much closer view), never closer than HOME_MIN
+  const xs = PLACES.map((p) => p.map.x), zs = PLACES.map((p) => p.map.z);
+  const span = Math.max(Math.max(...xs) - Math.min(...xs), (Math.max(...zs) - Math.min(...zs)) * 1.6, 0);
+  const homeDist = Math.max(HOME_MIN, span * HOME_PER_SPAN);
+  const labelStack = RULES.labelStackUnits * homeDist / HOME_BERLIN;   // closer view, labels overlap only when closer
   const tiles: MapTile[] = [];
   PLACES.forEach((pl, pi) => {
     // places close together (Gorilla and the DELTA Campus, 1 km) stack their labels instead of overlapping
-    const stack = PLACES.slice(0, pi).filter((q) => Math.hypot(q.map.x - pl.map.x, q.map.z - pl.map.z) < RULES.labelStackUnits).length;
+    const stack = PLACES.slice(0, pi).filter((q) => Math.hypot(q.map.x - pl.map.x, q.map.z - pl.map.z) < labelStack).length;
     const mini = kitScene(kit, M, pl.layout, { tags: false, table: false });
     const s = 6.5 / mini.big; mini.group.scale.setScalar(s);
     mini.group.position.set(pl.map.x, 0.3 + 0.74 * s, pl.map.z);   // the kit's plinth reaches 0.74 below its floor
@@ -178,7 +191,7 @@ export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapS
   scene.fog = new THREE.Fog('#f3ead2', 420, 1300);
   const rig = lightRig(scene, 60, true); rig.sun.shadow.normalBias = 0.08; rig.sun.shadow.bias = -0.0002;
   // the middle of all places' bounding box, so places far apart (the lake, 16 km west) are all in view
-  const xs = PLACES.map((p) => p.map.x), zs = PLACES.map((p) => p.map.z);
   const mid = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2 + 4);
-  return { scene, rig, tiles, legs, pins, avatars, big: 60, groupPos: new THREE.Vector3(), curLeg: null, home: { pos: mid.clone().add(new THREE.Vector3(0, 300, 190)), target: mid } };
+  const dir = new THREE.Vector3(0, 300, 190).normalize();
+  return { scene, rig, tiles, legs, pins, avatars, big: 60, groupPos: new THREE.Vector3(), curLeg: null, home: { pos: mid.clone().addScaledVector(dir, homeDist), target: mid } };
 }

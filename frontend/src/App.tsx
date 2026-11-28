@@ -3,6 +3,7 @@ import './App.css'
 import TopBar from './components/TopBar.tsx'
 import Build from './screens/Build.tsx'
 import Create from './screens/Create.tsx'
+import DevMap from './dev/DevMap.tsx'
 import DevScene from './dev/DevScene.tsx'
 import Join from './screens/Join.tsx'
 import NotFound from './screens/NotFound.tsx'
@@ -21,6 +22,7 @@ export default function App() {
           <Route path="/d/:dayId/build" element={<Build />} />
           <Route path="/d/:dayId/play" element={<Player />} />
           <Route path="/dev/scene/:place" element={<DevScene />} />
+          <Route path="/dev/map" element={<DevMap />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

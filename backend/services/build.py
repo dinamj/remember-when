@@ -1,6 +1,6 @@
 """Building a day: the whole sequence the app's build job runs, and what it would cost.
 
-    build(day, genre)      run_day.run (places ... venue), script.run (Neon), awards.ceremony, export.export
+    build(day, genre)      run_day.run (places, names, route, map ... venue), script.run (Neon), awards.ceremony, export.export
     estimate(day, genres)  the paid calls a run would make, from the cache files alone (no model call, no network)
 
 Both the app (jobs.py) and the CLI (cli.py build / estimate) call these, so they always run the same steps.
@@ -8,7 +8,7 @@ Both the app (jobs.py) and the CLI (cli.py build / estimate) call these, so they
 import json
 import pathlib
 
-from . import awards, export, photos, placenames, run_day, script, sortout, venue
+from . import awards, basemap, export, photos, placenames, run_day, script, sortout, venue
 
 # USD per unit, rough figures measured on the Berlin test day (CLAUDE.md, "Paid API calls"). The one place they live.
 COST_DESCRIBE_PHOTO = 0.0025   # gemini-3.8-flash, one call per photo that goes on to the AI steps
@@ -22,6 +22,7 @@ STEPS = [
     ("places", "Reading photos"),
     ("names", "Finding places"),
     ("route", "Tracing the route between them"),
+    ("map", "Drawing the map"),
     ("sortout", "Sorting out blurry photos and retakes"),
     ("faces", "Matching faces to selfies"),
     ("describe", "Understanding what happened"),
@@ -60,8 +61,9 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
       by the award facts and the Neon script's gags. When run-day runs first and would change day.json (anything
       uncached above, or out/day-inputs.json differs from the current inputs), every script and ceremony counts as a
       call: their input changes.
-    - places, names, route, sort out, faces and export make no paid calls (names and route use free OSM lookups,
-      cached in out/places-osm.json and out/route.json).
+    - places, names, route, map, sort out, faces and export make no paid calls (names, route and map use free OSM
+      lookups, cached in out/places-osm.json, out/route.json and out/map.json). The map step counts as cached when
+      out/map.json was made for the area and places as they are now (else calls = its Overpass requests, cost 0).
     Raises NoPhotos if the day has none. Returns {photos, places, steps: [{key, label, paid, cached, calls, cost}],
     total, paid, warnings}."""
     folder = pathlib.Path(day)
@@ -105,6 +107,13 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
         awards_todo = list(genres)
     todo = {"describe": (len(describe_todo), COST_DESCRIBE_PHOTO), "venue": (len(venue_todo), COST_VENUE_PLACE),
             "script": (len(script_todo), COST_SCRIPT), "awards": (len(awards_todo), COST_AWARDS)}
+
+    if "map" in steps:   # free, but say whether it makes requests; the routes as route.json has them
+        try:
+            gaps = list(json.loads((out / "route.json").read_text()).values())
+        except (OSError, ValueError):
+            gaps = []
+        todo["map"] = (0 if basemap.current(out, places, pics, gaps)[1] else 2, 0.0)
 
     out_steps = []
     for key, label in STEPS:

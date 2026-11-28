@@ -116,7 +116,7 @@ export type NewPerson = {
   selfie?: File | null
 }
 
-export type BuildStepKey = 'places' | 'names' | 'route' | 'sortout' | 'faces' | 'describe' | 'venue' | 'script' | 'awards' | 'export'
+export type BuildStepKey = 'places' | 'names' | 'route' | 'map' | 'sortout' | 'faces' | 'describe' | 'venue' | 'script' | 'awards' | 'export'
 
 /** One step of the estimate: paid steps (describe, venue, script, awards) cost `cost` USD for `calls` uncached calls. */
 export type EstimateStep = { key: BuildStepKey; label: string; paid: boolean; cached: boolean; calls: number; cost: number }

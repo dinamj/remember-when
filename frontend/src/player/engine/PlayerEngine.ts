@@ -182,7 +182,9 @@ export class PlayerEngine {
   private homeOf(key: string): { pos: THREE.Vector3; target: THREE.Vector3; k: number } {
     if (key === 'map') {
       const S = this.map;
-      return this.camera.aspect < 1 ? { pos: S.home.target.clone().add(new THREE.Vector3(250, 600, 0)), target: S.home.target, k: 1 } : { ...S.home, k: 1 };
+      // portrait screens look from higher up (650 units on the Berlin day's 355), scaled with the day's own home distance
+      const up = new THREE.Vector3(250, 600, 0).multiplyScalar(S.home.pos.distanceTo(S.home.target) / Math.hypot(300, 190));
+      return this.camera.aspect < 1 ? { pos: S.home.target.clone().add(up), target: S.home.target, k: 1 } : { ...S.home, k: 1 };
     }
     const S = this.places[key], k = this.fitK(1.2);
     return { pos: S.home.target.clone().add(S.home.pos.clone().sub(S.home.target).multiplyScalar(k)), target: S.home.target, k };
@@ -197,7 +199,7 @@ export class PlayerEngine {
   /** The map, flying down to its home view from a bit higher up (after the fade). */
   mapFly(): Promise<void> {
     this.setActive('map'); const h = this.homeOf('map');
-    this.camera.position.copy(h.pos).add(new THREE.Vector3(0, 40, 40)); this.controls.target.copy(h.target);
+    this.camera.position.copy(h.pos).addScaledVector(new THREE.Vector3(0, 40, 40), h.pos.distanceTo(h.target) / Math.hypot(300, 190)); this.controls.target.copy(h.target);
     return this.flyCamera(h.pos, h.target, RULES.showMapFlyMs);
   }
 

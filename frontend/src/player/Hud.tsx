@@ -36,7 +36,7 @@ export default function Hud({ M, ui, ctl }: { M: EpisodeModel; ui: PlayerUi; ctl
       <div className="placecard">
         <b>{isCer ? 'Award ceremony' : pl ? pl.name : M.dayName}</b>
         <span>{isCer ? M.dayName + ' · ' + M.ceremony.length + ' stars to give'
-          : pl ? pl.sub + ' · ' + fmt(pl.from) + ' to ' + fmt(pl.to) : 'Berlin · ' + M.places.length + ' places · ' + M.photoCount + ' photos'}</span>
+          : pl ? pl.sub + ' · ' + fmt(pl.from) + ' to ' + fmt(pl.to) : [M.city, M.places.length + ' places', M.photoCount + ' photos'].filter(Boolean).join(' · ')}</span>
       </div>
       {chip && (
         <div className="modechip">

@@ -3,7 +3,7 @@
     .venv/bin/python backend/cli.py run-day testdata/berlin-day                 # all steps, cached
     .venv/bin/python backend/cli.py run-day testdata/berlin-day --redo venue    # rerun from a step: describe, venue
 
-Steps: 0 places (EXIF) and their name candidates (OpenStreetMap), 1 sort out (blur, bursts), 2 faces, 3 describe (Gemini Flash per photo),
+Steps: 0 places (EXIF), their name candidates (OpenStreetMap), the routes and the map, 1 sort out (blur, bursts), 2 faces, 3 describe (Gemini Flash per photo),
 4 venue (Gemini Neon per place, with where each person was in each photo).
 
 Paid results are cached by their input, never by photo or place id (those follow time order and shift when photos are
@@ -17,7 +17,7 @@ import datetime as dt
 import json
 import pathlib
 
-from . import markers
+from . import basemap, markers
 from . import photos as P
 from . import sortout as S
 from .catalog import BUILT
@@ -164,7 +164,7 @@ def to_layout(v, place, ctx=None):
 def run(day, redo=None, on_step=None):
     """All steps on one day folder (the CLI's run-day; the first part of build.build). redo: None, "describe" or "venue" (ignore cached results from
     that step on). on_step(key, status, info): optional progress callback, called with status "running" (info may carry
-    live counts) and "done" for each step: places, names, route, sortout, faces, describe, venue. info: {"detail": str,
+    live counts) and "done" for each step: places, names, route, map, sortout, faces, describe, venue. info: {"detail": str,
     "cost": float (USD spent by this step, venue and describe only), "cached": bool}. Returns the run's report."""
     def step(key, status, detail="", **info):
         if on_step:
@@ -197,6 +197,15 @@ def run(day, redo=None, on_step=None):
     for g in gaps:   # 0c: free OSM and timetable lookups, cached
         print(f"{g['from']} -> {g['to']}: {g['m']} m along the streets ({g['how']})")
     step("route", "done", f"{len(gaps)} routes · {sum(g['m'] for g in gaps) / 1000:.1f} km" if gaps else "one place, no route")
+    # 0d: the map of the day (free OpenStreetMap data, cached). Without it the player shows plain ground, so a failure
+    # (Overpass down) doesn't stop the build; the next build tries again.
+    step("map", "running")
+    try:
+        info = basemap.build_map(places, out, photos, gaps)
+        step("map", "done", basemap.summary(info) if info else "no places, no map", cached=not info or info["cached"])
+    except Exception as e:
+        print("map failed:", str(e)[:300])
+        step("map", "done", "no map this time (OpenStreetMap didn't answer), plain ground instead")
     step("sortout", "running")
     bursts = S.sort_out(photos, day)
     pid = {p["file"]: f"p{i + 1:02d}" for i, p in enumerate(photos)}

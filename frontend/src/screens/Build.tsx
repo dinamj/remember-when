@@ -13,6 +13,7 @@ const NARRATOR: Record<BuildStepKey, (photos: number) => string> = {
   places: (n) => `Please wait. I am reading ${plural(n, 'photo')} and forming opinions.`,
   names: () => 'Looking up where you were. The map knows things.',
   route: () => 'Tracing your steps. Every single one of them.',
+  map: () => 'Drawing the map. Every street, every pond, every bench.',
   sortout: () => 'Some of these are blurry. I will be kind about it.',
   faces: () => 'Matching faces to selfies. Everyone looks like themselves, mostly.',
   describe: () => 'Reading every photo closely. Someone is always eating.',
@@ -265,6 +266,7 @@ export default function Build() {
 }
 
 function estimateText(s: EstimateStep): string {
+  if (s.key === 'map') return s.cached ? 'cached' : 'free'   // free OpenStreetMap data, cached after the first build
   if (!s.paid) return 'free'
   if (s.cached) return 'cached'
   return `${plural(s.calls, 'call')} · ${money(s.cost)}`
