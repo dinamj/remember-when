@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 
 import days
+import jobs
 import store
 
 VERSION = "0.1"
@@ -15,6 +16,7 @@ VERSION = "0.1"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     store.init()
+    jobs.recover()
     yield
 
 
@@ -37,4 +39,5 @@ def health():
 
 
 api.include_router(days.router)
+api.include_router(jobs.router)
 app.include_router(api)

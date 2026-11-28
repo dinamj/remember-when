@@ -81,6 +81,12 @@ def people_of(conn, day_id: str) -> list[dict]:
     return [person_out(r, counts.get(r["id"], 0)) for r in rows]
 
 
+def built_genres(day_id: str) -> list[str]:
+    """The genres with an episode file in out/ (pipeline/export.py), so the room can offer "Watch"."""
+    out = store.day_dir(day_id) / "out"
+    return [g for g in GENRES if (out / f"episode-{g}.json").is_file()]
+
+
 def day_out(conn, day_id: str) -> dict:
     d = day_row(conn, day_id)
     return {
@@ -90,6 +96,7 @@ def day_out(conn, day_id: str) -> dict:
         "genre": d["genre"],
         "host_person": d["host_person"],
         "people": people_of(conn, day_id),
+        "built_genres": built_genres(day_id),
     }
 
 

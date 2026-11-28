@@ -36,6 +36,7 @@ export default function Room() {
   const hostPerson = day.people.find((p) => p.id === day.host_person)
   const total = day.people.reduce((n, p) => n + p.photo_count, 0)
   const colorOf = (name: string) => palette.find((c) => c.name === name)
+  const built = (day.built_genres ?? []).includes(day.genre)
 
   function notMe() {
     clearMe(dayId)
@@ -141,14 +142,26 @@ export default function Room() {
             <span className="muted" style={{ fontSize: 13 }}>
               {waitingNote(day)}
             </span>
+            {built && (
+              <button className="btn big" type="button" onClick={() => navigate(`/d/${dayId}/play?genre=${day.genre}`)}>
+                Watch
+              </button>
+            )}
             <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/build`)} disabled={total === 0}>
-              Build our day
+              {built ? 'Build again' : 'Build our day'}
             </button>
           </>
         ) : (
-          <span className="muted" style={{ fontSize: 13, minHeight: 56, display: 'flex', alignItems: 'center' }}>
-            The host starts the build when everyone's in.
-          </span>
+          <>
+            <span className="muted" style={{ fontSize: 13, minHeight: 56, display: 'flex', alignItems: 'center' }}>
+              {built ? 'The day is built. You can watch it now.' : "The host starts the build when everyone's in."}
+            </span>
+            {built && (
+              <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/play?genre=${day.genre}`)}>
+                Watch
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

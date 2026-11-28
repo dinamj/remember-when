@@ -12,3 +12,12 @@ if str(PIPELINE) not in sys.path:
 
 from export import people_palette  # noqa: E402,F401
 from photos import read_exif  # noqa: E402,F401
+
+# the build (jobs.py): the pipeline's steps, and the paid-call guard
+import awards  # noqa: E402,F401
+import export  # noqa: E402,F401
+import gemini  # noqa: E402,F401
+import photos  # noqa: E402,F401
+import run_day  # noqa: E402,F401
+import script  # noqa: E402,F401
+import sortout  # noqa: E402,F401

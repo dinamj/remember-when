@@ -25,6 +25,7 @@ from catalog import BUILT       # noqa: E402
 from placenames import name_places   # noqa: E402
 from route import plan_day       # noqa: E402
 import markers                  # noqa: E402
+from gemini import PaidCallBlocked   # noqa: E402
 
 
 def jdump(path, obj):
@@ -122,32 +123,53 @@ def to_layout(v, place, ctx=None):
             "_meta": {"place": place, "unbuilt_types": sorted({q["type"] for q in props} - BUILT), "people_notes": notes}}
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("day")
-    ap.add_argument("--redo", choices=["describe", "venue"], help="ignore cached results from this step on")
-    a = ap.parse_args()
-    day = pathlib.Path(a.day); out = day / "out"; (out / "describe").mkdir(parents=True, exist_ok=True)
+def run(day, redo=None, on_step=None):
+    """All steps on one day folder (what the CLI runs). redo: None, "describe" or "venue" (ignore cached results from
+    that step on). on_step(key, status, info): optional progress callback, called with status "running" (info may carry
+    live counts) and "done" for each step: places, names, route, sortout, faces, describe, venue. info: {"detail": str,
+    "cost": float (USD spent by this step, venue and describe only), "cached": bool}. Returns the run's report."""
+    def step(key, status, detail="", **info):
+        if on_step:
+            on_step(key, status, {"detail": detail, **info})
+
+    def reraise_blocked(e):
+        if isinstance(e, PaidCallBlocked):   # the app's guard: a call the estimate said was cached; stop, don't skip
+            raise e
+
+    day = pathlib.Path(day); out = day / "out"; (out / "describe").mkdir(parents=True, exist_ok=True)
     report = {"cost": 0.0, "seconds": {}}
 
     # 0 + 1: EXIF, places, sort out (cheap, always rerun)
+    step("places", "running")
     photos = P.load_day(day)
     places = P.group_places(photos)
-    osm = name_places(places, out / "places-osm.json")
+    step("places", "done", f"{len(photos)} photos · {len(places)} places")
+    step("names", "running")
+    osm_file = out / "places-osm.json"
+    known = json.loads(osm_file.read_text()) if osm_file.exists() else {}
+    lookups = sum(1 for pl in places if pl.get("centre") and f"{pl['centre'][0]:.5f},{pl['centre'][1]:.5f}" not in known)
+    osm = name_places(places, osm_file)
     for pl in places:
         c = osm.get(pl["id"], {}).get("candidates", [])
         print(f"{pl['id']}: {len(c)} name candidates from OSM: {[x['name'] for x in c[:4]]}, area {osm.get(pl['id'], {}).get('area')}")
-    for g in plan_day(places, out / "route.json", photos=photos):   # 0c: free OSM and timetable lookups, cached
+    step("names", "done", f"{len(osm)} places" + (f" · {lookups} looked up" if lookups else " · cached"), cached=not lookups)
+    step("route", "running")
+    gaps = plan_day(places, out / "route.json", photos=photos)
+    for g in gaps:   # 0c: free OSM and timetable lookups, cached
         print(f"{g['from']} -> {g['to']}: {g['m']} m along the streets ({g['how']})")
+    step("route", "done", f"{len(gaps)} routes · {sum(g['m'] for g in gaps) / 1000:.1f} km" if gaps else "one place, no route")
+    step("sortout", "running")
     bursts = S.sort_out(photos, day)
     pid = {p["file"]: f"p{i + 1:02d}" for i, p in enumerate(photos)}
     for p in photos:
         p["id"] = pid[p["file"]]
     print(f"{len(photos)} photos, {len(places)} places ({sum(1 for p in photos if p.get('on_the_way'))} photos on the way), {len(bursts)} bursts, "
           f"{sum(p['blurry'] for p in photos)} blurry, {sum(p['analyze'] for p in photos)} go to the AI steps")
+    step("sortout", "done", f"{len(bursts)} bursts · {sum(p['blurry'] for p in photos)} blurry · {sum(p['analyze'] for p in photos)} for the AI")
 
     # 2: faces
     # people: <day>/people.json ({id: {name, pronouns}}) if present, else the photo folder names
+    step("faces", "running")
     pf = day / "people.json"
     profiles = json.loads(pf.read_text()) if pf.exists() else {}
     people = {d.name: profiles.get(d.name, {}).get("name") or d.name.capitalize() for d in (day / "photos").iterdir() if d.is_dir()}
@@ -156,24 +178,39 @@ def main():
     fm = FaceMatcher()
     for k in people:
         fm.enroll(k, day / "selfies" / f"{k}.jpg")
-    faces = {p["id"]: fm.match(day / p["file"]) for p in photos}
-    print("faces matched:", sum(1 for rows in faces.values() for r in rows if r.get("person")))
+    faces = {}
+    for n, p in enumerate(photos, 1):
+        faces[p["id"]] = fm.match(day / p["file"])
+        step("faces", "running", f"{n}/{len(photos)} photos")
+    matched = sum(1 for rows in faces.values() for r in rows if r.get("person"))
+    print("faces matched:", matched)
+    step("faces", "done", f"{matched} faces matched")
 
     # 3: describe (Flash, cached per photo)
-    todo = [p for p in photos if p["analyze"] and (a.redo == "describe" or not (out / "describe" / f"{p['id']}.json").exists())]
+    todo = [p for p in photos if p["analyze"] and (redo == "describe" or not (out / "describe" / f"{p['id']}.json").exists())]
+    n_analyze = sum(1 for p in photos if p["analyze"])
+    step("describe", "running", f"0/{len(todo)} photos" if todo else "cached", cost=0.0)
     def run_describe(p):
         data, meta = describe(day, p, faces[p["id"]], people)
         jdump(out / "describe" / f"{p['id']}.json", {"data": data, "meta": meta})
         return p["id"], meta
+    done, failed = 0, []
     with concurrent.futures.ThreadPoolExecutor(8) as ex:
         for f in concurrent.futures.as_completed([ex.submit(run_describe, p) for p in todo]):
             try:
                 i, meta = f.result(); report["cost"] += meta["cost"]
             except Exception as e:
+                reraise_blocked(e)
                 print("describe FAILED:", str(e)[:300])
+                failed.append(str(e)[:300])
+            done += 1
+            step("describe", "running", f"{done}/{len(todo)} photos", cost=report["cost"])
     desc = {p["id"]: json.loads((out / "describe" / f"{p['id']}.json").read_text())
             for p in photos if (out / "describe" / f"{p['id']}.json").exists()}
     print(f"described {len(todo)} photos now, {len(desc)} in total; Flash cost this run ${report['cost']:.3f}")
+    describe_cost = report["cost"]
+    step("describe", "done", f"{n_analyze} photos · " + (f"{len(todo) - len(failed)} described now" if todo else "cached")
+         + (f" · {len(failed)} failed" if failed else ""), cost=describe_cost, cached=not todo, failed=failed)
 
     # 4: venue per site (Neon, cached per site). A place the group came back to later shares its site with the first
     # visit: one venue call with the photos of all visits, so the 3D scene is reused. Each visit still gets its own
@@ -181,10 +218,11 @@ def main():
     ctx = {"people": people, "faces": faces, "photos": {p["id"]: p for p in photos},
            "desc": {k: v["data"] for k, v in desc.items()}}
     visits = {s: [pl["id"] for pl in places if pl["site"] == s] for s in dict.fromkeys(pl["site"] for pl in places)}
+    step("venue", "running", f"0/{len(visits)} places", cost=0.0)
     def run_venue(site):
         pl = next(q for q in places if q["id"] == site)
         f = out / f"venue-{site}.json"
-        cached = f.exists() and a.redo not in ("describe", "venue")
+        cached = f.exists() and redo not in ("describe", "venue")
         if cached:
             data, meta = (lambda c: (c["data"], c["meta"]))(json.loads(f.read_text()))   # cheap: no API call
         else:
@@ -194,19 +232,24 @@ def main():
         for v in visits[site]:
             jdump(out / f"layout-{v}.json", to_layout(data, v, ctx))
         return site, meta, cached
-    with concurrent.futures.ThreadPoolExecutor(len(visits)) as ex:
+    done, called, failed = 0, 0, []
+    with concurrent.futures.ThreadPoolExecutor(max(1, len(visits))) as ex:
         for f in concurrent.futures.as_completed([ex.submit(run_venue, s) for s in visits]):
             try:
                 i, meta, cached = f.result()
                 if not cached:
-                    report["cost"] += meta["cost"]
+                    report["cost"] += meta["cost"]; called += 1
                 print(f"venue {i}" + (f" (also {', '.join(visits[i][1:])})" if len(visits[i]) > 1 else "")
                       + (": cached, no call" if cached else f": {meta['seconds']} s, ${meta['cost']:.3f}, images {meta.get('images')}"))
                 for v in visits[i]:
                     for n in json.loads((out / f"layout-{v}.json").read_text())["_meta"]["people_notes"]:
                         print(f"  people {v}: {n}")
             except Exception as e:
+                reraise_blocked(e)
                 print("venue FAILED:", str(e)[:300])
+                failed.append(str(e)[:300])
+            done += 1
+            step("venue", "running", f"{done}/{len(visits)} places", cost=report["cost"] - describe_cost)
 
     def place_name(i):
         """The name the venue call confirmed among the OSM candidates, the narrator's label, and the lookup itself."""
@@ -229,6 +272,17 @@ def main():
                     "faces": faces[p["id"]], "description": desc.get(p["id"], {}).get("data")} for p in photos],
     })
     print("wrote", out / "day.json")
+    step("venue", "done", f"{len(visits)} places · " + (f"{called} built now" if called else "cached")
+         + (f" · {len(failed)} failed" if failed else ""), cost=report["cost"] - describe_cost, cached=not called and not failed, failed=failed)
+    return report
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("day")
+    ap.add_argument("--redo", choices=["describe", "venue"], help="ignore cached results from this step on")
+    a = ap.parse_args()
+    run(pathlib.Path(a.day), a.redo)
 
 
 if __name__ == "__main__":

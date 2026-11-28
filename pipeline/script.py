@@ -16,7 +16,7 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from gemini import generate_json   # noqa: E402
+from gemini import PaidCallBlocked, generate_json   # noqa: E402
 
 MODELS = {"neon": "gemini-4-neon", "flash": "gemini-3.8-flash"}
 
@@ -259,6 +259,45 @@ show(document.querySelector(`nav button[data-k="${{k}}"]`) ? k : document.queryS
     (day / "out" / "script" / "review.html").write_text(page)
 
 
+def run(day, genres, model="neon", redo=False, on_step=None):
+    """Write the scripts for these genres with these models ("neon", "flash" or "both"), cached, and rebuild the review
+    page (what the CLI runs). on_step(key, status, info): optional progress callback for the step "script", with info
+    {"detail": str, "cost": float (USD spent now), "cached": bool}. Returns {(genre, model key): result}."""
+    def step(status, detail="", **info):
+        if on_step:
+            on_step("script", status, {"detail": detail, **info})
+
+    day = pathlib.Path(day)
+    (day / "out" / "script").mkdir(parents=True, exist_ok=True)
+    text, photo_ids, place_ids, names, d = day_text(day)
+    (day / "out" / "script" / "input.txt").write_text(text)
+    models = list(MODELS) if model == "both" else [model]
+    jobs = [(g, m) for g in genres for m in models]
+    called = [(g, m) for g, m in jobs if redo or not (day / "out" / "script" / f"{g}.{m}.json").exists()]
+    step("running", f"writing {len(called)} script{'s' if len(called) != 1 else ''}" if called else "cached", cost=0.0)
+    results, cost = {}, 0.0
+    with concurrent.futures.ThreadPoolExecutor(len(jobs)) as ex:
+        futs = {ex.submit(write_script, day, g, m, text, photo_ids, place_ids, names, d, redo): (g, m) for g, m in jobs}
+        for f in concurrent.futures.as_completed(futs):
+            g, m = futs[f]
+            try:
+                r = f.result()
+                results[(g, m)] = r
+                if (g, m) in called:
+                    cost += r["meta"]["cost"]
+                print(f"{g}.{m}: {r['meta']['seconds']} s, ${r['meta']['cost']:.3f}, gags {[x['gag'] for x in r['data']['running_gags']]}, problems {r['problems'] or 'none'}")
+            except Exception as e:
+                if isinstance(e, PaidCallBlocked):   # the app's guard: stop, don't skip
+                    raise
+                print(f"{g}.{m} FAILED:", str(e)[:300])
+                step("error", f"{g}.{m} failed: {str(e)[:300]}")
+    main_review(day, d)
+    gags = sum(len(r["data"]["running_gags"]) for r in results.values())
+    step("done", f"{len(results)} script{'s' if len(results) != 1 else ''} · {gags} running gag{'s' if gags != 1 else ''}"
+         + ("" if called else " · cached"), cost=cost, cached=not called)
+    return results
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("day")
@@ -266,23 +305,7 @@ def main():
     ap.add_argument("--model", default="neon", choices=list(MODELS) + ["both"])
     ap.add_argument("--redo", action="store_true")
     a = ap.parse_args()
-    day = pathlib.Path(a.day)
-    (day / "out" / "script").mkdir(parents=True, exist_ok=True)
-    text, photo_ids, place_ids, names, d = day_text(day)
-    (day / "out" / "script" / "input.txt").write_text(text)
-    genres = list(GENRES) if a.genre == "all" else [a.genre]
-    models = list(MODELS) if a.model == "both" else [a.model]
-    jobs = [(g, m) for g in genres for m in models]
-    with concurrent.futures.ThreadPoolExecutor(len(jobs)) as ex:
-        futs = {ex.submit(write_script, day, g, m, text, photo_ids, place_ids, names, d, a.redo): (g, m) for g, m in jobs}
-        for f in concurrent.futures.as_completed(futs):
-            g, m = futs[f]
-            try:
-                r = f.result()
-                print(f"{g}.{m}: {r['meta']['seconds']} s, ${r['meta']['cost']:.3f}, gags {[x['gag'] for x in r['data']['running_gags']]}, problems {r['problems'] or 'none'}")
-            except Exception as e:
-                print(f"{g}.{m} FAILED:", str(e)[:300])
-    main_review(day, d)
+    run(pathlib.Path(a.day), list(GENRES) if a.genre == "all" else [a.genre], a.model, a.redo)
 
 
 def main_review(day, d=None):
