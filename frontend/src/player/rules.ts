@@ -1,0 +1,46 @@
+/* Player rules: every timing and limit of the replay in one place, so the app takes them from here instead of
+   inventing its own.
+   Not set in stone: "decided" values are agreed; "draft" values are starting points we are still tuning.
+   Narration line lengths come from the pipeline (pipeline/export.py). */
+export const PLAYER_RULES = {
+  // trips between places (map)
+  tripMinMs: 4000,          // decided: no trip shorter than this
+  tripMaxMs: 9000,          // decided: no trip longer than this
+  tripBaseMs: 3500,         // decided: length = base + perDoubling * log2(1 + km), then clamped: 1 km about 5 s, 10 km about 8 s
+  tripPerDoublingMs: 1300,  // decided
+  tripFlyInMs: 2000,        // draft: camera flies down to the start of the route
+  tripSettleMs: 900,        // draft: after arriving, before entering the place
+  followFarOverM: 4000,     // draft: routes longer than this are followed from higher up
+  // places and photos
+  enterPlaceFlyMs: 2000,    // draft: camera flies from the map into a place
+  showMapFlyMs: 1400,       // draft: back out to the map
+  photoFlyMs: 1800,         // draft: camera moves to the next photo pole
+  photoClockMs: 1600,       // draft: the clock runs to the photo's time meanwhile
+  photoMinMs: 3600,         // draft: a photo stays up at least this long, else as long as its narration line
+  poleSlideMs: 3000,        // draft: a pole with several photos shows each this long
+  // day
+  coldOpenMs: 3500,         // draft: clock runs from the start of the day to the first place
+  closingMs: 2400,          // draft: clock runs to the end of the day before the ceremony
+  // map labels
+  labelStackUnits: 40,      // draft: places closer than this (map units of 50 m, so 2 km) stack their labels
+  // award ceremony (fixed beats; they don't follow the narration line lengths yet). Used from step 6 on.
+  cerOpenMs: 2800,          // draft: "Everybody on stage, please."
+  cerTeaseMs: 2800,         // draft: drumroll while the tease is read
+  cerRevealMs: 500,         // draft: spotlight on the winner before the name
+  cerStarMs: 1200,          // draft: the star flies in
+  cerAwardMs: 5600,         // draft: award card and line, when playing on its own
+  cerRankingIntroMs: 1600,  // draft: "And now, the final ranking."
+  cerPodiumStepMs: 2600,    // draft: each place on the podium
+  cerPodiumRiseMs: 1300,    // draft: the podium rises out of the stage (eased, slight overshoot)
+  cerJumpMs: 1100,          // draft: a figure jumps from the line onto its step
+  cerWinnerMs: 1400,        // draft: first place
+  cerFinalMs: 7000,         // draft: final ranking card, when playing on its own
+} as const;
+
+export const RULES = PLAYER_RULES;   // short name used in the player
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+/** How long the group takes to move along a route on screen: grows with the distance, but slower and slower, within
+ *  limits. The time between the places' photos doesn't count: the clock shows that. */
+export const tripMs = (m: number) => clamp(RULES.tripBaseMs + RULES.tripPerDoublingMs * Math.log2(1 + m / 1000), RULES.tripMinMs, RULES.tripMaxMs);

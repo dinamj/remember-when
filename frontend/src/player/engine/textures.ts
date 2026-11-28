@@ -1,0 +1,73 @@
+// Canvas textures and sprites of the player: map labels, photo badges, name tags, route dots.
+import * as THREE from 'three';
+
+export function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void): THREE.CanvasTexture {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d')!, w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+
+/** A rounded label. fixed: the same size on screen at any distance (h is then a fraction of the view height). */
+export function pillSprite(text: string, bg: string, fg: string, h?: number, fixed?: boolean): THREE.Sprite {
+  const fs = 44, pad = 26; const c = document.createElement('canvas'); const g = c.getContext('2d')!;
+  g.font = '700 ' + fs + 'px Inter, Arial'; const tw = Math.ceil(g.measureText(text).width);
+  c.width = tw + pad * 2; c.height = fs + 30; g.font = '700 ' + fs + 'px Inter, Arial';
+  const r = c.height / 2; g.fillStyle = bg; g.beginPath(); g.roundRect(0, 0, c.width, c.height, r); g.fill();
+  g.fillStyle = fg; g.textBaseline = 'middle'; g.fillText(text, pad, c.height / 2 + 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true, sizeAttenuation: !fixed }));
+  const hh = h || 0.34; s.scale.set(hh * c.width / c.height, hh, 1); s.renderOrder = 10; return s;
+}
+
+/** Light name tags over the figures: smaller, normal case, semi-bold, a see-through background, a dot
+ *  in the person's colour, and a bit higher so the head stays visible. */
+export function nameTag(text: string, color: string | undefined, h?: number): THREE.Sprite {
+  const fs = 40, pad = 18, dot = 14, gap = 10; const c = document.createElement('canvas'); const g = c.getContext('2d')!;
+  g.font = '600 ' + fs + 'px Inter, Arial'; const tw = Math.ceil(g.measureText(text).width);
+  c.width = pad + dot + gap + tw + pad; c.height = fs + 22; g.font = '600 ' + fs + 'px Inter, Arial';
+  g.fillStyle = 'rgba(255,255,255,0.62)'; g.beginPath(); g.roundRect(0, 0, c.width, c.height, c.height / 2); g.fill();
+  g.fillStyle = color || '#7a5ce6'; g.beginPath(); g.arc(pad + dot / 2, c.height / 2, dot / 2, 0, 7); g.fill();
+  g.fillStyle = 'rgba(35,37,42,0.88)'; g.textBaseline = 'middle'; g.fillText(text, pad + dot + gap, c.height / 2 + 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  const hh = h || 0.26; sp.scale.set(hh * c.width / c.height, hh, 1); sp.renderOrder = 10; return sp;
+}
+
+export function dotTexture(fill: string, ring?: string): THREE.CanvasTexture {
+  return canvasTex(64, 64, (g) => { g.beginPath(); g.arc(32, 32, 28, 0, 7); g.fillStyle = ring || fill; g.fill(); if (ring) { g.beginPath(); g.arc(32, 32, 17, 0, 7); g.fillStyle = fill; g.fill(); } });
+}
+
+/** Small mesh helpers, with a material cache per engine (so dispose() can free them). */
+export class MeshKit {
+  private cache = new Map<string, THREE.Material>();
+
+  mat(color: string, kind?: 'glow' | 'basic'): THREE.Material {
+    const key = color + '|' + (kind || 'flat');
+    const hit = this.cache.get(key); if (hit) return hit;
+    let m: THREE.Material;
+    if (kind === 'glow') m = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.5, roughness: 0.5 });
+    else if (kind === 'basic') m = new THREE.MeshBasicMaterial({ color });
+    else m = new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true });
+    this.cache.set(key, m); return m;
+  }
+
+  add(geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D): THREE.Mesh {
+    const o = new THREE.Mesh(geo, m); o.position.set(x || 0, y || 0, z || 0); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o;
+  }
+
+  box(w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, p: THREE.Object3D): THREE.Mesh {
+    return this.add(new THREE.BoxGeometry(w, h, d), m, x, y, z, p);
+  }
+
+  cyl(rt: number, rb: number, h: number, m: THREE.Material, x: number, y: number, z: number, p: THREE.Object3D, seg?: number): THREE.Mesh {
+    return this.add(new THREE.CylinderGeometry(rt, rb, h, seg || 8), m, x, y, z, p);
+  }
+
+  dispose(): void { this.cache.forEach((m) => m.dispose()); this.cache.clear(); }
+}
+
+/** Seeded randomness for the map trees (Park-Miller), so they look the same on every load. */
+export function rng(seed: number): () => number {
+  let s = seed % 2147483647; if (s <= 0) s += 2147483646;
+  return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+}

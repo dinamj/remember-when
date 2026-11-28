@@ -1,0 +1,162 @@
+/* The map of the day: real Berlin from OpenStreetMap (public/berlin-map.json), painted in the scene colours.
+   Overview texture for the whole area, sharper patches with small streets around the places, real buildings near
+   them, forest trees by the lake, the places as small dioramas from the scene kit, the routes between them as dots,
+   and the people as round avatars. */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { SceneKit } from '../../three/sceneKit.ts';
+import { legAt, U, type BerlinMap, type EpisodeModel, type PPerson, type PPlace, type RouteLeg } from '../episode.ts';
+import { RULES } from '../rules.ts';
+import { clamp, fmt } from '../util.ts';
+import { lightRig, type LightRig } from './lights.ts';
+import { canvasTex, dotTexture, MeshKit, pillSprite, rng } from './textures.ts';
+
+export interface MapLeg extends RouteLeg {
+  v: THREE.Vector3[];
+  cum: number[];
+  len: number;
+  dots: THREE.Points;
+  nDots: number;
+}
+
+export interface MapTile { pl: PPlace; group: THREE.Group; plinth: THREE.Mesh; lbl: THREE.Sprite; badge: THREE.Sprite }
+
+export interface MapScene {
+  scene: THREE.Scene;
+  rig: LightRig;
+  tiles: MapTile[];
+  legs: MapLeg[];
+  avatars: { p: PPerson; s: THREE.Sprite }[];
+  big: number;
+  groupPos: THREE.Vector3;
+  curLeg: MapLeg | null;
+  home: { pos: THREE.Vector3; target: THREE.Vector3 };
+}
+
+function paintMap(BM: BerlinMap, g: CanvasRenderingContext2D, win: number[], w: number, h: number, detailKey?: string) {
+  const [x0, z0, x1, z1] = win, sx = w / (x1 - x0), sz = h / (z1 - z0), mpp = 1 / sx;
+  const X = (x: number) => (x - x0) * sx, Z = (z: number) => (z - z0) * sz;
+  g.fillStyle = '#e8e2d3'; g.fillRect(0, 0, w, h);
+  const poly = (list: number[][][] | undefined, col: string) => { if (!list) return; g.fillStyle = col; list.forEach((rings) => { g.beginPath(); rings.forEach((r) => { for (let i = 0; i < r.length; i += 2) if (i) g.lineTo(X(r[i]), Z(r[i + 1])); else g.moveTo(X(r[i]), Z(r[i + 1])); g.closePath(); }); g.fill('evenodd'); }); };
+  poly(BM.areas.built, '#ddd5c4'); poly(BM.areas.grass, '#cadda9'); poly(BM.areas.cemetery, '#c3d5a8'); poly(BM.areas.park, '#bcd99a'); poly(BM.areas.wood, '#9fc47f'); poly(BM.areas.water, '#86b7d8');
+  const lines = (list: number[][] | undefined, col: string, wm: number, minPx: number, dash?: number[]) => { if (!list) return; g.strokeStyle = col; g.lineWidth = Math.max(minPx, wm / mpp); g.lineCap = 'round'; g.lineJoin = 'round'; g.setLineDash(dash || []); g.beginPath(); list.forEach((l) => { for (let i = 0; i < l.length; i += 2) if (i) g.lineTo(X(l[i]), Z(l[i + 1])); else g.moveTo(X(l[i]), Z(l[i + 1])); }); g.stroke(); g.setLineDash([]); };
+  if (detailKey) { const d = BM.detail[detailKey]; lines(d.path, '#e2d6b8', 2, 0.6, [4, 4]); lines(d.minor, '#ffffff', 7, 0.8); }
+  lines(BM.lines.rail, '#c9c1b5', 4, 0.7);
+  lines(BM.lines.sbahn, '#bdb6aa', 5, 0.8);
+  lines(BM.lines.tertiary, '#ffffff', 9, 0.8);
+  lines(BM.lines.secondary, '#ffffff', 12, 1);
+  lines(BM.lines.primary, '#fbf0d2', 15, 1.2);
+  lines(BM.lines.trunk, '#f6dfa6', 18, 1.4);
+  lines(BM.lines.motorway, '#f2d38e', 20, 1.6);
+}
+
+export function pointOn(leg: { v: THREE.Vector3[]; cum: number[]; len: number }, f: number): THREE.Vector3 {
+  const d = clamp(f, 0, 1) * leg.len; let k = 1;
+  while (k < leg.cum.length - 1 && leg.cum[k] < d) k++;
+  const s = (d - leg.cum[k - 1]) / ((leg.cum[k] - leg.cum[k - 1]) || 1);
+  return leg.v[k - 1].clone().lerp(leg.v[k], clamp(s, 0, 1));
+}
+
+/** Where the group is on the map at t (on a route, or waiting at one of its ends). */
+export function routeAt(M: EpisodeModel, legs: MapLeg[], t: number): { p: THREE.Vector3; leg: number; wait?: boolean; f?: number } {
+  if (!legs.length) return { p: new THREE.Vector3(M.places[0].map.x, 0.25, M.places[0].map.z), leg: -1 };
+  const r = legAt(M, t);
+  if (r.leg < 0) return { p: legs[0].v[0].clone(), leg: -1 };
+  if (r.leg >= legs.length) { const L = legs[legs.length - 1]; return { p: L.v[L.v.length - 1].clone(), leg: legs.length }; }
+  if (r.wait) return { p: legs[r.leg].v[0].clone(), leg: r.leg, wait: true };
+  return { p: pointOn(legs[r.leg], r.f!), leg: r.leg, f: r.f };
+}
+
+/** A place built with the scene kit. */
+export function kitScene(kit: SceneKit, M: EpisodeModel, L: PPlace['layout'], opts: { tags?: boolean; table?: boolean; tag?: (name: string, color: string | undefined) => THREE.Object3D } = {}) {
+  const s = kit.buildScene(L, { markers: false, table: opts.table ?? true,
+    tag: opts.tags === false || !opts.tag ? false : (name, p) => opts.tag!(name, (M.P[p.id ?? ''] || {}).color) });
+  return { group: s.group, floorAt: s.floorAt, W: s.W, D: s.D, big: s.big, labels: s.tags };
+}
+
+export function buildMapScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel): MapScene {
+  const BM = M.map;
+  const scene = new THREE.Scene();
+  const [bx0, bz0, bx1, bz1] = BM.bb, W = (bx1 - bx0) / U, D = (bz1 - bz0) / U, cx = (bx0 + bx1) / 2 / U, cz = (bz0 + bz1) / 2 / U;
+  // ground: one overview texture
+  const TW = 4096, TH = Math.round(4096 * D / W);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: canvasTex(TW, TH, (g) => paintMap(BM, g, BM.bb, TW, TH)), roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, 0, cz); ground.receiveShadow = true; scene.add(ground);
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(W + 1.2, 4, D + 1.2), new THREE.MeshStandardMaterial({ color: '#d4c5ad', roughness: 0.9 }));
+  slab.position.set(cx, -2.6, cz); scene.add(slab);
+  // sharper patches with small streets and paths around the places
+  Object.entries(BM.places).filter(([k]) => k !== 'shore').forEach(([key, p]) => {
+    const R = 1800, N = 2048, win = [p[0] - R, p[1] - R, p[0] + R, p[1] + R];
+    const tex = canvasTex(N, N, (g) => { paintMap(BM, g, win, N, N, key); g.globalCompositeOperation = 'destination-in'; const gr = g.createRadialGradient(N / 2, N / 2, N * 0.3, N / 2, N / 2, N * 0.5); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, N, N); });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(2 * R / U, 2 * R / U), new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.95 }));
+    m.material.polygonOffset = true; m.material.polygonOffsetFactor = -2; m.material.polygonOffsetUnits = -2;
+    m.rotation.x = -Math.PI / 2; m.position.set(p[0] / U, 0.04, p[1] / U); m.receiveShadow = true; m.renderOrder = 1; scene.add(m);
+  });
+  // real buildings near the places (heights from OSM, slightly exaggerated)
+  const geos: THREE.BufferGeometry[] = [];
+  ['code', 'lake'].forEach((key) => {
+    const p = BM.places[key], keep = key === 'code' ? 230 : 200;
+    if (!p || !BM.detail[key]) return;
+    (BM.detail[key].bld || []).forEach((b) => {
+      const h = b[0], pts = b.slice(1); let mx = 0, mz = 0; for (let i = 0; i < pts.length; i += 2) { mx += pts[i]; mz += pts[i + 1]; } mx /= pts.length / 2; mz /= pts.length / 2;
+      if (Math.hypot(mx - p[0], mz - p[1]) < keep) return;
+      const sh = new THREE.Shape(); for (let i = 0; i < pts.length; i += 2) { const x = pts[i] / U, y = -pts[i + 1] / U; if (i) sh.lineTo(x, y); else sh.moveTo(x, y); }
+      const geo = new THREE.ExtrudeGeometry(sh, { depth: Math.min(h, 60) * 1.5 / U, bevelEnabled: false, curveSegments: 1 }); geo.rotateX(-Math.PI / 2); geos.push(geo);
+    });
+  });
+  if (geos.length) { const bm = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ color: '#f2ede4', roughness: 0.85, flatShading: true })); bm.castShadow = bm.receiveShadow = true; scene.add(bm); geos.forEach((g) => g.dispose()); }
+  // forest trees around the lake
+  const tr = BM.trees, nT = tr.length / 2;
+  const treeGeo = new THREE.ConeGeometry(0.2, 0.62, 6); treeGeo.translate(0, 0.31, 0);
+  const trees = new THREE.InstancedMesh(treeGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, flatShading: true }), nT);
+  const tm = new THREE.Matrix4(), tc = new THREE.Color(), TRR = rng(11);
+  for (let i = 0; i < nT; i++) { const sc = 0.7 + TRR() * 0.7; tm.makeScale(sc, sc * (0.9 + TRR() * 0.5), sc).setPosition(tr[i * 2] / U, 0, tr[i * 2 + 1] / U); trees.setMatrixAt(i, tm); trees.setColorAt(i, tc.set(['#6e9f6e', '#7fae72', '#5f8f62', '#86b06e'][Math.floor(TRR() * 4)])); }
+  trees.castShadow = true; trees.receiveShadow = true; scene.add(trees);
+  // place tiles: the dioramas, much larger than real life so they read like pins
+  const PLACES = M.places;
+  const tiles: MapTile[] = [];
+  PLACES.forEach((pl, pi) => {
+    // places close together (Gorilla and the DELTA Campus, 1 km) stack their labels instead of overlapping
+    const stack = PLACES.slice(0, pi).filter((q) => Math.hypot(q.map.x - pl.map.x, q.map.z - pl.map.z) < RULES.labelStackUnits).length;
+    const mini = kitScene(kit, M, pl.layout, { tags: false, table: false });
+    const s = 6.5 / mini.big; mini.group.scale.setScalar(s);
+    mini.group.position.set(pl.map.x, 0.3 + 0.74 * s, pl.map.z);   // the kit's plinth reaches 0.74 below its floor
+    const plinth = mk.box(mini.W * s + 0.7, 0.3, mini.D * s + 0.7, mk.mat('#cbbfa9'), pl.map.x, 0.15, pl.map.z, scene);
+    plinth.userData.place = pl.id; scene.add(mini.group);
+    mini.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.userData.place = pl.id; });
+    const lbl = pillSprite(pl.name + ' · ' + fmt(pl.from), 'rgba(255,255,255,0.97)', '#23252a', 0.034, true); lbl.center.set(0.5, -0.25 - stack * 2.3); lbl.position.set(pl.map.x, 4.2, pl.map.z); scene.add(lbl);
+    const badge = pillSprite(pl.count + ' photos', '#7a5ce6', '#ffffff', 0.027, true); badge.center.set(0.5, 0.75 - stack * 2.9); badge.position.set(pl.map.x, 4.2, pl.map.z); scene.add(badge);
+    tiles.push({ pl, group: mini.group, plinth, lbl, badge });
+  });
+  // the trip: violet dots along each route
+  const dotTex = dotTexture('#ffffff');
+  const legs: MapLeg[] = M.routes.map((leg) => {
+    const v: THREE.Vector3[] = []; for (let k = 0; k < leg.pts.length; k += 2) v.push(new THREE.Vector3(leg.pts[k] / U, 0.25, leg.pts[k + 1] / U));
+    const cum = [0]; for (let k = 1; k < v.length; k++) cum.push(cum[k - 1] + v[k].distanceTo(v[k - 1]));
+    const base = { v, cum, len: cum[cum.length - 1] };
+    const dots: THREE.Vector3[] = []; for (let d = 0; d <= base.len; d += 0.42) dots.push(pointOn(base, d / base.len));
+    const geo = new THREE.BufferGeometry().setFromPoints(dots); geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(dots.length * 3), 3));
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ size: 7, sizeAttenuation: false, map: dotTex, vertexColors: true, transparent: true, alphaTest: 0.4, depthWrite: false }));
+    pts.renderOrder = 4; scene.add(pts);
+    return { ...leg, ...base, dots: pts, nDots: dots.length };
+  });
+  // stations on the way
+  const st = Object.values(BM.stations).map((p) => new THREE.Vector3(p[0] / U, 0.3, p[1] / U));
+  const stPts = new THREE.Points(new THREE.BufferGeometry().setFromPoints(st), new THREE.PointsMaterial({ size: 11, sizeAttenuation: false, map: dotTexture('#ffffff', '#2f9a52'), transparent: true, alphaTest: 0.4, depthWrite: false }));
+  stPts.renderOrder = 5; scene.add(stPts);
+  // avatars: fixed size, always readable
+  const avatars = M.people.map((p) => {
+    const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')!;
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(64, 64, 62, 0, 7); g.fill(); g.fillStyle = p.color; g.beginPath(); g.arc(64, 64, 52, 0, 7); g.fill();
+    g.fillStyle = p.ink; g.font = '800 60px Inter, Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(p.name[0], 64, 68);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, sizeAttenuation: false })); s.scale.set(0.042, 0.042, 1); s.center.set(0.5, 0.15); s.renderOrder = 12; scene.add(s);
+    return { p, s };
+  });
+  scene.fog = new THREE.Fog('#f3ead2', 420, 1300);
+  const rig = lightRig(scene, 60, true); rig.sun.shadow.normalBias = 0.08; rig.sun.shadow.bias = -0.0002;
+  // the middle of all places' bounding box, so places far apart (the lake, 16 km west) are all in view
+  const xs = PLACES.map((p) => p.map.x), zs = PLACES.map((p) => p.map.z);
+  const mid = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2 + 4);
+  return { scene, rig, tiles, legs, avatars, big: 60, groupPos: new THREE.Vector3(), curLeg: null, home: { pos: mid.clone().add(new THREE.Vector3(0, 300, 190)), target: mid } };
+}

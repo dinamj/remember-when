@@ -1,0 +1,418 @@
+// The episode file and the player's data adapter.
+//
+// The episode is what pipeline/export.py writes as <day>/out/episode-<genre>.json.
+// The API serves it as GET /api/days/:dayId/episode?genre=<g>, with photos as URLs instead of
+// embedded data. adaptEpisode()
+// turns the episode into the player's own data (people, places with scenes and poles, the trips, the day's span).
+//
+// Dev: with ?fixture=1 in the page URL the player reads public/dev-fixtures/episodes.json instead (all genres of the
+// Berlin test day, with data-URL thumbnails). Photos may come either way: a URL
+// (`url`, or `file` as an absolute path or relative to the day's files) or a data URL (`thumb`).
+import { getDay } from '../api.ts';
+import type { SceneLayout, Vec2, Venue } from '../three/sceneKit.ts';
+import { MASTER_PALETTE } from '../three/palette.ts';
+import { fmt, T } from './util.ts';
+
+/* ================================================================ the episode file */
+/** A narrator line and how long the player stays on it. */
+export interface Line { text: string; seconds: number }
+
+export interface EpisodeDay {
+  title: string;
+  /** YYYY-MM-DD */
+  date: string;
+  genre: string;
+  genre_name: string;
+  /** "HH:MM" */
+  from: string;
+  to: string;
+  narration_seconds: number;
+}
+
+export interface EpisodePerson {
+  id: string;
+  name: string;
+  pronouns?: string | null;
+  color: string;
+  color_name?: string;
+  /** text colour on `color` */
+  ink: string;
+  photos_taken: number;
+  in_photos?: number;
+  first_seen: string | null;
+  last_seen: string | null;
+}
+
+export interface EpisodeStop extends Line {
+  photo: string;
+  gag?: string | null;
+}
+
+export interface EpisodePole {
+  /** nudged off the figures */
+  at: Vec2;
+  /** where the photos were taken */
+  taken_at?: Vec2;
+  photos: string[];
+  /** who took most of them */
+  by: string;
+}
+
+export interface EpisodePlace {
+  id: string;
+  site: string;
+  name: string;
+  label: string | null;
+  area: string | null;
+  street?: string | null;
+  lat: number;
+  lng: number;
+  from: string;
+  to: string;
+  photo_count: number;
+  chapter: { title: string; intro: Line; stops: EpisodeStop[] };
+  poles: EpisodePole[];
+  scene: SceneLayout;
+}
+
+export interface EpisodeTravel {
+  from: string;
+  to: string;
+  how: 'streets' | 'straight';
+  m: number;
+  depart: string;
+  arrive: string;
+  /** [lat, lng] */
+  pts: [number, number][];
+}
+
+export interface EpisodePhoto {
+  id: string;
+  /** path in the day folder (photos/<person>/<file>), or a URL from the API */
+  file: string;
+  /** the photo's URL, when the API gives one */
+  url?: string;
+  /** a small version: a data URL (dev fixture) or a URL */
+  thumb?: string;
+  by: string;
+  time: string;
+  place: string | null;
+  on_the_way: [string, string] | null;
+  people: string[];
+  caption?: string;
+  blurry?: boolean;
+  burst?: string | null;
+  burst_best?: boolean | null;
+  camera_at: Vec2 | null;
+  zone: string | null;
+}
+
+export interface EpisodeAward {
+  id: string;
+  name: string;
+  winner: string;
+  facts?: string;
+  photo: string;
+  tease: Line;
+  why: string;
+  line: Line;
+}
+
+export interface EpisodeFile {
+  version: number;
+  day: EpisodeDay;
+  timing?: { source: string; words_per_second: number; pad: number; min_seconds: number };
+  people: EpisodePerson[];
+  places: EpisodePlace[];
+  travels: EpisodeTravel[];
+  photos: EpisodePhoto[];
+  cold_open: Line;
+  closing: Line;
+  running_gags?: unknown[];
+  awards?: { intro: Line; items: EpisodeAward[]; podium: { person: string; rank: number; stars: number; line: Line }[]; outro: Line };
+}
+
+/* ================================================================ the Berlin map */
+/** The hand-made Berlin map (public/berlin-map.json). Metres from `origin` ([lng, lat]): x east, z south. */
+export interface BerlinMap {
+  origin: [number, number];
+  /** [x0, z0, x1, z1] */
+  bb: [number, number, number, number];
+  /** polygons: rings of flat [x, z, x, z, ...] */
+  areas: Record<string, number[][][]>;
+  /** lines of flat [x, z, ...] */
+  lines: Record<string, number[][]>;
+  /** per place key: small streets, paths, and buildings ([height, x, z, x, z, ...]) */
+  detail: Record<string, { path?: number[][]; minor?: number[][]; bld?: number[][] }>;
+  stations: Record<string, [number, number]>;
+  places: Record<string, [number, number]>;
+  /** flat [x, z, ...] */
+  trees: number[];
+}
+
+let mapPromise: Promise<BerlinMap> | null = null;
+export function loadBerlinMap(): Promise<BerlinMap> {
+  mapPromise ??= fetch('/berlin-map.json').then((r) => {
+    if (!r.ok) throw new Error('Could not load the map (' + r.status + ')');
+    return r.json() as Promise<BerlinMap>;
+  }).catch((err) => { mapPromise = null; throw err; });
+  return mapPromise;
+}
+
+/* ================================================================ loading */
+/** The narrator styles: [title, short title, blurb]. */
+export const GENRE_INFO: Record<string, [string, string, string]> = {
+  nature: ['Nature documentary', 'Nature', 'A hushed wildlife film. Your group is the species.'],
+  'true-crime': ['True crime', 'True crime', 'Timestamps are evidence, photos are exhibits.'],
+  reality: ['Reality TV', 'Reality TV', 'Confessionals, alliances and tiny dramas.'],
+  sports: ['Sports commentary', 'Sports', 'Play-by-play of every snack and selfie.'],
+  'fairy-tale': ['Fairy tale', 'Fairy tale', 'Once upon a time, in a land called Berlin.'],
+};
+
+export interface LoadedEpisode {
+  ep: EpisodeFile;
+  genre: string;
+  /** the genres that can be played (built) for this day, in order */
+  genres: string[];
+  /** the day's name from the API (the episode's title otherwise) */
+  dayName: string | null;
+  /** prefix for photo files given relative to the day folder */
+  fileBase: string | null;
+}
+
+/** The episode of a day and genre (null: the day's own pick, else the first built one). */
+export async function loadEpisode(dayId: string, genre: string | null, fixture: boolean): Promise<LoadedEpisode> {
+  if (fixture) {
+    const r = await fetch('/dev-fixtures/episodes.json');
+    if (!r.ok) throw new Error('No dev fixture (' + r.status + '). Generate frontend/public/dev-fixtures/episodes.json first.');
+    const { episodes, thumbs } = (await r.json()) as { episodes: Record<string, EpisodeFile>; thumbs?: Record<string, string> };
+    const genres = Object.keys(episodes);
+    const g = genre && episodes[genre] ? genre : genres[0];
+    const ep = episodes[g];
+    ep.photos.forEach((p) => { p.thumb = p.thumb || (thumbs || {})[p.id]; });
+    return { ep, genre: g, genres, dayName: null, fileBase: null };
+  }
+  const day = await getDay(dayId);
+  const built = day.built_genres as string[] | undefined;
+  const g = (genre && (!built || built.includes(genre)) ? genre : null) ?? (built && !built.includes(day.genre) ? built[0] : day.genre);
+  const res = await fetch('/api/days/' + encodeURIComponent(dayId) + '/episode?genre=' + encodeURIComponent(g));
+  if (!res.ok) {
+    let msg = 'Could not load the episode (' + res.status + ')';
+    try { const b = await res.json(); if (typeof b?.detail === 'string') msg = b.detail; } catch { /* not JSON */ }
+    throw new Error(msg);
+  }
+  const ep = (await res.json()) as EpisodeFile;
+  return { ep, genre: g, genres: built && built.length ? built : [g], dayName: day.name, fileBase: '/api/days/' + encodeURIComponent(dayId) + '/files/' };
+}
+
+/* ================================================================ the adapter */
+export interface PPerson {
+  id: string;
+  name: string;
+  color: string;
+  ink: string;
+  shirt: string;
+  pants: string;
+  /** minutes of the day the person is on the map */
+  from: number;
+  to: number;
+  photos: number;
+}
+
+export interface PPhoto {
+  id: string;
+  /** "HH:MM" */
+  t: string;
+  /** minutes of the day */
+  time: number;
+  by: string;
+  /** where the photo was taken from, and what it looks at (scene metres, y up) */
+  cam: [number, number, number];
+  look: [number, number, number];
+  people: string[];
+  line: string;
+  seconds: number;
+  /** the photo, for the panel */
+  url: string;
+  /** a small version, for the poles and the panel's thumbnails */
+  thumb: string;
+  pole: PPole;
+  /** index on its pole */
+  k: number;
+}
+
+export interface PPole {
+  at: Vec2;
+  by: string;
+  title: string;
+  photos: PPhoto[];
+  index: number;
+  place: PPlace;
+}
+
+export interface PPlace {
+  id: string;
+  name: string;
+  sub: string;
+  from: number;
+  to: number;
+  count: number;
+  color: string;
+  /** map units (50 m), x east, z south */
+  map: { x: number; z: number };
+  layout: SceneLayout;
+  outdoor: boolean;
+  intro: Line;
+  title: string;
+  poles: PPole[];
+}
+
+/** One route between two places. pts: metres, flat [x, z, ...]. */
+export interface RouteLeg {
+  mode: 'route';
+  pts: number[];
+  label: string;
+  m: number;
+  min: number;
+}
+
+export interface Travel {
+  from: number;
+  to: number;
+  a: PPlace;
+  b: PPlace;
+  legs: [number, number];
+}
+
+export interface EpisodeModel {
+  ep: EpisodeFile;
+  genre: string;
+  genres: string[];
+  dayName: string;
+  map: BerlinMap;
+  people: PPerson[];
+  P: Record<string, PPerson>;
+  DAY: { start: number; end: number };
+  places: PPlace[];
+  routes: RouteLeg[];
+  /** [depart, arrive] per route, minutes */
+  legT: [number, number][];
+  legLines: string[];
+  travels: Travel[];
+  allPhotos: PPhoto[];
+  photoCount: number;
+}
+
+/** metres per scene unit on the map */
+export const U = 50;
+const PLACE_COLORS = ['#e8c9a8', '#c9a7e8', '#9dc4a0', '#a8c8e8', '#e8a8b8'];
+
+const pal = (name: string | undefined): string | undefined => {
+  const v = name ? (MASTER_PALETTE as Record<string, number>)[name] : undefined;
+  return v != null ? '#' + v.toString(16).padStart(6, '0') : undefined;
+};
+const venueOf = (L: SceneLayout): Venue => (L.venue && typeof L.venue === 'object' ? L.venue : { kind: L.venue || 'venue', indoor: true });
+const isUrl = (s: string) => /^(\/|https?:|data:|blob:)/.test(s);
+
+/** map position: metres from the map's origin / U, x east, z south */
+export function toMapOf(map: BerlinMap) {
+  return (lat: number, lng: number) => ({ x: (lng - map.origin[0]) * 111320 * Math.cos(map.origin[1] * Math.PI / 180) / U, z: -(lat - map.origin[1]) * 111320 / U });
+}
+
+export function adaptEpisode(loaded: LoadedEpisode, map: BerlinMap): EpisodeModel {
+  const { ep, fileBase } = loaded;
+  const photoUrl = (p: EpisodePhoto) => p.url || (p.file && isUrl(p.file) ? p.file : p.file && fileBase ? fileBase + p.file : '') || p.thumb || '';
+
+  // people: colour from the people palette (picked in the profile), clothes from the photos
+  const shirtOf: Record<string, string | undefined> = {}, legsOf: Record<string, string | undefined> = {};
+  ep.places.forEach((pl) => (pl.scene.people || []).forEach((f) => { shirtOf[f.id] ??= pal(f.shirt); legsOf[f.id] ??= pal(f.legs); }));
+  const people: PPerson[] = ep.people.map((p) => ({ id: p.id, name: p.name, color: p.color, ink: p.ink, shirt: shirtOf[p.id] || '#8a8f98', pants: legsOf[p.id] || '#4a5f82',
+    from: p.first_seen ? T(p.first_seen) - 5 : 0, to: p.last_seen ? T(p.last_seen) + 20 : 0, photos: p.photos_taken }));
+  const P = Object.fromEntries(people.map((p) => [p.id, p]));
+  const placeTimes = ep.places.flatMap((pl) => [T(pl.from), T(pl.to)]);
+  const DAY = { start: Math.floor((Math.min(...placeTimes) - 30) / 120) * 120, end: Math.ceil((Math.max(...placeTimes) + 30) / 120) * 120 };
+
+  const toMap = toMapOf(map);
+  const PHOTO = Object.fromEntries(ep.photos.map((p) => [p.id, p]));
+  const places: PPlace[] = ep.places.map((pl, i) => {
+    const L = pl.scene, zoneOf = Object.fromEntries((L.zones || []).map((z) => [z.id, z]));
+    const posOf = Object.fromEntries((L.people || []).map((f) => [f.id, f.at]));
+    const stopLine = Object.fromEntries(pl.chapter.stops.map((s) => [s.photo, s]));
+    const venue = venueOf(L);
+    const place = {
+      id: pl.id, name: pl.label ? pl.label[0].toUpperCase() + pl.label.slice(1) : pl.name, sub: [venue.kind, pl.area].filter(Boolean).join(' · '),
+      from: T(pl.from), to: T(pl.to), count: pl.photo_count, color: PLACE_COLORS[i % PLACE_COLORS.length], map: toMap(pl.lat, pl.lng),
+      layout: L, outdoor: !venue.indoor, intro: pl.chapter.intro, title: pl.chapter.title, poles: [] as PPole[],
+    } satisfies PPlace;
+    place.poles = pl.poles.map((po, index) => {
+      const pole: PPole = { at: po.at, by: po.by, title: (zoneOf[PHOTO[po.photos[0]]?.zone ?? ''] || {}).label || 'Photos', photos: [], index, place };
+      pole.photos = po.photos.map((id, k) => {
+        const ph = PHOTO[id], st = stopLine[id], cam = ph.camera_at || po.at;
+        const ats = ph.people.map((q) => posOf[q]).filter(Boolean);
+        const look: Vec2 = ats.length ? [ats.reduce((a, b) => a + b[0], 0) / ats.length, ats.reduce((a, b) => a + b[1], 0) / ats.length]
+          : ((ph.zone && zoneOf[ph.zone]) || { at: [0, 0] as Vec2 }).at;
+        const url = photoUrl(ph);
+        return { id, t: ph.time, time: T(ph.time), by: ph.by, cam: [cam[0], 1.6, cam[1]], look: [look[0], 0.9, look[1]], people: ph.people,
+          line: st ? st.text : '', seconds: st ? st.seconds : 0, url, thumb: ph.thumb || url, pole, k };
+      });
+      return pole;
+    });
+    return place;
+  });
+
+  // the trip: one route per gap between places (pipeline/route.py), along the streets and spanning the whole gap. We
+  // don't know how the group travelled, so it's shown as a neutral route, not as a walk or a ride.
+  const metresOf = (ll: [number, number]) => { const m = toMap(ll[0], ll[1]); return [m.x * U, m.z * U]; };
+  const placeById = Object.fromEntries(places.map((p) => [p.id, p]));
+  const travels: Travel[] = [], routes: RouteLeg[] = [], legT: [number, number][] = [], legLines: string[] = [];
+  (ep.travels || []).forEach((tr) => {
+    const a = placeById[tr.from], b = placeById[tr.to], to = b.name.replace(/^The /, 'the ');
+    routes.push({ mode: 'route', pts: tr.pts.flatMap(metresOf), label: 'On the way to ' + to, m: tr.m, min: Math.round(T(tr.arrive) - T(tr.depart)) });
+    legT.push([T(tr.depart), T(tr.arrive)]);
+    legLines.push(fmt(T(tr.depart)) + '. On to ' + to + '.');
+    travels.push({ from: a.to, to: b.from, a, b, legs: [routes.length - 1, routes.length - 1] });
+  });
+  const allPhotos = places.flatMap((pl) => pl.poles.flatMap((po) => po.photos));
+
+  return { ep, genre: loaded.genre, genres: loaded.genres, dayName: loaded.dayName || ep.day.title, map, people, P, DAY, places, routes, legT, legLines, travels, allPhotos,
+    photoCount: ep.photos.length };
+}
+
+/* ================================================================ derived, pure */
+export function placeAt(M: EpisodeModel, t: number): PPlace | null {
+  return M.places.find((pl) => t >= pl.from && t <= pl.to) || null;
+}
+
+export function isTravelling(M: EpisodeModel, t: number): boolean {
+  return M.travels.some((g) => t > g.from && t < g.to);
+}
+
+/** Which route the group is on at t: -1 before the first,
+ *  routes.length after the last; wait: before the route starts; f: how far along. */
+export function legAt(M: EpisodeModel, t: number): { leg: number; wait?: boolean; f?: number } {
+  const { legT } = M;
+  if (!legT.length || t <= legT[0][0]) return { leg: -1 };
+  for (let i = 0; i < legT.length; i++) {
+    const [a, b] = legT[i];
+    if (t < a) return { leg: i, wait: true };
+    if (t <= b) return { leg: i, f: (t - a) / (b - a) };
+  }
+  return { leg: legT.length };
+}
+
+/** Where a person is at t: at a place, travelling, or not in the day (yet). */
+export function personWhere(M: EpisodeModel, p: PPerson, t: number): { place?: PPlace; travel?: boolean } | null {
+  if (t < p.from || t > p.to) return null;
+  for (const pl of M.places) if (t >= pl.from - 10 && t <= pl.to) return { place: pl };
+  if (isTravelling(M, t)) return { travel: true };
+  return null;
+}
+
+/** The "how they got there" chip on the map while the group travels; null: hidden. */
+export function modeChipAt(M: EpisodeModel, t: number, active: string): { title: string; sub: string } | null {
+  if (!isTravelling(M, t) || active !== 'map') return null;
+  const r = legAt(M, t);
+  if (r.leg < 0 || r.leg >= M.routes.length) return null;
+  const L = M.routes[r.leg];
+  return { title: L.label, sub: (L.m / 1000).toFixed(1).replace('.0', '') + ' km' };
+}
