@@ -9,6 +9,31 @@ import DayMissing from './DayMissing.tsx'
 
 const POLL_MS = 1000
 
+/** The preview's time of day follows the build: morning before it starts, dusk when it is done, in
+ *  between by the share of the build that is done. Visual only. */
+const MORNING = 10 * 60
+const DUSK = 21.5 * 60   // half an hour after the player's sunset (player/util.ts sunAt): the first blue of dusk
+/** Rough share of the build's time per step, so the sun moves about evenly while it runs: the photo descriptions,
+ *  the places and the script take longest. Other steps count 1. */
+const STEP_WEIGHT: Partial<Record<BuildStepKey, number>> = { describe: 3, venue: 3, script: 2, export: 0.5 }
+
+/** 0 before the build, 1 when done: finished steps count whole, the running one half. */
+function progressOf(job: BuildJob | null): number {
+  if (!job || job.status === 'queued') return 0
+  if (job.status === 'done') return 1
+  let total = 0
+  let done = 0
+  for (const s of job.steps) {
+    const w = STEP_WEIGHT[s.key] ?? 1
+    total += w
+    if (s.status === 'done' || s.status === 'skipped') done += w
+    else if (s.status === 'running') done += w / 2
+  }
+  return total > 0 ? done / total : 0
+}
+
+const timeOfDay = (job: BuildJob | null) => MORNING + progressOf(job) * (DUSK - MORNING)
+
 /** 3 Build: start the build of the day's genre, then its live progress per step.
  *  No prices here, nor anywhere in the UI: the server log prints each build's estimate.
  *  Desktop: an example diorama to play with on the left, the card with the steps on the right. Phone:
@@ -88,6 +113,7 @@ export default function Build() {
   if (!shown) {
     return (
       <section className="build">
+        {/* before the build: the same loop through the day as on Create */}
         <PreviewDiorama className="build-stage" />
         <div className="card">
           <div className="eyebrow">{amHost ? 'Ready to build' : 'Waiting for the host'}</div>
@@ -131,7 +157,7 @@ export default function Build() {
 
   return (
     <section className="build">
-      <PreviewDiorama className="build-stage" />
+      <PreviewDiorama className="build-stage" minutes={timeOfDay(shown)} />
       <div className="card">
         <div className="eyebrow">{done ? 'Your day is ready' : failed ? 'The build stopped' : 'Building your day'}</div>
         <h1 style={{ fontSize: 32 }}>{day.name}</h1>

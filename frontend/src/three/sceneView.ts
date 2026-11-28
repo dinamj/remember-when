@@ -14,6 +14,8 @@ import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { createSceneKit, type BuiltScene, type SceneKit, type SceneLayout, type Venue } from './sceneKit.ts';
 import type { PaletteMode } from './scenePalettes.ts';
 import { attachWheelZoom } from './wheelZoom.ts';
+import { lerp } from '../player/util.ts';
+import { dayLight } from './timeOfDay.ts';
 
 export interface SceneViewOptions {
   /** colour mode right after the build */
@@ -53,6 +55,12 @@ export class SceneView {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
+  private readonly hemi: THREE.HemisphereLight;
+  private readonly key: THREE.DirectionalLight;
+  private readonly lite: boolean;
+  /** the night's own lights (previews only): warm glows at the grill or fire, the lamps and the group, off by day */
+  private readonly nightLights: { light: THREE.PointLight; max: number }[] = [];
+  private readonly glowMats: { mat: THREE.MeshStandardMaterial; day: number; night: number }[] = [];
   private readonly clock = new THREE.Clock();
   private readonly reduceMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly resizeObserver: ResizeObserver;
@@ -143,6 +151,10 @@ export class SceneView {
     key.shadow.normalBias = 0.022;
     key.shadow.radius = 3;
     scene.add(key, key.target);
+    this.hemi = hemi;
+    this.key = key;
+    this.lite = lite;
+    if (!INDOOR && lite) this.addNightLights(layout);
 
     /* --------------------------------------------------------------- camera */
     const aspect = w / h;
@@ -217,6 +229,59 @@ export class SceneView {
     clearTimeout(this.idleTimer);
     this.controls.autoRotate = on;
     this.onOrbitChange?.(on);
+  }
+
+  /** The time of day on an outdoor place, in minutes (the Build screen's preview runs from morning to dusk with the
+   *  build's progress). The sun's path, colour and strength follow the player's (player/util.ts sunAt,
+   *  engine/lights.ts applyLight), scaled to this view's lights. Indoor places ignore it. */
+  setTimeOfDay(minutes: number): void {
+    if (this.indoor || this.disposed) return;
+    const s = dayLight(minutes);   // sunAt, with the night running on until dawn (three/timeOfDay.ts)
+    const az = lerp(-0.9, 0.9, s.p) * Math.PI * 0.75;   // east (morning) to west (evening)
+    const elev = Math.max(0.12, s.elev);
+    // by night the key light becomes a cool moon, high up from the south-west
+    const pos = new THREE.Vector3(Math.sin(az) * 22, elev * 22 + 3, Math.cos(az) * 12 + 6).lerp(new THREE.Vector3(-8, 20, 10), s.after);
+    this.key.position.copy(pos);
+    const warm = 1 - Math.min(1, s.elev * 1.6);
+    this.key.color.set(0xfff0dc).lerp(new THREE.Color(0xffa860), warm).lerp(new THREE.Color(0x9fb6e0), s.after);
+    this.key.intensity = lerp(1.7, 2.9, Math.min(1, s.elev * 1.5)) * (1 - s.after * 0.65);
+    this.hemi.color.set(0xdfeeff).lerp(new THREE.Color(0xffe0c4), warm * 0.7).lerp(new THREE.Color(0x8fa6d6), s.after);
+    this.hemi.intensity = lerp(0.75, 0.9, Math.min(1, s.elev * 1.4)) * (1 - s.after * 0.35);
+    // the night's lights come on from dusk: point lights, and the embers and bulbs glow brighter
+    const on = Math.min(1, s.after * 1.4);
+    for (const n of this.nightLights) n.light.intensity = n.max * on;
+    for (const g of this.glowMats) g.mat.emissiveIntensity = lerp(g.day, g.night, on);
+    // lite keeps the shadows between frames: the light moved, so redraw them with the next frame (every time, so the
+    // shadows move as smoothly as the light; a threshold here made them jump)
+    if (this.lite) this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** A few cheap point lights (no shadows), off until dusk: a warm glow over the grill or fire, one under each lamp
+   *  and a soft one over the group. At most four. Plus the kit's ember and bulb materials, to glow brighter. */
+  private addNightLights(layout: SceneLayout): void {
+    const add = (color: number, max: number, dist: number, x: number, y: number, z: number) => {
+      if (this.nightLights.length >= 4) return;
+      const light = new THREE.PointLight(color, 0, dist, 2);
+      light.position.set(x, y, z);
+      this.scene.add(light);
+      this.nightLights.push({ light, max });
+    };
+    for (const p of layout.props) {
+      const at = (p as { at?: [number, number] }).at;
+      if (!at) continue;
+      if (['kettleGrill', 'firePit'].includes(p.type)) add(0xff7a3c, 9, 5, at[0], 1.1, at[1]);
+      else if (p.type === 'streetLamp') add(0xffc8a0, 14, 7, at[0], 3.3, at[1]);
+      else if (p.type === 'stringLights') add(0xffc8a0, 8, 5, at[0], 2.1, at[1]);
+    }
+    const people = (layout.people ?? []).map((p) => (p as { at?: [number, number] }).at).filter((a): a is [number, number] => !!a);
+    if (people.length) {
+      const x = people.reduce((n, a) => n + a[0], 0) / people.length, z = people.reduce((n, a) => n + a[1], 0) / people.length;
+      add(0xffb48a, 6, 6, x, 1.8, z);
+    }
+    for (const [mat, night] of [[this.kit.MAT.ember, 2.4], [this.kit.MAT.bulb, 2.2]] as const) {
+      const m = mat as THREE.MeshStandardMaterial;
+      if (m?.isMeshStandardMaterial) this.glowMats.push({ mat: m, day: m.emissiveIntensity, night });
+    }
   }
 
   /** 'natural' or 'clay', for this view's scene. */
