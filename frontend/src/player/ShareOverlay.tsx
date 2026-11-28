@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useParams } from 'react-router-dom'
+import { copyText, shareOrigin } from '../links.ts'
 import type { PlayerController, ShareUi } from './controller.ts'
 import type { EpisodeModel } from './episode.ts'
 
@@ -13,8 +14,8 @@ export default function ShareOverlay({ M, share, ctl }: { M: EpisodeModel; share
   useEffect(() => { first.current?.focus() }, [])
 
   const copy = async () => {
-    const url = location.origin + '/d/' + encodeURIComponent(dayId) + '/play?genre=' + encodeURIComponent(M.genre)
-    try { await navigator.clipboard.writeText(url); ctl?.toast('Episode link copied') } catch { ctl?.toast(url) }
+    const url = shareOrigin() + '/d/' + encodeURIComponent(dayId) + '/play?genre=' + encodeURIComponent(M.genre)
+    ctl?.toast(await copyText(url) ? 'Episode link copied' : url)
   }
 
   return (

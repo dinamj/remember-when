@@ -22,7 +22,7 @@
 .invite { display: flex; gap: 14px; align-items: center; }
 .qr { width: 96px; height: 96px; border-radius: 12px; border: 1px solid var(--line); background: #fff; flex-shrink: 0; image-rendering: pixelated; }
 .linkrow { display: flex; gap: 8px; align-items: center; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 6px 6px 6px 12px; font-family: var(--mono); font-size: 13px; }
-.linkrow span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.linkrow span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -webkit-user-select: all; user-select: all; }
 .people { display: flex; flex-direction: column; }
 .person { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .person:last-child { border-bottom: 0; }

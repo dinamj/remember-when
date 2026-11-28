@@ -8,7 +8,27 @@ import { useDay, usePalette } from '../useDay.ts'
 import DayMissing from './DayMissing.tsx'
 
 const POLL_MS = 5000
-const CHUNK = 8   // photos per upload request, so the progress moves
+// Photos per upload request, so the progress moves. Also at most CHUNK_BYTES per request: phone photos are 5–15 MB,
+// and over slow Wi-Fi a big request could run into the dev server's 5 min limit for receiving one request.
+const CHUNK = 8
+const CHUNK_BYTES = 24 * 1024 * 1024
+
+/** The files in upload order, split into requests of at most CHUNK files and CHUNK_BYTES (a bigger file goes alone). */
+function chunks(files: File[]): File[][] {
+  const out: File[][] = []
+  let cur: File[] = [], bytes = 0
+  for (const f of files) {
+    if (cur.length && (cur.length >= CHUNK || bytes + f.size > CHUNK_BYTES)) {
+      out.push(cur)
+      cur = []
+      bytes = 0
+    }
+    cur.push(f)
+    bytes += f.size
+  }
+  if (cur.length) out.push(cur)
+  return out
+}
 
 /** 2 Room: invite, who's in, my photos, the narrator style and the build button. */
 export default function Room() {
@@ -225,10 +245,12 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
     setProgress({ done: 0, total: files.length })
     const skippedAll: Upload['skipped'] = []
     try {
-      for (let i = 0; i < files.length; i += CHUNK) {
-        const res = await uploadPhotos(dayId, me.id, files.slice(i, i + CHUNK))
+      let done = 0
+      for (const part of chunks(files)) {
+        const res = await uploadPhotos(dayId, me.id, part)
         skippedAll.push(...res.skipped)
-        setProgress({ done: Math.min(i + CHUNK, files.length), total: files.length })
+        done += part.length
+        setProgress({ done, total: files.length })
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

@@ -1,10 +1,13 @@
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
+import { copyText, linksOnlyWorkHere, shareOrigin } from '../links.ts'
 
 /** "Invite friends": the join link as a QR code, plus a copy button. */
 export default function InviteCard({ dayId }: { dayId: string }) {
-  const link = `${window.location.origin}/d/${dayId}/join`
+  const link = `${shareOrigin()}/d/${dayId}/join`
+  const localOnly = linksOnlyWorkHere()
   const canvas = useRef<HTMLCanvasElement>(null)
+  const linkText = useRef<HTMLSpanElement>(null)
   const [copied, setCopied] = useState<'yes' | 'failed' | null>(null)
 
   useEffect(() => {
@@ -26,12 +29,11 @@ export default function InviteCard({ dayId }: { dayId: string }) {
   }, [copied])
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(link)
-      setCopied('yes')
-    } catch {
-      setCopied('failed')
-    }
+    if (await copyText(link)) return setCopied('yes')
+    setCopied('failed')
+    // select the link, so it can be copied by hand
+    const span = linkText.current
+    if (span) window.getSelection()?.selectAllChildren(span)
   }
 
   return (
@@ -41,13 +43,17 @@ export default function InviteCard({ dayId }: { dayId: string }) {
         <canvas className="qr" ref={canvas} role="img" aria-label="QR code for the invite link" />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, flex: 1 }}>
           <div className="linkrow">
-            <span title={link}>{link.replace(/^https?:\/\//, '')}</span>
+            <span ref={linkText} title={link}>{link.replace(/^https?:\/\//, '')}</span>
             <button className="btn" style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }} type="button" onClick={copy}>
               {copied === 'yes' ? 'Copied' : 'Copy'}
             </button>
           </div>
           <span className="muted" style={{ fontSize: 12 }} role="status">
-            {copied === 'failed' ? 'Copying is blocked here. Select the link and copy it.' : 'No account needed. The link is all they need.'}
+            {copied === 'failed'
+              ? 'Copying is blocked here. Select the link and copy it.'
+              : localOnly
+                ? 'This link only works on this computer. For phones on the same Wi-Fi, start the app with ./dev.sh --lan.'
+                : 'No account needed. The link is all they need.'}
           </span>
         </div>
       </div>
