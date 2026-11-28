@@ -26,6 +26,10 @@ function lanAddress(): string | null {
 
 const lanHost = lan ? lanAddress() : null
 
+// The scene renderer for the visual review (npm run build:render): render.html alone, with relative paths, into
+// dist-render/, which backend/services/render.py opens in headless Chromium. Not part of the app's build.
+const renderPage = !!process.env.RENDER_PAGE
+
 /** Prints the address for phones after Vite's own start banner. */
 function phoneUrl(): Plugin {
   return {
@@ -52,6 +56,7 @@ function phoneUrl(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), ...(lan ? [phoneUrl()] : [])],
+  ...(renderPage ? { base: './', publicDir: false, build: { outDir: 'dist-render', emptyOutDir: true, rollupOptions: { input: 'render.html' } } } : {}),
   define: {
     // the host for invite and share links when the page is open on localhost ('' when not in LAN mode); see links.ts
     __LAN_HOST__: JSON.stringify(lanHost ?? ''),

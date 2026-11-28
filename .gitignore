@@ -11,5 +11,6 @@ testdata/*/out/
 backend/data/
 node_modules/
 dist/
+dist-render/
 *.tsbuildinfo
 .env.supabase-local
