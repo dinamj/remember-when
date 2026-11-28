@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import AwardCard from './AwardCard.tsx'
 import { PlayerController, type PlayerUi } from './controller.ts'
 import { PlayerEngine } from './engine/PlayerEngine.ts'
 import type { EpisodeModel } from './episode.ts'
 import Hud from './Hud.tsx'
 import PhotoPanel from './PhotoPanel.tsx'
+import { RULES } from './rules.ts'
 import ShareOverlay from './ShareOverlay.tsx'
 import Subtitle from './Subtitle.tsx'
 import Timeline from './Timeline.tsx'
@@ -47,9 +48,29 @@ export default function PlayerStage({ M }: { M: EpisodeModel }) {
     }
   }, [M])
 
+  // The photo panel slides in and out (panelSlideMs) instead of popping: `kept` is the photo it shows, kept through the
+  // slide out; `open` follows ui.photo one layout pass later, so the panel is first laid out closed and then slides.
+  // Every way of opening or closing a photo goes through ui.photo, so they all get the same slide. Another photo while
+  // open only swaps the content.
+  const [kept, setKept] = useState(ui.photo)
+  const [open, setOpen] = useState(false)
+  if (ui.photo && ui.photo !== kept) setKept(ui.photo)
+  const want = !!ui.photo
+  useLayoutEffect(() => {
+    if (want) {
+      stageRef.current?.getBoundingClientRect()   // lay the new panel out closed first, so the open state is a transition
+      setOpen(true)
+      return
+    }
+    setOpen(false)
+    const id = window.setTimeout(() => setKept(null), RULES.panelSlideMs + 50)
+    return () => window.clearTimeout(id)
+  }, [want])
+  const panel = ui.photo ?? kept, shown = open && want
+
   const isMap = ui.active === 'map', isCer = ui.active === 'ceremony'
   return (
-    <section className="player">
+    <section className={'player' + (shown ? ' photo-open' : '')} style={{ '--panel-ms': RULES.panelSlideMs + 'ms' } as CSSProperties}>
       <div className="stage" ref={stageRef}>
         {/* the engine puts its canvas here, first */}
         <div className={'fade' + (ui.fade ? ' on' : '')} />
@@ -60,7 +81,7 @@ export default function PlayerStage({ M }: { M: EpisodeModel }) {
         <div className="maponly" hidden={!isMap}>Map data © OpenStreetMap contributors</div>
         <Subtitle {...ui.subtitle} />
       </div>
-      {ui.photo && <PhotoPanel M={M} photo={ui.photo} ctl={ctl} />}
+      {panel && <PhotoPanel M={M} photo={panel} open={shown} ctl={ctl} />}
       <Timeline M={M} t={ui.t} playing={ui.playing} voice={ui.voice} ctl={ctl} />
       {ui.share && <ShareOverlay M={M} share={ui.share} ctl={ctl} />}
       {ui.toast && <Toast key={ui.toast.seq} text={ui.toast.text} />}

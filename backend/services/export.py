@@ -185,17 +185,18 @@ def export(day, genre):
         "awards": None,
     }
     if aw:
+        # in the order code chose; star: the one person with two awards (no ranks)
         ep["awards"] = {
             "intro": line(aw["data"]["intro"]),
             "items": [{"id": a["id"], "name": a["name"], "winner": a["winner"], "facts": a["facts"], "photo": a["photo"],
-                       "tease": line(a["tease"]), "why": a["why"], "line": line(a["line"])} for a in aw["awards"]],
-            "podium": [{"person": r["person"], "rank": i + 1, "stars": r["stars"], "line": line(r["line"])} for i, r in enumerate(aw["ranking"])],
+                       "tease": line(a["tease"]), "why": a["why"], "line": line(a["line"]), "bonus": a.get("bonus", False)}
+                      for a in aw["awards"]],
+            "star": aw["star"],
             "outro": line(aw["data"]["outro"]),
         }
     narr = [ep["cold_open"], ep["closing"]] + [x for p in places for x in [p["chapter"]["intro"]] + p["chapter"]["stops"]]
     if ep["awards"]:
-        narr += [ep["awards"]["intro"], ep["awards"]["outro"]] + [x for a in ep["awards"]["items"] for x in (a["tease"], a["line"])] \
-            + [p["line"] for p in ep["awards"]["podium"]]
+        narr += [ep["awards"]["intro"], ep["awards"]["outro"]] + [x for a in ep["awards"]["items"] for x in (a["tease"], a["line"])]
     ep["day"]["narration_seconds"] = round(sum(x["seconds"] for x in narr))
     f = out / f"episode-{genre}.json"
     f.write_text(json.dumps(ep, indent=1, ensure_ascii=False))

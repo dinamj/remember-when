@@ -11,11 +11,11 @@ import { RULES, tripMs } from './rules.ts';
 import { sfxDrumroll, sfxFanfare } from './sfx.ts';
 import { clamp, ease, lerp, reduceMotion, sleep } from './util.ts';
 
-/** The card on the stage during the ceremony: one award, or the final ranking. */
+/** The card on the stage during the ceremony: one award, or the star of the day. */
 export interface AwardCard {
-  /** the small gold line on top: the award's name, or "Final ranking" */
+  /** the small gold line on top: the award's name, or "Star of the day" */
   kind: string;
-  /** the main button: "Next award", "Final ranking" or "See the episode" */
+  /** the main button: "Next award", "Star of the day" or "See the episode" */
   btn: string;
   title: string;
   color: string;
@@ -23,8 +23,8 @@ export interface AwardCard {
   /** an award's proof photo */
   photo?: string;
   alt?: string;
-  /** the final ranking, first place first */
-  rows?: { place: number; who: string; name: string; color: string; stars: number }[];
+  /** the star of the day's card: everyone's awards, in the group's order (no places) */
+  rows?: { who: string; name: string; color: string; awards: string[]; star: boolean }[];
 }
 
 /** The share overlay at the end. */
@@ -72,7 +72,7 @@ export class PlayerController {
   /** the ceremony's cancel token, and its "Next" button while it waits */
   private cerTok = 0;
   private cerNext: (() => void) | null = null;
-  /** how far the ceremony is (for the recording's progress): 0 at the start, one per award, one for the ranking */
+  /** how far the ceremony is (for the recording's progress): 0 at the start, one per award, one for the star of the day */
   private cerStep = 0;
   private recorder: EpisodeRecorder | null = null;
   private recTimer = 0;
@@ -381,8 +381,9 @@ export class PlayerController {
     });
   }
 
-  /** The award ceremony: each award (tease, drumroll, spotlight, star, confetti, card), then everyone on the podium,
-   *  then the share screen. auto: it plays on its own (from play), else it waits for "Next". */
+  /** The award ceremony: each award (tease, drumroll, spotlight, star, confetti, card), then the star of the day (the
+   *  only one with two awards) steps out, rises on a pedestal and cheers, then the share screen. No podium: almost
+   *  everyone gets a star. auto: it plays on its own (from play), else it waits for "Next". */
   async openCeremony(auto: boolean): Promise<void> {
     if (!this.engine || this.disposed) return;
     this.pause(); this.closePhoto(); this.setFollow(false);
@@ -392,7 +393,7 @@ export class PlayerController {
     const tok = ++this.cerTok; this.cerStep = 0;
     this.set({ ceremony: true }); this.setCard(null);
     const sound = () => this.ui.voice;
-    this.setSubtitle('Narrator', 'Everybody on stage, please. It is time for the awards.');
+    this.setSubtitle('Narrator', M.cerIntro || 'Everybody on stage, please. It is time for the awards.');
     if (!await this.cwait(RULES.cerOpenMs, tok)) return;
     for (let i = 0; i < M.ceremony.length; i++) {
       const a = M.ceremony[i], p = M.P[a.who];
@@ -405,27 +406,35 @@ export class PlayerController {
       C.flyStar(a.who);
       if (!await this.cwait(RULES.cerStarMs, tok)) return;
       C.award(a.who);
-      this.setCard({ kind: a.kind, btn: i < M.ceremony.length - 1 ? 'Next award' : 'Final ranking', title: p?.name ?? a.who, color: p?.color ?? '#f2c94c', why: a.why,
+      this.setCard({ kind: a.kind, btn: i < M.ceremony.length - 1 ? 'Next award' : M.star ? 'Star of the day' : 'See the episode', title: p?.name ?? a.who, color: p?.color ?? '#f2c94c', why: a.why,
         photo: a.photo, alt: 'Proof photo: ' + (p?.name ?? a.who) });
       this.setSubtitle('Narrator', a.line);
       this.cerStep = i + 1;
       if (!await this.waitNext(auto ? RULES.cerAwardMs : 0, tok)) return;
     }
-    // final ranking on the podium
-    this.setCard(null); C.podiumUp();
-    this.setSubtitle('Narrator', 'And now, the final ranking.'); sfxDrumroll(sound(), 1.6);
-    if (!await this.cwait(RULES.cerRankingIntroMs, tok)) return;
-    for (const r of M.ranking) {
-      C.toPlace(r.who, r.place);
-      this.setSubtitle('Narrator', r.line);
-      if (r.place === 1) sfxFanfare(sound(), true);
-      if (!await this.cwait(r.place === 1 ? RULES.cerWinnerMs : RULES.cerPodiumStepMs, tok)) return;
+    // the star of the day: steps out of the line, rises on the pedestal, cheers; the others stay in line and clap
+    const S = M.star;
+    if (S) {
+      const p = M.P[S.who], name = p?.name ?? S.who;
+      this.setCard(null); C.tease();
+      this.setSubtitle('Narrator', 'And the star of the day is…'); sfxDrumroll(sound(), 1.8);
+      if (!await this.cwait(RULES.cerStarIntroMs, tok)) return;
+      C.stepOut(S.who); this.setSubtitle('Narrator', name + '!');
+      if (!await this.cwait(RULES.cerJumpMs, tok)) return;
+      C.crown(S.who); sfxFanfare(sound(), true);
+      this.setSubtitle('Narrator', M.cerOutro || name + ', star of the day!');
+      if (!await this.cwait(RULES.cerWinnerMs, tok)) return;
+      const n = S.awards.length;
+      const rows = M.people.map((q) => ({ who: q.id, name: q.name, color: q.color, star: q.id === S.who,
+        awards: M.ceremony.filter((a) => a.who === q.id).map((a) => a.kind) })).filter((r) => r.awards.length);
+      this.setCard({ kind: 'Star of the day', btn: 'See the episode', title: name, color: p?.color ?? '#f2c94c',
+        why: (n === 2 ? 'The only one with two stars: ' : n > 1 ? `The only one with ${n} stars: ` : '') + S.awards.join(' and ') + '.', rows });
+      this.cerStep = M.ceremony.length + 1;
+      if (!await this.waitNext(auto ? RULES.cerFinalMs : 0, tok)) return;
+    } else if (M.cerOutro) {
+      this.setCard(null); this.setSubtitle('Narrator', M.cerOutro);
+      if (!await this.cwait(RULES.cerWinnerMs, tok)) return;
     }
-    const rows = M.ranking.slice().reverse().map((r) => ({ place: r.place, who: r.who, name: M.P[r.who]?.name ?? r.who, color: M.P[r.who]?.color ?? '#999', stars: C.stars[r.who] || 0 }));
-    const top = M.ranking[M.ranking.length - 1];
-    if (top) this.setCard({ kind: 'Final ranking', btn: 'See the episode', title: M.P[top.who]?.name ?? top.who, color: '#f2c94c', why: 'Superstar of the day. Ties on stars: whoever took more photos ranks higher.', rows });
-    this.cerStep = M.ceremony.length + 1;
-    if (!await this.waitNext(auto ? RULES.cerFinalMs : 0, tok)) return;
     this.closeCeremony(true); this.openShare();
   }
 

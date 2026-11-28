@@ -5,15 +5,16 @@ const chevron = (d: string) => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 )
 
-/** The photo of a pole, on the right of the stage (a bottom sheet on phones). A trip's
+/** The photo of a pole, on the right of the stage (a bottom sheet on phones). `open` slides
+ *  it in; it stays mounted, closed, while it slides out (PlayerStage). A trip's
  *  photos taken on the way come as one pole too (pole.travel set): titled by the trip, with their caption instead of a
  *  narrator line. */
-export default function PhotoPanel({ M, photo, ctl }: { M: EpisodeModel; photo: { pole: PPole; k: number }; ctl: PlayerController | null }) {
+export default function PhotoPanel({ M, photo, open, ctl }: { M: EpisodeModel; photo: { pole: PPole; k: number }; open: boolean; ctl: PlayerController | null }) {
   const { pole, k } = photo
   const ph = pole.photos[k]
   const name = (id: string) => M.P[id]?.name ?? id
   return (
-    <aside className="card photo-panel" aria-label="Photo">
+    <aside className={'card photo-panel' + (open ? ' open' : '')} aria-label="Photo" aria-hidden={!open}>
       <header>
         <div>
           <h2>{pole.travel != null ? pole.title : 'Pole ' + (pole.index + 1) + ' · ' + pole.title}</h2>

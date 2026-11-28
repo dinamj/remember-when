@@ -3,6 +3,7 @@
     .venv/bin/python backend/cli.py run-day testdata/berlin-day                  # steps 0-4: places ... venue
     .venv/bin/python backend/cli.py script testdata/berlin-day --genre all --model both
     .venv/bin/python backend/cli.py awards testdata/berlin-day --genre all
+    .venv/bin/python backend/cli.py awards testdata/berlin-day --genre nature --plan  # who gets what, no call (free)
     .venv/bin/python backend/cli.py export testdata/berlin-day --genre all --app-js out/episodes.js
     .venv/bin/python backend/cli.py route testdata/berlin-day
     .venv/bin/python backend/cli.py map testdata/berlin-day                      # the map of the day (free OSM data)
@@ -88,8 +89,29 @@ def cmd_script(a):
                                          redo="script" if a.redo else None), work)
 
 
+def print_plan(p):
+    names = p["people"]
+    print(f"{p['genre']}: {len(p['awards'])} awards of {len(p['eligible'])} eligible, star of the day: "
+          f"{names[p['star']] if p['star'] else 'nobody'}"
+          f" ({'ceremony cached' if p['cached'] else 'not cached: the awards call writes its lines, about $0.04'})")
+    for i, e in enumerate(p["awards"], 1):
+        print(f"  {i}. {e['name']:<20} {names[e['winner']]:<10} {e['why']}" + ("  (extra)" if e["extra"] else ""))
+    given = {e["winner"] for e in p["awards"]}
+    left = [n for k, n in names.items() if k not in given]
+    if left:
+        print("  no award:", ", ".join(left))
+    others = [e for e in p["eligible"] if e not in p["awards"]]
+    if others:
+        print("  not given:", "; ".join(f"{e['name']} ({names[e['winner']]})" for e in others))
+
+
 def cmd_awards(a):
     genres = genres_of(a.genre)
+    if a.plan:   # code only: the set and the winners, from the cache files; no model call
+        with gemini.paid_calls_blocked():
+            for g in genres:
+                print_plan(awards.plan(a.day, g))
+        return 0
 
     def work():
         return 0 if len(awards.run(a.day, genres, a.redo)) == len(genres) else 1
@@ -165,7 +187,8 @@ def parser():
     p.add_argument("--redo", action="store_true", help="write the scripts again (paid)")
     p = add("awards", cmd_awards, "step 6: the award ceremony per genre", paid=True)
     p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
-    p.add_argument("--redo", action="store_true", help="pick the awards again (paid)")
+    p.add_argument("--redo", action="store_true", help="write the ceremony again (paid)")
+    p.add_argument("--plan", action="store_true", help="only show the awards code picks and who gets them (free, no call)")
     p = add("export", cmd_export, "step 7: the episode file per genre, from the cache (free)")
     p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
     p.add_argument("--app-js", help="also write the episodes as window.EPISODES to this .js file")

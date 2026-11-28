@@ -37,3 +37,32 @@ def no_network(monkeypatch):
     monkeypatch.setattr(gemini, "api_key", no_key)
     monkeypatch.setattr(urllib.request, "urlopen", no_urlopen)
     return tried
+
+
+def ceremony_or_stand_in(day, genre="nature"):
+    """The Berlin day's ceremony for its current award inputs. Until the real one is cached in testdata (the paid
+    awards call: `cli.py build testdata/berlin-day --genre nature --allow-paid`, about $0.04), this writes a stand-in
+    made by code from the chosen awards' facts, and the episode from it, so the cached-build tests still prove what they
+    are about: a fully cached build makes no call and rewrites nothing. With the real ceremony cached it does nothing."""
+    import json
+
+    from services import awards, export, gemini
+
+    with gemini.paid_calls_blocked():
+        inp = awards.inputs(day, genre)
+        if inp["file"].exists():
+            return False
+        names = inp["people"]
+        given = [{"id": e["id"], "tease": f"Who wins the {e['name']}?", "why": e["why"], "line": e["why"],
+                  "photo": e["proof"][0] if e["proof"] else None, "name": e["name"], "winner": e["winner"],
+                  "facts": e["why"], "bonus": bool(e.get("bonus"))} for e in inp["chosen"]]
+        star = names[inp["star"]] if inp["star"] else "nobody"
+        res = {"genre": genre, "model": "stand-in (tests)", "n": len(given), "eligible": inp["eligible"],
+               "data": {"intro": "The awards.", "awards": [], "outro": f"{star} is the star of the day."}, "awards": given,
+               "star": inp["star"], "stars": {k: sum(g["winner"] == k for g in given) for k in names},
+               "meta": {"seconds": 0, "cost": 0}, "problems": []}
+        inp["file"].parent.mkdir(parents=True, exist_ok=True)
+        inp["file"].write_text(json.dumps(res, indent=1, ensure_ascii=False))
+        awards.ceremony(day, genre)   # cached now: writes the readable copy
+        export.export(day, genre)
+    return True

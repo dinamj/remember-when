@@ -19,7 +19,7 @@ const NARRATOR: Record<BuildStepKey, (photos: number) => string> = {
   describe: () => 'Reading every photo closely. Someone is always eating.',
   venue: () => 'Building chairs. So many chairs.',
   script: () => 'I have found a running gag. I will not let it go.',
-  awards: () => 'Polishing the trophies. Not everyone will win.',
+  awards: () => 'Polishing the trophies. Almost everyone gets one.',
   export: () => 'Script finished. I am very proud of it.',
 }
 const DONE_LINE = 'Script finished. I am very proud of it.'

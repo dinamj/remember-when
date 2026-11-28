@@ -1,6 +1,6 @@
 /* The player: stage, HUD, subtitle, photo panel, timeline,
    the award card, the share overlay, toast, and their tablet and phone rules. */
-.player { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) auto; gap: 14px; padding: 14px max(14px, env(safe-area-inset-right, 0px)) 14px max(14px, env(safe-area-inset-left, 0px)); overflow: hidden; }
+.player { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 0px; grid-template-rows: minmax(0, 1fr) auto; gap: 14px 0; padding: 14px max(14px, env(safe-area-inset-right, 0px)) 14px max(14px, env(safe-area-inset-left, 0px)); overflow: hidden; }
 .player-msg { height: 100%; display: grid; place-items: center; padding: 40px 24px; text-align: center; }
 .stage { position: relative; border-radius: 24px; overflow: hidden; background: #efe8dc; min-height: 0; }
 .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -36,13 +36,21 @@
 .awcard h3 { font-size: 34px; line-height: 1; }
 .awcard .why { font-size: 14px; line-height: 1.5; color: #dcd7ee; }
 .awcard img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; display: block; }
-.awcard .rank { display: grid; grid-template-columns: 28px 12px 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.1); font-weight: 600; }
-.awcard .rank i { width: 12px; height: 12px; border-radius: 50%; }
-.awcard .rank .pl { font-family: var(--display); font-size: 18px; color: #f2c94c; }
-.awcard .rank .st { font-variant-numeric: tabular-nums; color: #f2c94c; }
+.awcard .rank { display: grid; grid-template-columns: 12px auto 1fr auto; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.1); font-weight: 600; }
+.awcard .rank i { width: 12px; height: 12px; border-radius: 50%; align-self: center; }
+.awcard .rank .aw { font-size: 12px; font-weight: 500; color: #bdb6d6; min-width: 0; }
+.awcard .rank .st { color: #f2c94c; }
+.awcard .rank.top .nm { color: #f2c94c; }
 
-.photo-panel { width: 400px; display: flex; flex-direction: column; gap: 12px; padding: 18px; overflow: auto; }
-.photo-panel[hidden] { display: none; }
+/* The photo panel slides in from the right: its grid column grows from 0 to 414 px (the panel and the gap
+   before it) over panelSlideMs, so the stage narrows smoothly and the engine redraws the scene at each frame's size; the
+   panel rides on the stage's right edge and fades in. Closing runs the same way back (PlayerStage keeps it mounted). */
+.photo-panel { grid-column: 2; grid-row: 1; width: 400px; margin-left: 14px; display: flex; flex-direction: column; gap: 12px; padding: 18px; overflow: auto; opacity: 0; pointer-events: none; transition: opacity var(--panel-ms) ease-out; }
+.photo-panel.open { opacity: 1; pointer-events: auto; }
+@media (min-width: 901px) {
+  .player { transition: grid-template-columns var(--panel-ms) cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .player.photo-open { grid-template-columns: minmax(0, 1fr) 414px; }
+}
 .photo-panel header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .photo-panel h2 { font-size: 20px; }
 .iconbtn { width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--surface-2); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
@@ -94,7 +102,7 @@
 
 @media (max-width: 900px) {
   .player { grid-template-columns: 1fr; grid-template-rows: minmax(320px, 1fr) auto auto; overflow: auto; height: auto; min-height: 100%; }
-  .photo-panel { width: auto; }
+  .photo-panel { grid-column: auto; grid-row: auto; width: auto; margin-left: 0; }
   .timeline { grid-template-columns: 1fr; }
 }
 /* Phone: the 3D stage on top, the controls below it, and photos open as a bottom sheet. */
@@ -116,7 +124,9 @@
   .maponly { right: 8px; bottom: 6px; font-size: 9px; padding: 2px 6px; }
   .subtitle { bottom: 24px; width: calc(100% - 16px); padding: 10px 12px; flex-direction: column; gap: 2px; border-radius: 14px; }
   .subtitle .line { font-size: 15px; }
-  .photo-panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; width: auto; max-height: 82%; border-radius: 22px 22px 0 0; padding: 10px 16px max(16px, env(safe-area-inset-bottom, 0px)); box-shadow: 0 -10px 30px rgba(35,37,42,0.18); gap: 10px; }
+  .photo-panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; width: auto; max-height: 82%; border-radius: 22px 22px 0 0; padding: 10px 16px max(16px, env(safe-area-inset-bottom, 0px)); box-shadow: 0 -10px 30px rgba(35,37,42,0.18); gap: 10px;
+    opacity: 1; transform: translateY(calc(100% + 32px)); transition: transform var(--panel-ms) cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .photo-panel.open { transform: none; }
   .photo-panel::before { content: ""; align-self: center; width: 40px; height: 5px; border-radius: 3px; background: var(--line-2); }
   .photo-panel h2 { font-size: 17px; }
   .timeline { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px 12px 12px; border-radius: 18px; }
@@ -134,4 +144,9 @@
   .share h2 { font-size: 26px; }
   .overlay { padding: 12px; }
 }
-@media (prefers-reduced-motion: reduce) { .fade { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .fade { transition: none; }
+  /* no slide: the panel and the narrower stage are there at once, the panel fades in quickly */
+  .player { transition: none; }
+  .photo-panel, .photo-panel.open { transform: none; transition: opacity 0.15s ease-out; }
+}

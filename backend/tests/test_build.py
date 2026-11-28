@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import store
+from conftest import ceremony_or_stand_in
 
 REPO = Path(__file__).resolve().parents[2]
 BERLIN = REPO / "testdata" / "berlin-day"
@@ -18,6 +19,7 @@ needs_berlin_cache = pytest.mark.skipif(not (BERLIN / "out" / "day.json").is_fil
 def import_berlin(client):
     r = client.post("/api/days/import/berlin")
     assert r.status_code == 201, r.text
+    ceremony_or_stand_in(store.day_dir(r.json()["id"]))
     return r.json()
 
 

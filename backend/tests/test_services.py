@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import cli
+from conftest import ceremony_or_stand_in
 from services import build, gemini, photos, run_day
 from services.keys import file_key
 
@@ -29,6 +30,7 @@ def berlin(tmp_path):
     for name in ("photos", "selfies", "out"):
         shutil.copytree(BERLIN / name, day / name)
     shutil.copy(BERLIN / "people.json", day / "people.json")
+    ceremony_or_stand_in(day, GENRE)
     return day
 
 

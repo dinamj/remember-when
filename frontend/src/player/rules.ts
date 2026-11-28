@@ -20,6 +20,7 @@ export const PLAYER_RULES = {
   photoClockMs: 1600,       // draft: the clock runs to the photo's time meanwhile
   photoMinMs: 3600,         // draft: a photo stays up at least this long, else as long as its narration line
   poleSlideMs: 3000,        // draft: a pole with several photos shows each this long
+  panelSlideMs: 350,        // draft: the photo panel slides in from the right (a sheet up from the bottom on phones) while the stage narrows; closing the same way back
   // day
   coldOpenMs: 3500,         // draft: clock runs from the start of the day to the first place
   closingMs: 2400,          // draft: clock runs to the end of the day before the ceremony
@@ -29,12 +30,11 @@ export const PLAYER_RULES = {
   cerRevealMs: 500,         // draft: spotlight on the winner before the name
   cerStarMs: 1200,          // draft: the star flies in
   cerAwardMs: 5600,         // draft: award card and line, when playing on its own
-  cerRankingIntroMs: 1600,  // draft: "And now, the final ranking."
-  cerPodiumStepMs: 2600,    // draft: each place on the podium
-  cerPodiumRiseMs: 1300,    // draft: the podium rises out of the stage (eased, slight overshoot)
-  cerJumpMs: 1100,          // draft: a figure jumps from the line onto its step
-  cerWinnerMs: 1400,        // draft: first place
-  cerFinalMs: 7000,         // draft: final ranking card, when playing on its own
+  cerStarIntroMs: 1800,     // draft: "And the star of the day is..." (drumroll)
+  cerJumpMs: 1100,          // draft: the star of the day steps out of the line to the front
+  cerPedestalRiseMs: 1300,  // draft: their pedestal rises out of the stage and lifts them (eased, slight overshoot)
+  cerWinnerMs: 2600,        // draft: the star of the day cheers before their card shows
+  cerFinalMs: 7000,         // draft: the star of the day's card, when playing on its own
 } as const;
 
 export const RULES = PLAYER_RULES;   // short name used in the player

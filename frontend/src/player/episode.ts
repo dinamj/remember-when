@@ -116,10 +116,23 @@ export interface EpisodeAward {
   name: string;
   winner: string;
   facts?: string;
-  photo: string;
+  photo: string | null;
   tease: Line;
   why: string;
   line: Line;
+  /** the Running Gag Star */
+  bonus?: boolean;
+}
+
+/** The ceremony in the episode file: the awards in the order code chose, and the star of the day (the one person with
+ *  two awards). Older files have a podium instead of star; the player still plays them. */
+export interface EpisodeAwards {
+  intro: Line;
+  items: EpisodeAward[];
+  star?: string | null;
+  /** old files only: the ranking; its first place is taken as the star */
+  podium?: { person: string; rank: number; stars: number; line: Line }[];
+  outro: Line;
 }
 
 export interface EpisodeFile {
@@ -133,7 +146,7 @@ export interface EpisodeFile {
   cold_open: Line;
   closing: Line;
   running_gags?: unknown[];
-  awards?: { intro: Line; items: EpisodeAward[]; podium: { person: string; rank: number; stars: number; line: Line }[]; outro: Line };
+  awards?: EpisodeAwards | null;
 }
 
 /* ================================================================ the map of the day */
@@ -320,12 +333,11 @@ export interface CerAward {
   photo: string;
 }
 
-/** One place of the final ranking, worst first, as the podium climb is animated. */
-export interface CerRank {
+/** The end of the ceremony: the star of the day (the only one with two awards). */
+export interface CerStar {
   who: string;
-  place: number;
-  line: string;
-  stars: number;
+  /** the names of their awards */
+  awards: string[];
 }
 
 export interface EpisodeModel {
@@ -348,7 +360,11 @@ export interface EpisodeModel {
   wayPhotos: PPhoto[];
   photoCount: number;
   ceremony: CerAward[];
-  ranking: CerRank[];
+  /** null: no awards, or nobody to crown */
+  star: CerStar | null;
+  /** the narrator's lines that open and close the ceremony ('' when the episode has none) */
+  cerIntro: string;
+  cerOutro: string;
   /** the episode's narration, seconds (the share poster) */
   seconds: number;
 }
@@ -468,17 +484,30 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   const allPhotos = places.flatMap((pl) => pl.poles.flatMap((po) => po.photos));
   const wayPhotos = travels.flatMap((g) => g.way?.photos ?? []);
 
-  // the award ceremony: awards in the episode's order; the podium worst first (4th place and below stand beside it)
+  // the award ceremony: awards in the episode's order, then the star of the day
   const urlOf = (id: string) => allPhotos.find((x) => x.id === id)?.url || (PHOTO[id] ? photoUrl(PHOTO[id]) : '');
-  const ceremony: CerAward[] = (ep.awards ? ep.awards.items : []).map((a) => ({ kind: a.id === 'gag' ? 'Bonus: ' + a.name : a.name, who: a.winner, why: a.why,
-    tease: a.tease.text, line: a.line.text, photo: urlOf(a.photo) }));
-  const ranking: CerRank[] = (ep.awards ? ep.awards.podium : []).slice().reverse().map((r) => ({ who: r.person, place: r.rank, line: r.line.text, stars: r.stars }));
+  const aw = ep.awards;
+  const ceremony: CerAward[] = (aw ? aw.items : []).map((a) => ({ kind: a.bonus || a.id === 'gag' ? 'Bonus: ' + a.name : a.name, who: a.winner, why: a.why,
+    tease: a.tease.text, line: a.line.text, photo: a.photo ? urlOf(a.photo) : '' }));
+  const starId = aw ? (aw.star !== undefined ? aw.star : starOf(aw)) : null;
+  const star: CerStar | null = aw && starId && P[starId] ? { who: starId, awards: aw.items.filter((a) => a.winner === starId).map((a) => a.name) } : null;
 
   const cities = ep.places.map((pl) => (pl.area || '').split(',').pop()!.trim()).filter(Boolean);
   const city = cities.sort((a, b) => cities.filter((c) => c === b).length - cities.filter((c) => c === a).length)[0] ?? null;
 
   return { ep, dayName: loaded.dayName || ep.day.title, city, map, people, P, DAY, places, routes, legT, legLines, travels, allPhotos,
-    wayPhotos, photoCount: ep.photos.length, ceremony, ranking, seconds: ep.day.narration_seconds ?? 0 };
+    wayPhotos, photoCount: ep.photos.length, ceremony, star, cerIntro: aw?.intro?.text ?? '', cerOutro: aw?.outro?.text ?? '', seconds: ep.day.narration_seconds ?? 0 };
+}
+
+/** The star of the day in an older episode file (a podium, no star): its first place, else whoever
+ *  has the most awards, if only one person does. */
+export function starOf(aw: EpisodeAwards): string | null {
+  const first = aw.podium?.find((r) => r.rank === 1);
+  if (first) return first.person;
+  const n: Record<string, number> = {};
+  aw.items.forEach((a) => { n[a.winner] = (n[a.winner] || 0) + 1; });
+  const top = Object.entries(n).sort((a, b) => b[1] - a[1]);
+  return top.length && (top.length === 1 || top[0][1] > top[1][1]) ? top[0][0] : null;
 }
 
 /* ================================================================ derived, pure */

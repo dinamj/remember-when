@@ -114,6 +114,8 @@ export class PlayerEngine {
   private t = 0;
   private lastNow = performance.now();
   private disposed = false;
+  /** the stage's size the canvas was last fitted to (CSS px) */
+  private size: [number, number] = [0, 0];
   private readonly camPos = new THREE.Vector3();
   private readonly camGoal = new THREE.Vector3();
   private readonly onColor = new THREE.Color('#7a5ce6');
@@ -159,7 +161,9 @@ export class PlayerEngine {
 
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('click', this.onClick);
-    this.resizeObserver = new ResizeObserver(() => this.resize());
+    // the loop checks the size itself before each draw; this catches a change made after the frame's draw and draws
+    // again at once (a resized canvas is blank until drawn), at the same moment, so no time passes
+    this.resizeObserver = new ResizeObserver(() => { if (this.resize()) this.loop(this.lastNow); });
     this.resizeObserver.observe(stage);
     this.resize();
     renderer.setAnimationLoop(this.loop);
@@ -264,9 +268,10 @@ export class PlayerEngine {
       a.s.visible = !!w; if (!w) return;
       if (w.place) {
         // at a place: in a row just under its pin's tip, the same on screen at any distance (beside the pin they
-        // covered a place close by)
-        const id = w.place.id, k = j[id] = (j[id] ?? -1) + 1;
-        a.s.position.set(w.place.map.x, 0.3, w.place.map.z); a.s.center.set(0.5 - (k - (n[id] - 1) / 2) * 0.86, 1.12);
+        // covered a place close by); under the place's label when that sits below the pin
+        const id = w.place.id, k = j[id] = (j[id] ?? -1) + 1, under = M.markers.find((m) => m.pl.id === id)?.under ?? 0;
+        a.s.position.set(w.place.map.x, 0.3, w.place.map.z);
+        a.s.center.set(0.5 - (k - (n[id] - 1) / 2) * 0.86, under ? 1 + (under + 0.006) / a.s.scale.y : 1.12);
       } else { a.s.position.set(r.p.x + (i - 1) * 0.35, 0.6, r.p.z + (i % 2) * 0.25); a.s.center.set(0.5, 0.15); }
     });
     // progress along the trip
@@ -552,17 +557,24 @@ export class PlayerEngine {
   private onControlsStart = () => { this.fadeNear = false; this.events.onUserMove?.(); };
 
   /* ------------------------------------------------------------ render loop */
-  private resize() {
-    if (this.disposed) return;
-    const w = this.stage.clientWidth, h = this.stage.clientHeight; if (!w || !h) return;
+  /** Fits the canvas to the stage; false when its size hasn't changed (setting a canvas's size clears it, even to the
+   *  same size). Called before each draw, so while the photo panel slides in and the stage narrows, every frame is drawn
+   *  at the stage's size of that frame: the scene glides to its new framing, no stretched or blank frames. */
+  private resize(): boolean {
+    if (this.disposed) return false;
+    const w = this.stage.clientWidth, h = this.stage.clientHeight; if (!w || !h) return false;
+    if (w === this.size[0] && h === this.size[1]) return false;
+    this.size = [w, h];
     this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     // the map's labels go where they don't overlap at the opening view, which depends on the screen's shape
     const H = this.homeOf('map'), cam = this.camera.clone();
     cam.position.copy(H.pos); cam.lookAt(H.target); cam.updateMatrixWorld(); placeLabels(this.map, cam, HUD_TOP_PX / h, SUBTITLE_PX / h);
+    return true;
   }
 
   private loop = (now: number) => {
     const gap = now - this.lastNow, dt = Math.min(0.05, gap / 1000); this.lastNow = now;
+    this.resize();
     // a long frame (a hitch, a hidden tab) pauses the flight and the cross-fade instead of jumping them ahead
     if (gap > STALL_MS) { const k = gap - 1000 / 60; if (this.tween) this.tween.start += k; if (this.layer) this.layer.start += k; }
     this.warmups.shift()?.();

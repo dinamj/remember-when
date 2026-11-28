@@ -22,7 +22,12 @@ export interface MapLeg extends RouteLeg {
 }
 
 /** A place on the map: a pin at its real spot, a flat ring on the ground around it, its label and photo count. */
-export interface MapMarker { pl: PPlace; pin: THREE.Sprite; ring: THREE.Mesh; lbl: THREE.Sprite; badge: THREE.Sprite; parts: THREE.Object3D[] }
+export interface MapMarker {
+  pl: PPlace; pin: THREE.Sprite; ring: THREE.Mesh; lbl: THREE.Sprite; badge: THREE.Sprite; parts: THREE.Object3D[];
+  /** how far the label reaches below the pin's tip (screen units as PLACE_PIN_H; 0: not below): the group's avatars
+   *  at this place stand under it, so they don't cover the place's name */
+  under: number;
+}
 
 /** A photo taken on the way: its pin on the map. */
 export interface WayPin {
@@ -176,7 +181,8 @@ export function placeLabels(S: MapScene, cam: THREE.PerspectiveCamera, top = 0, 
       else lift += Math.max(...b.map((o) => o.y1 + pad - Math.min(...rs.map((x) => x.y0)))) + 1e-4;
     }
     pick ??= place(tagRects(m.lbl, m.badge, 'above', 0), true);
-    setTag(m.lbl, m.badge, local(pick));
+    const tag = local(pick); setTag(m.lbl, m.badge, tag);
+    m.under = Math.max(0, -Math.min(tag.lbl.y0, tag.badge.y0));
     taken.push(...pick);
   });
 }
@@ -243,7 +249,7 @@ export function buildMapScene(M: EpisodeModel): MapScene {
     const lbl = pillSprite(pl.name + ' · ' + fmt(pl.from), 'rgba(255,255,255,0.97)', '#23252a', LBL_H, true); lbl.position.copy(at); scene.add(lbl);
     setTag(lbl, badge, tagRects(lbl, badge, 'above', 0));
     const parts = [pin, ring, lbl, badge]; parts.forEach((o) => { o.userData.place = pl.id; });
-    markers.push({ pl, pin, ring, lbl, badge, parts });
+    markers.push({ pl, pin, ring, lbl, badge, parts, under: 0 });
   });
   // the trip: violet dots along each route
   const dotTex = dotTexture('#ffffff');

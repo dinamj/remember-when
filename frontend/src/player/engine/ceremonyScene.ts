@@ -1,17 +1,24 @@
 // The award ceremony's 3D stage: a round stage with bulbs, curtains, a lit arch and a banner; the group as the kit's
-// mannequins in their own clothes; a podium that rises behind them; the flying star; confetti; the spotlight and the
-// camera. Inspired by the bonus-star ceremonies at the end of party board games, in our own look.
+// mannequins in their own clothes; the pedestal of the star of the day; the flying star; confetti; the spotlight and
+// the camera. Inspired by the bonus-star ceremonies at the end of party board games, in our own look. No podium with
+// places: almost everyone gets a star, and only the star of the day is celebrated.
 // ceremonyFrame). The beats (what happens when) are in ../controller.ts; it calls the methods below.
 import * as THREE from 'three';
 import type { SceneKit } from '../../three/sceneKit.ts';
 import type { EpisodeModel } from '../episode.ts';
 import { ease, lerp, reduceMotion } from '../util.ts';
 import { RULES } from '../rules.ts';
-import { MeshKit, pillSprite, textTex } from './textures.ts';
+import { canvasTex, MeshKit, pillSprite, textTex } from './textures.ts';
 
-// the group stands in a line at CER_LINE_Z; the podium rises behind them at CER_PODIUM_Z, so it never comes up through
-// anyone (before, it rose where they stood)
-export const CER_LINE_Z = 0.6, CER_PODIUM_Z = -1.4;
+// the group stands in a line at CER_LINE_Z. The star of the day steps out in front of it, to the middle at CER_STAR_Z,
+// and the pedestal rises under them there: nobody stands in its way, and nobody has to jump over the others.
+export const CER_LINE_Z = 0.6, CER_STAR_Z = 2.5;
+const PEDESTAL: [number, number, number] = [1.05, 0.55, 0.95];   // width, height, depth: a block about knee to hip high
+const HOP = 0.38;   // the star of the day's jump on the pedestal
+/** when the star of the day steps out, the others stand at least this far to each side of the middle, this far apart:
+ *  seen from the camera, the star and the pedestal in front cover about ±0.8 of the line */
+const GAP_X = 1.45, SIDE_STEP_X = 1.6;
+const STAR_FWD = 0.1;   // they stand a little in front of the pedestal's centre, so their feet read as on the middle of its top
 const STAGE_Y = 0.54;
 const BG = '#26223f';
 
@@ -38,13 +45,13 @@ export class CeremonyScene {
   readonly scene: THREE.Scene;
   /** stars each person got so far */
   stars: Record<string, number> = {};
-  /** the podium's steps: place → [x, height, colour] */
-  readonly steps: Record<number, [number, number, string]> = { 1: [0, 1.25, '#f2c94c'], 2: [-1.75, 0.85, '#d9dbe4'], 3: [1.75, 0.55, '#e0a46a'] };
 
   private readonly M: EpisodeModel;
   private readonly spot: THREE.SpotLight;
   private readonly star: THREE.Mesh;
-  private readonly podium: THREE.Group;
+  private readonly pedestal: THREE.Mesh;
+  /** the star of the day's contact shadow on the pedestal's top face */
+  private readonly blob: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private readonly conf: THREE.InstancedMesh;
   private readonly cs: Confetto[] = [];
   private readonly bulbs: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
@@ -57,7 +64,9 @@ export class CeremonyScene {
   private spotZ = CER_LINE_Z;
   private starFly: { t0: number; from: THREE.Vector3; to: THREE.Vector3 } | null = null;
   private confT = -1;
-  private podiumT = 0;
+  private pedestalT = 0;
+  /** the star of the day, once they step out of the line */
+  private starId: string | null = null;
   private readonly camGoal = new THREE.Vector3(0, 2.7, 9.6);
   private readonly lookGoal = new THREE.Vector3(0, 1.3, 0);
   private readonly look = new THREE.Vector3(0, 1.3, 0);
@@ -99,14 +108,17 @@ export class CeremonyScene {
       const tag = pillSprite(p.name.toUpperCase(), 'rgba(255,255,255,0.96)', '#23252a', 0.26); tag.position.set(0, 2.0, 0); g.add(tag);
       this.figs[p.id] = { g, armL: ud.shoulderR, armR: ud.shoulderL, y0: STAGE_Y, tally: null };
     });
-    // podium, hidden until the final ranking
-    const podium = new THREE.Group(); podium.visible = false; scene.add(podium);
-    Object.entries(this.steps).forEach(([n, [x, h, c]]) => {
-      const tex = textTex(n, c, '#23252a', 1.6 / h);
-      const side = new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 }), front = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
-      const b = new THREE.Mesh(new THREE.BoxGeometry(1.6, h, 1.3), [side, side, side, side, front, side]); b.position.set(x, STAGE_Y + h / 2, CER_PODIUM_Z); b.castShadow = b.receiveShadow = true; podium.add(b);
-    });
-    this.podium = podium;
+    // the star of the day's pedestal, under the stage until the end
+    const [pw, ph, pd] = PEDESTAL;
+    const side = new THREE.MeshStandardMaterial({ color: '#f2c94c', emissive: '#b97d00', emissiveIntensity: 0.25, roughness: 0.5 });
+    const front = new THREE.MeshStandardMaterial({ map: textTex('★', '#f2c94c', '#23252a', pw / ph), roughness: 0.5 });
+    const pedestal = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pd), [side, side, side, side, front, side]);
+    pedestal.position.set(0, STAGE_Y - ph, CER_STAR_Z); pedestal.castShadow = pedestal.receiveShadow = true; pedestal.visible = false; scene.add(pedestal);
+    this.pedestal = pedestal;
+    const blobTex = canvasTex(128, 128, (g, w, h) => { const r = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2); r.addColorStop(0, 'rgba(40,30,10,0.75)'); r.addColorStop(1, 'rgba(40,30,10,0)'); g.fillStyle = r; g.fillRect(0, 0, w, h); });
+    const blob = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.55), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }));
+    blob.rotation.x = -Math.PI / 2; blob.position.set(0, ph / 2 + 0.004, STAR_FWD); pedestal.add(blob);
+    this.blob = blob;
     // the flying star and confetti
     const star = new THREE.Mesh(starGeometry(0.42, 0.19, 0.14), gold); star.visible = false; scene.add(star);
     this.star = star;
@@ -124,15 +136,16 @@ export class CeremonyScene {
   /** x of a person's figure */
   figX(id: string): number { return this.figs[id]?.g.position.x ?? 0; }
 
-  private setTally(id: string) {
+  private setTally(id: string, crown = false) {
     const f = this.figs[id]; if (!f) return;
     if (f.tally) { f.g.remove(f.tally); f.tally.material.map?.dispose(); f.tally.material.dispose(); }
-    const t = pillSprite('★ ' + (this.stars[id] || 0), '#f2c94c', '#23252a', 0.24); t.position.set(0, 2.36, 0); f.g.add(t); f.tally = t;
+    const t = pillSprite('★ ' + (this.stars[id] || 0) + (crown ? '  STAR OF THE DAY' : ''), '#f2c94c', '#23252a', 0.24); t.position.set(0, 2.36, 0); f.g.add(t); f.tally = t;
   }
 
-  /** Everyone back in line with no stars, the podium down, the camera at the start (resetCeremony). */
+  /** Everyone back in line with no stars, the pedestal down, the camera at the start (resetCeremony). */
   reset(camera: THREE.PerspectiveCamera): void {
-    this.stars = {}; this.cheer = {}; this.moves = []; this.sweep = false; this.spotGoal = 0; this.podium.visible = false; this.star.visible = false; this.starFly = null; this.confT = -1; this.podiumT = 0;
+    this.stars = {}; this.cheer = {}; this.moves = []; this.sweep = false; this.spotGoal = 0; this.star.visible = false; this.starFly = null; this.confT = -1;
+    this.pedestal.visible = false; this.pedestal.position.y = STAGE_Y - PEDESTAL[1]; this.pedestalT = 0; this.starId = null;
     this.cs.forEach((c) => c.p.set(0, -50, 0));
     this.M.people.forEach(({ id }, i) => { const f = this.figs[id]; f.g.position.set(this.lineX(i), STAGE_Y, CER_LINE_Z); f.y0 = STAGE_Y; f.g.rotation.set(0, 0, 0); this.setTally(id); });
     this.camGoal.set(0, 2.7, 9.6); this.lookGoal.set(0, 1.3, 0);
@@ -161,20 +174,30 @@ export class CeremonyScene {
     this.cheer[id] = performance.now() + 2600; this.confetti(this.figX(id));
   }
 
-  /** The final ranking: the wide shot, the podium starts to rise. */
-  podiumUp(): void {
-    this.camGoal.set(0, 3.0, 10.2); this.lookGoal.set(0, 1.6, 0);
-    this.podium.visible = true; this.podium.position.y = -2.2; this.podiumT = performance.now();
+  /** The star of the day steps out of the line to the front of the stage, in the middle; the others clap. */
+  stepOut(id: string): void {
+    const f = this.figs[id]; if (!f) return;
+    this.starId = id; this.sweep = false; this.spotGoal = 0;
+    const t0 = performance.now();
+    this.moves.push({ f, from: f.g.position.clone(), to: new THREE.Vector3(0, STAGE_Y, CER_STAR_Z + STAR_FWD), t0, dur: RULES.cerJumpMs });
+    // the others make room: they step apart to both sides, so nobody stands behind the pedestal and the star of the day
+    //. More of them go left, where the award card doesn't cover the stage.
+    const rest = this.M.people.map((p) => p.id).filter((k) => k !== id && this.figs[k]), left = Math.ceil(rest.length / 2);
+    rest.forEach((k, i) => {
+      const x = i < left ? -(GAP_X + (left - 1 - i) * SIDE_STEP_X) : GAP_X + (i - left) * SIDE_STEP_X, g = this.figs[k].g;
+      this.moves.push({ f: this.figs[k], from: g.position.clone(), to: new THREE.Vector3(x, STAGE_Y, CER_LINE_Z), t0, dur: RULES.cerJumpMs });
+    });
+    this.cheer[`clap:${id}`] = performance.now() + RULES.cerJumpMs;   // not a figure's id: only makes the others clap meanwhile
+    this.camGoal.set(0, 2.9, 10.4); this.lookGoal.set(0, 1.5, 1.2);
   }
 
-  /** A person takes their place: onto a step (1 to 3), or beside the podium (4 and below). */
-  toPlace(id: string, place: number): void {
+  /** The pedestal rises under the star of the day and lifts them up: they jump and cheer, confetti, the tally says so. */
+  crown(id: string): void {
     const f = this.figs[id]; if (!f) return;
-    const st = this.steps[place];
-    const to = place > 3 ? new THREE.Vector3(-3.9 - (place - 4) * 0.9, STAGE_Y, CER_LINE_Z + 1.2) : new THREE.Vector3(st[0], STAGE_Y + st[1], CER_PODIUM_Z);
-    this.moves.push({ f, from: f.g.position.clone(), to, t0: performance.now(), dur: RULES.cerJumpMs }); f.y0 = to.y;
-    this.spotGoal = to.x;
-    if (place === 1) { this.confetti(0); this.cheer[id] = performance.now() + 60000; }
+    this.pedestal.visible = true; this.pedestalT = performance.now();
+    f.y0 = STAGE_Y + PEDESTAL[1];
+    this.cheer[id] = performance.now() + 60000; this.confetti(0); this.setTally(id, true);
+    this.camGoal.set(0, 2.6, 10.4); this.lookGoal.set(0, 1.75, 1.6);
   }
 
   private confetti(x: number) {
@@ -182,39 +205,41 @@ export class CeremonyScene {
     this.cs.forEach((c) => { c.p.set(x + (Math.random() - 0.5) * 3, 6 + Math.random() * 3, 0.6 + (Math.random() - 0.5) * 3); c.v.set((Math.random() - 0.5) * 1.2, -0.6 - Math.random() * 1.2, (Math.random() - 0.5) * 0.8); });
   }
 
-  /** One frame: spotlight, bulbs, figures, podium, star, confetti and the camera (ceremonyFrame). */
+  /** One frame: spotlight, bulbs, figures, pedestal, star, confetti and the camera (ceremonyFrame). */
   frame(now: number, dt: number, camera: THREE.PerspectiveCamera, fitK: (base: number) => number): void {
     const still = reduceMotion();
     // spotlight
     this.spotX = this.sweep ? Math.sin(now / 240) * 2.9 : lerp(this.spotX, this.spotGoal, 0.12);
-    this.spotZ = lerp(this.spotZ, this.podium.visible ? CER_PODIUM_Z : CER_LINE_Z, 0.08);
+    this.spotZ = lerp(this.spotZ, this.starId ? CER_STAR_Z : CER_LINE_Z, 0.08);
     this.spot.target.position.set(this.spotX, 0.5, this.spotZ); this.spot.position.set(this.spotX * 0.3, 10, 4.5);
     this.bulbs.forEach((b, i) => { b.material.emissiveIntensity = 0.6 + 0.9 * (0.5 + 0.5 * Math.sin(now / 160 + i * 0.9)); });
-    // figures: idle, cheering winner, clapping others, moving to the podium
+    // the pedestal rising out of the stage: eased with a slight overshoot (before the figures: the star rides on it)
+    if (this.pedestal.visible) {
+      const k = Math.min(1, (now - this.pedestalT) / RULES.cerPedestalRiseMs), c = 1.4;
+      const up = still ? 1 : 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2);
+      this.pedestal.position.y = STAGE_Y - PEDESTAL[1] / 2 + PEDESTAL[1] * up;
+    }
+    // figures: idle, cheering winner, clapping others, the star of the day stepping out and standing on the pedestal
     const anyCheer = Object.values(this.cheer).some((t) => now < t);
+    const pedTop = this.pedestal.position.y + PEDESTAL[1] / 2;
     Object.entries(this.figs).forEach(([id, f], i) => {
       const cheering = this.cheer[id] && now < this.cheer[id];
-      let y = f.y0;
-      if (cheering && !still) { y += Math.abs(Math.sin(now / 170)) * 0.45; f.armL.rotation.z = -2.7; f.armR.rotation.z = 2.7; f.g.rotation.y = Math.sin(now / 300) * 0.3; }
+      let y = id === this.starId && this.pedestalT ? Math.max(STAGE_Y, pedTop) : f.y0;
+      // the star of the day jumps and lands back on the pedestal, resting between jumps; the others' quick hops as before
+      const hop = id === this.starId ? Math.max(0, Math.sin(now / 160)) * HOP : Math.abs(Math.sin(now / 170)) * 0.45;
+      if (id === this.starId) { const s = 1 - 0.45 * (cheering && !still ? hop / HOP : 0); this.blob.scale.set(s, s, 1); this.blob.material.opacity = s; }
+      if (cheering && !still) { y += hop; f.armL.rotation.z = -2.7; f.armR.rotation.z = 2.7; f.g.rotation.y = Math.sin(now / 300) * 0.3; }
       else if (anyCheer && !still) { f.armL.rotation.z = -0.5 - 0.35 * Math.abs(Math.sin(now / 90 + i)); f.armR.rotation.z = 0.5 + 0.35 * Math.abs(Math.sin(now / 90 + i)); f.armL.rotation.x = f.armR.rotation.x = -0.9; f.g.rotation.y = 0; }
       else { f.armL.rotation.z = -0.12; f.armR.rotation.z = 0.12; f.armL.rotation.x = f.armR.rotation.x = 0; f.g.rotation.y = Math.sin(now / 900 + i) * 0.08; y += Math.sin(now / 500 + i) * 0.01; }
       const mv = this.moves.find((m) => m.f === f);
       if (mv) {
-        // onto a step, the height leads so the figure is up before it crosses the step's edge; on the floor (4th place
-        // and below), stepping forward out of the line leads, so nobody walks through the others. Plus a hop.
-        const k = Math.min(1, (now - mv.t0) / mv.dur), e = ease(k), up = ease(Math.min(1, k * 1.8));
-        const climb = mv.to.y > mv.from.y + 0.05;
-        f.g.position.x = lerp(mv.from.x, mv.to.x, e); f.g.position.z = lerp(mv.from.z, mv.to.z, climb ? e : up);
-        f.g.position.y = lerp(mv.from.y, mv.to.y, up) + Math.sin(Math.PI * k) * 0.35;
+        // stepping forward out of the line leads, then across to the middle, so nobody walks through the others. Plus a hop.
+        const k = Math.min(1, (now - mv.t0) / mv.dur), e = ease(k), fwd = ease(Math.min(1, k * 1.8));
+        f.g.position.x = lerp(mv.from.x, mv.to.x, e); f.g.position.z = lerp(mv.from.z, mv.to.z, fwd);
+        f.g.position.y = lerp(mv.from.y, mv.to.y, fwd) + Math.sin(Math.PI * k) * 0.35;
         if (k >= 1) { f.g.position.copy(mv.to); this.moves.splice(this.moves.indexOf(mv), 1); }
       } else f.g.position.y = y;
     });
-    // podium rising: eased with a slight overshoot
-    if (this.podium.visible && this.podiumT) {
-      const k = Math.min(1, (now - this.podiumT) / RULES.cerPodiumRiseMs), c = 1.4;
-      this.podium.position.y = -2.2 * (1 - (1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2)));
-      if (k >= 1) { this.podium.position.y = 0; this.podiumT = 0; }
-    }
     // the star flies in and lands above the winner, then shrinks into the tally
     if (this.starFly) {
       const s = this.starFly, k = (now - s.t0) / 1100, st = this.star;

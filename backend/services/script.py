@@ -246,12 +246,12 @@ def review_page(day, results, d):
                 f'<div class="stop">' + (f'<img loading="lazy" src="../../{e(files[x["photo"]])}" alt="">' if x.get("photo") else "") +
                 f'<div><small>{e(x["name"])} · {e(names[x["winner"]])} · {e(x["facts"])}</small><p class="intro">{e(x["tease"])}</p>'
                 f'<p><b>{e(names[x["winner"]])}.</b> {e(x["why"])}</p><p>{e(x["line"])}</p></div></div>' for x in aw["awards"])
-            pod = "".join(f"<li>{e(names[q['person']])} ({q['stars']} star{'s' if q['stars'] != 1 else ''}): {e(q['line'])}</li>" for q in aw["ranking"])
-            stars = ", ".join(f"{names[q['person']]} {q['stars']}" for q in aw["ranking"])
+            stars = ", ".join(f"{names[k]} {v}" for k, v in aw["stars"].items())
+            star = names[aw["star"]] if aw.get("star") else "nobody"
             aprobs = " · ".join(e(x) for x in aw["problems"]) or "none"
-            cer = (f'<h3>Award ceremony</h3><p class="meta">{aw["n"]} of {len(aw["eligible"])} eligible awards · '
-                   f'{aw["meta"]["seconds"]} s · ${aw["meta"]["cost"]:.3f} · stars: {e(stars)} · checks: {aprobs}</p>'
-                   f'<p class="intro">{e(ad["intro"])}</p>{cards}<h4>Podium (ranked by code: stars, then photos taken)</h4><ol>{pod}</ol><p class="intro">{e(ad["outro"])}</p>'
+            cer = (f'<h3>Award ceremony</h3><p class="meta">{aw["n"]} of {len(aw["eligible"])} eligible awards, chosen by code · '
+                   f'{aw["meta"]["seconds"]} s · ${aw["meta"]["cost"]:.3f} · stars: {e(stars)} · star of the day: {e(star)} · checks: {aprobs}</p>'
+                   f'<p class="intro">{e(ad["intro"])}</p>{cards}<p class="intro">{e(ad["outro"])}</p>'
                    f'<details><summary>Eligible awards</summary><ul>' +
                    "".join(f"<li>{e(x['name'])}: {e(names[x['winner']])}, {e(x['why'])}</li>" for x in aw["eligible"]) + "</ul></details>")
         panes.append(f'''<section data-k="{key}"><h2>{e(s["title"])}</h2>
