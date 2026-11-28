@@ -1,0 +1,235 @@
+"""Run the photo pipeline on one day folder and write every step's result to <day>/out/.
+
+    .venv/bin/python pipeline/run_day.py testdata/berlin-day            # all steps, cached
+    .venv/bin/python pipeline/run_day.py testdata/berlin-day --redo venue   # rerun from a step: describe, venue
+
+Steps: 0 places (EXIF) and their name candidates (OpenStreetMap), 1 sort out (blur, bursts), 2 faces, 3 describe (Gemini Flash per photo),
+4 venue (Gemini Neon per place, with where each person was in each photo).
+"""
+import argparse
+import collections
+import concurrent.futures
+import re
+import datetime as dt
+import json
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import photos as P          # noqa: E402
+import sortout as S         # noqa: E402
+from faces import FaceMatcher   # noqa: E402
+from describe import describe   # noqa: E402
+from venue import venue_call    # noqa: E402
+from catalog import BUILT       # noqa: E402
+from placenames import name_places   # noqa: E402
+from route import plan_day       # noqa: E402
+import markers                  # noqa: E402
+
+
+def jdump(path, obj):
+    path.write_text(json.dumps(obj, indent=1, ensure_ascii=False, default=lambda o: o.isoformat() if isinstance(o, dt.datetime) else str(o)))
+
+
+def in_photo(ctx, photo_id, pid):
+    """How a person is in a photo: 'in photo' (face match or the per-photo call names them), 'photographer', or None."""
+    d = ctx["desc"].get(photo_id) or {}
+    if any(f.get("person") == pid for f in ctx["faces"].get(photo_id, [])) or \
+       any(q["name"] == ctx["people"][pid] for q in d.get("people", [])):
+        return "in photo"
+    if ctx["photos"][photo_id]["uploader"] == pid:
+        return "photographer"
+    return None
+
+
+def layout_people(v, place, ctx):
+    """The group's figures for one place, from the venue call's composed scene: one position per person.
+    Each position must be backed by a photo that shows the person here or that they took (based_on); photos that
+    don't are dropped, and a person with none left is dropped too. Returns (people, notes)."""
+    by_name = {n: k for k, n in ctx["people"].items()}
+    props = {q.get("id") for q in v["props"] if q.get("id")}
+    here = [i for i, p in ctx["photos"].items() if p["place"] == place]
+    was_here = {pid for pid in ctx["people"] for i in here if in_photo(ctx, i, pid)}
+    notes, people = [], []
+
+    def vote(pid, part):
+        name = ctx["people"][pid]
+        local = [q.get(part) for i in here for q in (ctx["desc"].get(i) or {}).get("people", []) if q["name"] == name and q.get(part)]
+        day = [q.get(part) for d in ctx["desc"].values() for q in (d or {}).get("people", []) if q["name"] == name and q.get(part)]
+        votes = collections.Counter(local or day)
+        return votes.most_common(1)[0][0] if votes else None
+
+    for e in v.get("scene", []):
+        pid = by_name.get(e["name"])
+        if not pid or any(pp["id"] == pid for pp in people):
+            continue
+        ok = [i for i in e.get("based_on", []) if i in ctx["photos"] and ctx["photos"][i]["place"] == place and in_photo(ctx, i, pid)]
+        bad = sorted(set(e.get("based_on", [])) - set(ok))
+        if bad:
+            notes.append(f"{e['name']}: based_on photos that don't show them here: {bad}")
+        if not ok:
+            notes.append(f"{e['name']}: dropped, no photo shows them here")
+            continue
+        acts = [q for i in ok for q in (ctx["desc"].get(i) or {}).get("people", []) if q["name"] == e["name"]]
+        doing = e.get("doing", "")
+        eating = any(q.get("eating") for q in acts) or bool(re.search(r"\beat|croissant|pretzel|hot dog|sandwich|snack", doing, re.I))
+        drinking = any(q.get("drinking") for q in acts) or bool(re.search(r"drink|coffee|beer|wine|glass", doing, re.I))
+        seated = e["pose"] != "standing"
+        f = {"id": pid, "name": e["name"], "shirt": vote(pid, "shirt"), "legs": vote(pid, "legs"),
+             "at": [round(x, 2) for x in e["at"]], "pose": e["pose"], "rot": round(e.get("facing") or 0),
+             "doing": e.get("doing", ""), "based_on": ok}
+        if e.get("prop") in props:
+            f["prop"] = e["prop"]
+        if eating:
+            f["holding"] = "snack"
+        elif drinking:
+            f["holding"] = "drink"
+        if seated and eating:
+            f["arms"] = "eat"
+        elif not seated and re.search(r"speak|present|pitch|microphone", f["doing"], re.I):
+            f["arms"] = "present"
+        elif not seated and re.search(r"talk|chat|laugh", f["doing"], re.I):
+            f["arms"] = "chat"
+        people.append(f)
+    missing = sorted(ctx["people"][pid] for pid in was_here - {pp["id"] for pp in people})
+    if missing:
+        notes.append(f"was here but not in the scene: {missing}")
+    return people, notes
+
+
+def to_layout(v, place, ctx=None):
+    """Venue JSON -> layout for the scene kit (unbuildable types are skipped there)."""
+    props = []
+    ids = {p.get("id") for p in v["props"] if p.get("id")}
+    for p in v["props"]:
+        if (p.get("confidence") or 1) < 0.4 or (p.get("on") and p["on"] not in ids):
+            continue
+        q = {k: val for k, val in p.items() if k not in ("seen_in", "note", "confidence")}
+        if q["type"] in ("plant", "sideTable") and q.get("size"):
+            q["size"] = q["size"][0]
+        if q["type"] == "table" and q.get("shape") == "round" and q.get("size"):
+            q["size"] = q["size"][0]
+        props.append(q)
+    by_id = {q["id"]: q for q in props if q.get("id")}
+    depth = lambda q, s=(): 0 if not q.get("on") or q["on"] in s or q["on"] not in by_id else 1 + depth(by_id[q["on"]], s + (q["on"],))
+    props.sort(key=depth)
+    people, notes = layout_people(v, place, ctx) if ctx else ([], [])
+    pn = v.get("place_name") or {}
+    return {"name": pn.get("label"), "venue": v["venue"], "plinth": v["plinth"], "edges": v.get("edges", []), "zones": v.get("zones", []), "props": props,
+            "photos": [{"at": at, "h": 2.2} for at in markers.nudge([ph["camera_at"] for ph in v["photos"] if ph.get("camera_at")],
+                                                                   [f["at"] for f in people], v["plinth"]["size"])],
+            "people": people,
+            "_meta": {"place": place, "unbuilt_types": sorted({q["type"] for q in props} - BUILT), "people_notes": notes}}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("day")
+    ap.add_argument("--redo", choices=["describe", "venue"], help="ignore cached results from this step on")
+    a = ap.parse_args()
+    day = pathlib.Path(a.day); out = day / "out"; (out / "describe").mkdir(parents=True, exist_ok=True)
+    report = {"cost": 0.0, "seconds": {}}
+
+    # 0 + 1: EXIF, places, sort out (cheap, always rerun)
+    photos = P.load_day(day)
+    places = P.group_places(photos)
+    osm = name_places(places, out / "places-osm.json")
+    for pl in places:
+        c = osm.get(pl["id"], {}).get("candidates", [])
+        print(f"{pl['id']}: {len(c)} name candidates from OSM: {[x['name'] for x in c[:4]]}, area {osm.get(pl['id'], {}).get('area')}")
+    for g in plan_day(places, out / "route.json", photos=photos):   # 0c: free OSM and timetable lookups, cached
+        print(f"{g['from']} -> {g['to']}: {g['m']} m along the streets ({g['how']})")
+    bursts = S.sort_out(photos, day)
+    pid = {p["file"]: f"p{i + 1:02d}" for i, p in enumerate(photos)}
+    for p in photos:
+        p["id"] = pid[p["file"]]
+    print(f"{len(photos)} photos, {len(places)} places ({sum(1 for p in photos if p.get('on_the_way'))} photos on the way), {len(bursts)} bursts, "
+          f"{sum(p['blurry'] for p in photos)} blurry, {sum(p['analyze'] for p in photos)} go to the AI steps")
+
+    # 2: faces
+    # people: <day>/people.json ({id: {name, pronouns}}) if present, else the photo folder names
+    pf = day / "people.json"
+    profiles = json.loads(pf.read_text()) if pf.exists() else {}
+    people = {d.name: profiles.get(d.name, {}).get("name") or d.name.capitalize() for d in (day / "photos").iterdir() if d.is_dir()}
+    pronouns = {k: profiles[k]["pronouns"] for k in people if profiles.get(k, {}).get("pronouns")}
+    colors = {k: profiles[k]["color"] for k in people if profiles.get(k, {}).get("color")}   # people palette names
+    fm = FaceMatcher()
+    for k in people:
+        fm.enroll(k, day / "selfies" / f"{k}.jpg")
+    faces = {p["id"]: fm.match(day / p["file"]) for p in photos}
+    print("faces matched:", sum(1 for rows in faces.values() for r in rows if r.get("person")))
+
+    # 3: describe (Flash, cached per photo)
+    todo = [p for p in photos if p["analyze"] and (a.redo == "describe" or not (out / "describe" / f"{p['id']}.json").exists())]
+    def run_describe(p):
+        data, meta = describe(day, p, faces[p["id"]], people)
+        jdump(out / "describe" / f"{p['id']}.json", {"data": data, "meta": meta})
+        return p["id"], meta
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+        for f in concurrent.futures.as_completed([ex.submit(run_describe, p) for p in todo]):
+            try:
+                i, meta = f.result(); report["cost"] += meta["cost"]
+            except Exception as e:
+                print("describe FAILED:", str(e)[:300])
+    desc = {p["id"]: json.loads((out / "describe" / f"{p['id']}.json").read_text())
+            for p in photos if (out / "describe" / f"{p['id']}.json").exists()}
+    print(f"described {len(todo)} photos now, {len(desc)} in total; Flash cost this run ${report['cost']:.3f}")
+
+    # 4: venue per site (Neon, cached per site). A place the group came back to later shares its site with the first
+    # visit: one venue call with the photos of all visits, so the 3D scene is reused. Each visit still gets its own
+    # layout file, with the group placed from that visit's photos only (layout_people).
+    ctx = {"people": people, "faces": faces, "photos": {p["id"]: p for p in photos},
+           "desc": {k: v["data"] for k, v in desc.items()}}
+    visits = {s: [pl["id"] for pl in places if pl["site"] == s] for s in dict.fromkeys(pl["site"] for pl in places)}
+    def run_venue(site):
+        pl = next(q for q in places if q["id"] == site)
+        f = out / f"venue-{site}.json"
+        cached = f.exists() and a.redo not in ("describe", "venue")
+        if cached:
+            data, meta = (lambda c: (c["data"], c["meta"]))(json.loads(f.read_text()))   # cheap: no API call
+        else:
+            items = [(p, desc[p["id"]]["data"]) for p in photos if p["place"] in visits[site] and p["id"] in desc]
+            data, meta = venue_call(day, pl, items, pid, faces, people, osm.get(site))
+            jdump(f, {"data": data, "meta": meta})
+        for v in visits[site]:
+            jdump(out / f"layout-{v}.json", to_layout(data, v, ctx))
+        return site, meta, cached
+    with concurrent.futures.ThreadPoolExecutor(len(visits)) as ex:
+        for f in concurrent.futures.as_completed([ex.submit(run_venue, s) for s in visits]):
+            try:
+                i, meta, cached = f.result()
+                if not cached:
+                    report["cost"] += meta["cost"]
+                print(f"venue {i}" + (f" (also {', '.join(visits[i][1:])})" if len(visits[i]) > 1 else "")
+                      + (": cached, no call" if cached else f": {meta['seconds']} s, ${meta['cost']:.3f}, images {meta.get('images')}"))
+                for v in visits[i]:
+                    for n in json.loads((out / f"layout-{v}.json").read_text())["_meta"]["people_notes"]:
+                        print(f"  people {v}: {n}")
+            except Exception as e:
+                print("venue FAILED:", str(e)[:300])
+
+    def place_name(i):
+        """The name the venue call confirmed among the OSM candidates, the narrator's label, and the lookup itself."""
+        site = next(pl["site"] for pl in places if pl["id"] == i)
+        f = out / f"venue-{site}.json"
+        pn = json.loads(f.read_text())["data"].get("place_name", {}) if f.exists() else {}
+        o = osm.get(site, {})
+        return {"name": pn.get("pick") if pn.get("pick") not in (None, "none") else None,
+                "label": pn.get("label"), "name_check": pn.get("why"), "area": o.get("area"), "street": o.get("street"),
+                "osm_candidates": o.get("candidates", [])}
+
+    # everything the later steps (script, awards, app) need, in one file
+    jdump(out / "day.json", {
+        "people": people,
+        "pronouns": pronouns,
+        "colors": colors,
+        "places": [{**pl, **place_name(pl["id"])} for pl in places],
+        "photos": [{**{k: p.get(k) for k in ("id", "file", "uploader", "time", "gps", "place", "on_the_way", "place_by", "sharpness",
+                                              "blurry", "burst", "burst_best", "analyze")},
+                    "faces": faces[p["id"]], "description": desc.get(p["id"], {}).get("data")} for p in photos],
+    })
+    print("wrote", out / "day.json")
+
+
+if __name__ == "__main__":
+    main()
