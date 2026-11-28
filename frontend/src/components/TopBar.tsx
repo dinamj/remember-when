@@ -1,30 +1,6 @@
 import { Link, useLocation } from 'react-router-dom'
 import AccountMenu from './AccountMenu.tsx'
 
-const STEPS = [
-  { key: 'create', label: 'Create' },
-  { key: 'photos', label: 'Photos' },
-  { key: 'build', label: 'Build' },
-  { key: 'watch', label: 'Watch' },
-] as const
-
-type StepKey = (typeof STEPS)[number]['key']
-
-/** Where each step lives inside a day. */
-const STEP_PATH: Record<StepKey, string> = { create: '', photos: '', build: '/build', watch: '/play' }
-
-/** Which step crumb a path belongs to (null for pages outside the flow). */
-function stepFor(pathname: string): StepKey | null {
-  if (pathname === '/') return 'create'
-  const m = pathname.match(/^\/d\/[^/]+(\/[^/]*)?\/?$/)
-  if (!m) return null
-  const sub = m[1] ?? ''
-  if (sub === '' || sub === '/' || sub === '/join') return 'photos'
-  if (sub === '/build') return 'build'
-  if (sub === '/play') return 'watch'
-  return null
-}
-
 /** The app's mark: the lake diorama with the houses, Mia and Ben (also on the landing page). */
 export function BrandMark({ size = 40 }: { size?: number }) {
   return <img className="brandmark" src="/remember-when.svg" width={size} height={size} alt="" />
@@ -41,11 +17,14 @@ export function Wordmark() {
   )
 }
 
+const ICON = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const
+
+/** The top bar: the logo and name on the left; Create and Your days as a pair and the account on the
+ *  right. No steps: each page's main button leads to the next step. On phones Create and Your days are icons only. */
 export default function TopBar() {
   const { pathname } = useLocation()
-  const current = stepFor(pathname)
-  const currentIndex = STEPS.findIndex((s) => s.key === current)
-  const dayId = pathname.match(/^\/d\/([^/]+)/)?.[1] ?? null
+  const onCreate = pathname === '/'
+  const onDays = pathname === '/days'
 
   return (
     <header className="topbar">
@@ -53,40 +32,25 @@ export default function TopBar() {
         <BrandMark />
         <Wordmark />
       </Link>
-      <nav className="crumbs" aria-label="Steps">
-        {STEPS.map((s, i) => {
-          const cls = currentIndex >= 0 && i < currentIndex ? 'crumb done' : 'crumb'
-          const step = i === currentIndex ? 'step' : undefined
-          // Inside a day the steps are links: from the player back to the Room (people, photos, build)
-          const to = s.key === 'create' ? '/' : dayId ? `/d/${dayId}${STEP_PATH[s.key]}` : null
-          return to && i !== currentIndex ? (
-            <Link key={s.key} className={cls} to={to}>
-              {i + 1} {s.label}
-            </Link>
-          ) : (
-            <span key={s.key} className={cls} aria-current={step}>
-              {i + 1} {s.label}
-            </span>
-          )
-        })}
-      </nav>
-      {dayId && current !== 'photos' && (
-        // phones hide the steps: one link back to the day's Room instead
-        <Link className="dayback" to={`/d/${dayId}`}>
-          ← Day
-        </Link>
-      )}
       <span className="spacer" />
-      {/* "Your days": the library of the login's days, its own page; on phones the icon only */}
-      <Link className={`yourdays${pathname === '/days' ? ' on' : ''}`} to="/days" aria-label="Your days" aria-current={pathname === '/days' ? 'page' : undefined}>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="3.5" y="3.5" width="7" height="7" rx="2" />
-          <rect x="13.5" y="3.5" width="7" height="7" rx="2" />
-          <rect x="3.5" y="13.5" width="7" height="7" rx="2" />
-          <rect x="13.5" y="13.5" width="7" height="7" rx="2" />
-        </svg>
-        <span className="yourdays-label">Your days</span>
-      </Link>
+      <nav className="topnav" aria-label="Main">
+        <Link className={`yourdays${onCreate ? ' on' : ''}`} to="/" aria-label="Create" aria-current={onCreate ? 'page' : undefined}>
+          <svg {...ICON}>
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          <span className="yourdays-label">Create</span>
+        </Link>
+        {/* "Your days": the library of the login's days, its own page */}
+        <Link className={`yourdays${onDays ? ' on' : ''}`} to="/days" aria-label="Your days" aria-current={onDays ? 'page' : undefined}>
+          <svg {...ICON}>
+            <rect x="3.5" y="3.5" width="7" height="7" rx="2" />
+            <rect x="13.5" y="3.5" width="7" height="7" rx="2" />
+            <rect x="3.5" y="13.5" width="7" height="7" rx="2" />
+            <rect x="13.5" y="13.5" width="7" height="7" rx="2" />
+          </svg>
+          <span className="yourdays-label">Your days</span>
+        </Link>
+      </nav>
       <AccountMenu />
     </header>
   )

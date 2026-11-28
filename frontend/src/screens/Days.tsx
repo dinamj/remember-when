@@ -63,6 +63,7 @@ export default function Days() {
         </div>
         {!!days?.length && (
           <Link className="btn" to="/">
+            <PlusIcon />
             New day
           </Link>
         )}
@@ -77,6 +78,7 @@ export default function Days() {
           <p className="muted">Start one, invite your friends, and the day you spent together turns into an episode.</p>
           <div>
             <Link className="btn primary" to="/">
+              <PlusIcon />
               Create a day
             </Link>
           </div>
@@ -89,6 +91,15 @@ export default function Days() {
         </ul>
       )}
     </div>
+  )
+}
+
+/** The create buttons' plus, in the top bar's icon style (a 24-grid stroke in currentColor). */
+function PlusIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
   )
 }
 

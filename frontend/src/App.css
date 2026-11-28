@@ -22,7 +22,8 @@
 .acct-card p { margin: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .acct-card .acct-notice { background: var(--accent-soft); color: var(--accent-deep); border-radius: 10px; padding: 8px 10px; font-size: 13px; }
 
-/* "Your days": the top bar's entry, quiet next to the account avatar */
+/* "Create" and "Your days": the top bar's pair, the same quiet pill, next to the account avatar */
+.topnav { display: flex; align-items: center; gap: 8px; }
 .yourdays { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px 0 10px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--accent-deep); font-size: 13px; font-weight: 600; text-decoration: none; transition: background-color 0.15s ease, border-color 0.15s ease; }
 .yourdays:hover { background: var(--accent-soft); border-color: var(--accent-line); }
 .yourdays:focus-visible { outline: none; box-shadow: var(--ring); }
