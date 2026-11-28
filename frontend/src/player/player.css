@@ -1,6 +1,5 @@
 /* The player: stage, HUD, subtitle, photo panel, timeline,
-   toast, and their tablet and phone rules. Left out: the award card and the
-   share overlay (step 6). .endcard is new: it stands in for the ceremony until step 6. */
+   the award card, the share overlay, toast, and their tablet and phone rules. */
 .player { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) auto; gap: 14px; padding: 14px max(14px, env(safe-area-inset-right, 0px)) 14px max(14px, env(safe-area-inset-left, 0px)); overflow: hidden; }
 .player-msg { height: 100%; display: grid; place-items: center; padding: 40px 24px; text-align: center; }
 .stage { position: relative; border-radius: 24px; overflow: hidden; background: #efe8dc; min-height: 0; }
@@ -29,10 +28,18 @@
 .maponly { position: absolute; right: 16px; bottom: 18px; font-size: 11px; color: var(--muted); background: rgba(255,255,255,0.8); border-radius: 999px; padding: 4px 8px; }
 .maponly[hidden] { display: none; }
 .tip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; font-size: 12px; font-weight: 600; border-radius: 8px; padding: 5px 8px; transform: translate(-50%, -140%); white-space: nowrap; }
-/* stands in for the award ceremony until step 6 */
-.endcard { position: absolute; top: 76px; right: 16px; width: min(330px, calc(100% - 32px)); background: rgba(35,33,58,0.92); color: #f6f3ee; border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
-.endcard .awkind { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #f2c94c; }
-.endcard p { margin: 0; font-size: 14px; line-height: 1.5; color: #dcd7ee; }
+/* the award ceremony's card */
+.awcard { position: absolute; top: 76px; right: 16px; width: min(330px, calc(100% - 32px)); background: rgba(35,33,58,0.92); color: #f6f3ee; border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+.awcard .awtop { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.awcard .awtop .linkbtn { color: #c9bcf7; padding: 4px; }
+.awkind { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #f2c94c; }
+.awcard h3 { font-size: 34px; line-height: 1; }
+.awcard .why { font-size: 14px; line-height: 1.5; color: #dcd7ee; }
+.awcard img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; display: block; }
+.awcard .rank { display: grid; grid-template-columns: 28px 12px 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.1); font-weight: 600; }
+.awcard .rank i { width: 12px; height: 12px; border-radius: 50%; }
+.awcard .rank .pl { font-family: var(--display); font-size: 18px; color: #f2c94c; }
+.awcard .rank .st { font-variant-numeric: tabular-nums; color: #f2c94c; }
 
 .photo-panel { width: 400px; display: flex; flex-direction: column; gap: 12px; padding: 18px; overflow: auto; }
 .photo-panel[hidden] { display: none; }
@@ -73,6 +80,15 @@
 .playhead::before { content: ""; position: absolute; left: -1.5px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--accent); }
 .playhead::after { content: ""; position: absolute; left: -7px; top: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.2); }
 
+/* the share overlay at the end */
+.overlay { position: fixed; inset: 0; z-index: 20; background: rgba(35,33,58,0.72); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 24px; }
+.share { width: min(620px, 100%); background: var(--surface); border-radius: 28px; padding: 30px; display: flex; flex-direction: column; gap: 16px; }
+.share h2 { font-size: 32px; }
+.poster { border-radius: 18px; overflow: hidden; aspect-ratio: 16 / 9; position: relative; background: #ddd; }
+.poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster .ttl { position: absolute; left: 18px; bottom: 16px; color: #fff; text-shadow: 0 2px 10px rgba(0,0,0,0.45); }
+.poster .ttl b { display: block; font-family: var(--display); font-size: 30px; }
+
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; border-radius: 12px; padding: 10px 14px; font-size: 14px; font-weight: 600; z-index: 30; }
 
 @media (max-width: 900px) {
@@ -108,7 +124,13 @@
   .ticks span:nth-child(even) { visibility: hidden; }
   .chapters { height: 40px; }
   .chap { font-size: 11px; padding: 0 6px; }
-  .endcard { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; padding: 12px 14px; gap: 8px; border-radius: 16px; }
-  .stage:has(.endcard) .subtitle { bottom: auto; top: 56px; }
+  .awcard { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 62%; overflow: auto; padding: 12px 14px; gap: 8px; border-radius: 16px; }
+  .awcard h3 { font-size: 24px; }
+  .awcard .why { font-size: 13px; }
+  .awcard img { aspect-ratio: 16 / 9; max-height: 110px; }
+  .stage:has(.awcard) .subtitle { bottom: auto; top: 56px; }
+  .share { padding: 20px; border-radius: 22px; }
+  .share h2 { font-size: 26px; }
+  .overlay { padding: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .fade { transition: none; } }

@@ -1,14 +1,42 @@
 // The player's state and the walkthrough: the playhead, play and pause, the narrator line, the open photo, and the
-// lean-back tour through the day (cold open, each place and its photos, the trips, the closing line).
-// with the same order, timings (PLAYER_RULES) and cancel tokens. It drives the three.js engine and publishes a
-// snapshot that the React components render (subscribe / getSnapshot, for useSyncExternalStore).
-//
-// The award ceremony is step 6: at the end of the walkthrough the controller calls onEpisodeEnd() and sets `ended`.
+// lean-back tour through the day (cold open, each place and its photos, the trips, the closing line), then the award
+// ceremony and the share screen.
+// click handlers of the player), with the same order, timings (PLAYER_RULES) and cancel tokens. It drives the three.js
+// engine and publishes a snapshot that the React components render (subscribe / getSnapshot, for useSyncExternalStore).
 import type { EpisodeModel, PPole } from './episode.ts';
 import { placeAt } from './episode.ts';
 import type { PlayerEngine } from './engine/PlayerEngine.ts';
+import { canRecord, EpisodeRecorder, slugify } from './recorder.ts';
 import { RULES, tripMs } from './rules.ts';
+import { sfxDrumroll, sfxFanfare } from './sfx.ts';
 import { clamp, ease, lerp, reduceMotion, sleep } from './util.ts';
+
+/** The card on the stage during the ceremony: one award, or the final ranking. */
+export interface AwardCard {
+  /** the small gold line on top: the award's name, or "Final ranking" */
+  kind: string;
+  /** the main button: "Next award", "Final ranking" or "See the episode" */
+  btn: string;
+  title: string;
+  color: string;
+  why: string;
+  /** an award's proof photo */
+  photo?: string;
+  alt?: string;
+  /** the final ranking, first place first */
+  rows?: { place: number; who: string; name: string; color: string; stars: number }[];
+}
+
+/** The share overlay at the end. */
+export interface ShareUi {
+  /** the poster: the last award's photo */
+  photo: string;
+  note: string;
+  /** the progress bar while a video is recorded (percent), or null */
+  bar: number | null;
+  /** recording: Save and Watch again are off */
+  busy: boolean;
+}
 
 export interface PlayerUi {
   /** the playhead, minutes of the day */
@@ -25,9 +53,13 @@ export interface PlayerUi {
   voice: boolean;
   hover: { text: string; x: number; y: number } | null;
   toast: { text: string; seq: number } | null;
-  /** the walkthrough reached the end (the ceremony, from step 6 on) */
-  ended: boolean;
+  /** the award ceremony is running (its beats; the stage can stay on after it) */
+  ceremony: boolean;
+  card: AwardCard | null;
+  share: ShareUi | null;
 }
+
+export const SHARE_NOTE = 'Everyone in this day gets the same episode.';
 
 export class PlayerController {
   readonly M: EpisodeModel;
@@ -37,13 +69,18 @@ export class PlayerController {
   private token = 0;
   private syncTimer = 0;
   private disposed = false;
-  private readonly onEpisodeEnd: () => void;
+  /** the ceremony's cancel token, and its "Next" button while it waits */
+  private cerTok = 0;
+  private cerNext: (() => void) | null = null;
+  /** how far the ceremony is (for the recording's progress): 0 at the start, one per award, one for the ranking */
+  private cerStep = 0;
+  private recorder: EpisodeRecorder | null = null;
+  private recTimer = 0;
 
-  constructor(model: EpisodeModel, opts: { onEpisodeEnd?: () => void } = {}) {
+  constructor(model: EpisodeModel) {
     this.M = model;
-    this.onEpisodeEnd = opts.onEpisodeEnd ?? (() => {});
     this.ui = { t: model.DAY.start, playing: false, view: 'map', active: 'map', photo: null, subtitle: { who: 'Narrator', text: '', seq: 0 },
-      fade: false, voice: false, hover: null, toast: null, ended: false };
+      fade: false, voice: false, hover: null, toast: null, ceremony: false, card: null, share: null };
   }
 
   /* ------------------------------------------------------------ store */
@@ -64,7 +101,10 @@ export class PlayerController {
   }
 
   dispose(): void {
-    this.token++;
+    this.token++; this.cerTok++;
+    if (this.cerNext) this.cerNext();
+    clearInterval(this.recTimer);
+    this.recorder?.cancel(); this.recorder = null;
     clearTimeout(this.syncTimer);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     this.disposed = true;
@@ -117,6 +157,7 @@ export class PlayerController {
   }
 
   showMap(instant?: boolean): Promise<void> {
+    if (this.ui.ceremony) this.closeCeremony(true);
     this.set({ view: 'map' }); this.closePhoto();
     if (instant) { this.E.mapInstant(); this.set({ active: 'map' }); return Promise.resolve(); }
     return new Promise((res) => { void this.fadeSwap(() => { this.set({ active: 'map' }); this.E.mapFly().then(res); }); });
@@ -125,7 +166,7 @@ export class PlayerController {
   async enterPlace(id: string, quick?: boolean): Promise<void> {
     if (this.ui.view === id) return;
     this.closePhoto(); this.setFollow(false);
-    if (this.ui.ended) this.set({ ended: false });
+    if (this.ui.ceremony) this.closeCeremony(true);
     if (this.E.active === 'map' && !quick) await this.E.flyToTile(id);
     if (this.disposed) return;
     this.set({ view: id });
@@ -156,7 +197,7 @@ export class PlayerController {
   /* ------------------------------------------------------------ user actions */
   /** The timeline: pointer down or drag at time t. */
   scrubTo(t: number, first: boolean): void {
-    if (first) { this.pause(); if (this.ui.ended) this.set({ ended: false }); }
+    if (first) this.pause();
     this.setTime(t); this.syncViewToTime();
   }
 
@@ -184,7 +225,7 @@ export class PlayerController {
   nextChapter(): void {
     this.pause();
     const nx = this.M.places.find((pl) => pl.from > this.ui.t + 1);
-    if (nx) { this.setTime(nx.from + 5); void this.enterPlace(nx.id); } else { this.setTime(this.M.DAY.end); this.end(); }
+    if (nx) { this.setTime(nx.from + 5); void this.enterPlace(nx.id); } else { this.setTime(this.M.DAY.end); void this.openCeremony(false); }
   }
 
   prevChapter(): void {
@@ -194,14 +235,12 @@ export class PlayerController {
     if (idx >= 0) { this.setTime(P[idx].from + 5); void this.enterPlace(P[idx].id); } else { this.setTime(this.M.DAY.start); void this.showMap(); }
   }
 
-  /** "Watch again" at the end. */
-  watchAgain(): void {
-    this.set({ ended: false });
-    this.setTime(this.M.DAY.start); void this.showMap().then(() => this.play());
+  /** Escape: close the share screen, else stop the ceremony (back to the map), else close the photo. */
+  escape(): void {
+    if (this.ui.share) this.closeShare();
+    else if (this.ui.ceremony) this.closeCeremony(false);
+    else if (this.ui.photo) this.closePhoto();
   }
-
-  /** Escape: close the photo. */
-  escape(): void { if (this.ui.photo) this.closePhoto(); }
 
   /* ------------------------------------------------------------ walkthrough */
   private animateTime(to: number, dur: number, tok: number): Promise<boolean> {
@@ -224,7 +263,6 @@ export class PlayerController {
 
   async play(): Promise<void> {
     if (this.ui.playing || !this.engine) return;
-    if (this.ui.ended) this.set({ ended: false });
     const { DAY, places: PLACES, travels: TRAVELS, ep } = this.M;
     this.setPlaying(true); const tok = ++this.token;
     if (this.ui.t >= DAY.end - 1) { this.setTime(DAY.start); if (this.ui.view !== 'map') await this.showMap(); }
@@ -258,7 +296,7 @@ export class PlayerController {
       this.setSubtitle('Narrator', ep.closing.text);
       if (!await this.animateTime(DAY.end, RULES.closingMs, tok)) return;
       this.setPlaying(false);
-      this.end();
+      void this.openCeremony(true);
     } finally {
       if (tok === this.token && this.engine) { this.setPlaying(false); this.setFollow(false); this.engine.setControlsEnabled(true); }
     }
@@ -288,10 +326,147 @@ export class PlayerController {
     if ('speechSynthesis' in window) speechSynthesis.cancel();
   }
 
-  /** The end of the walkthrough, where the award ceremony starts (step 6). */
-  private end(): void {
+  /* ------------------------------------------------------------ award ceremony */
+  private setCard(card: AwardCard | null) { this.set({ card }); }
+
+  private async cwait(ms: number, tok: number): Promise<boolean> {
+    const end = performance.now() + ms;
+    while (performance.now() < end) { if (tok !== this.cerTok) return false; await sleep(50); }
+    return tok === this.cerTok;
+  }
+
+  /** Waits for "Next", or ms when playing on its own (0: only "Next"); false when the ceremony was stopped. */
+  private waitNext(ms: number, tok: number): Promise<boolean> {
+    return new Promise((res) => {
+      let done = false;
+      const fin = (v: boolean) => { if (done) return; done = true; this.cerNext = null; clearInterval(iv); clearTimeout(to); res(v); };
+      this.cerNext = () => fin(true);
+      const iv = window.setInterval(() => { if (tok !== this.cerTok) fin(false); }, 100);
+      const to = ms ? window.setTimeout(() => fin(tok === this.cerTok), ms) : 0;
+    });
+  }
+
+  /** The award ceremony: each award (tease, drumroll, spotlight, star, confetti, card), then everyone on the podium,
+   *  then the share screen. auto: it plays on its own (from play), else it waits for "Next". */
+  async openCeremony(auto: boolean): Promise<void> {
+    if (!this.engine || this.disposed) return;
     this.pause(); this.closePhoto(); this.setFollow(false);
-    this.set({ ended: true });
-    this.onEpisodeEnd();
+    const E = this.engine, M = this.M, C = E.ensureCeremony();
+    await new Promise<void>((r) => { void this.fadeSwap(() => { this.set({ view: 'ceremony', active: 'ceremony' }); E.setActive('ceremony'); E.resetCeremony(); r(); }); });
+    if (this.disposed) return;
+    const tok = ++this.cerTok; this.cerStep = 0;
+    this.set({ ceremony: true }); this.setCard(null);
+    const sound = () => this.ui.voice;
+    this.setSubtitle('Narrator', 'Everybody on stage, please. It is time for the awards.');
+    if (!await this.cwait(RULES.cerOpenMs, tok)) return;
+    for (let i = 0; i < M.ceremony.length; i++) {
+      const a = M.ceremony[i], p = M.P[a.who];
+      this.setCard(null); C.tease();
+      this.setSubtitle('Narrator', a.tease); sfxDrumroll(sound(), 2.6);
+      if (!await this.cwait(reduceMotion() ? 600 : RULES.cerTeaseMs, tok)) return;
+      C.reveal(a.who);
+      if (!await this.cwait(RULES.cerRevealMs, tok)) return;
+      this.setSubtitle('Narrator', (p?.name ?? a.who) + '!'); sfxFanfare(sound(), false);
+      C.flyStar(a.who);
+      if (!await this.cwait(RULES.cerStarMs, tok)) return;
+      C.award(a.who);
+      this.setCard({ kind: a.kind, btn: i < M.ceremony.length - 1 ? 'Next award' : 'Final ranking', title: p?.name ?? a.who, color: p?.color ?? '#f2c94c', why: a.why,
+        photo: a.photo, alt: 'Proof photo: ' + (p?.name ?? a.who) });
+      this.setSubtitle('Narrator', a.line);
+      this.cerStep = i + 1;
+      if (!await this.waitNext(auto ? RULES.cerAwardMs : 0, tok)) return;
+    }
+    // final ranking on the podium
+    this.setCard(null); C.podiumUp();
+    this.setSubtitle('Narrator', 'And now, the final ranking.'); sfxDrumroll(sound(), 1.6);
+    if (!await this.cwait(RULES.cerRankingIntroMs, tok)) return;
+    for (const r of M.ranking) {
+      C.toPlace(r.who, r.place);
+      this.setSubtitle('Narrator', r.line);
+      if (r.place === 1) sfxFanfare(sound(), true);
+      if (!await this.cwait(r.place === 1 ? RULES.cerWinnerMs : RULES.cerPodiumStepMs, tok)) return;
+    }
+    const rows = M.ranking.slice().reverse().map((r) => ({ place: r.place, who: r.who, name: M.P[r.who]?.name ?? r.who, color: M.P[r.who]?.color ?? '#999', stars: C.stars[r.who] || 0 }));
+    const top = M.ranking[M.ranking.length - 1];
+    if (top) this.setCard({ kind: 'Final ranking', btn: 'See the episode', title: M.P[top.who]?.name ?? top.who, color: '#f2c94c', why: 'Superstar of the day. Ties on stars: whoever took more photos ranks higher.', rows });
+    this.cerStep = M.ceremony.length + 1;
+    if (!await this.waitNext(auto ? RULES.cerFinalMs : 0, tok)) return;
+    this.closeCeremony(true); this.openShare();
+  }
+
+  /** Stops the ceremony's beats; silent: stay on the stage, else back to the map. */
+  closeCeremony(silent: boolean): void {
+    this.cerTok++; this.set({ ceremony: false }); this.setCard(null);
+    if (this.cerNext) this.cerNext();
+    if (!silent) void this.showMap();
+  }
+
+  /** The card's main button. */
+  cerNextClick(): void { if (this.cerNext) this.cerNext(); }
+
+  /** "Skip to the episode" on the card. */
+  cerSkip(): void { this.closeCeremony(true); this.openShare(); }
+
+  /* ------------------------------------------------------------ share */
+  openShare(): void {
+    if (this.recorder) { void this.finishRecording(); return; }
+    const M = this.M, last = M.ceremony[M.ceremony.length - 1];
+    this.set({ share: { photo: (last && last.photo) || M.allPhotos[0]?.url || '', note: SHARE_NOTE, bar: null, busy: false } });
+  }
+
+  private patchShare(patch: Partial<ShareUi>) { if (this.ui.share) this.set({ share: { ...this.ui.share, ...patch } }); }
+
+  /** "Explore the day" (and Escape): close the overlay; a recording under way stops without saving. */
+  closeShare(): void {
+    if (this.recorder) { this.stopRecording(); this.pause(); this.closeCeremony(true); }
+    this.set({ share: null });
+  }
+
+  /** "Watch again": back to the start of the day, the map, and play. */
+  watchAgain(): void {
+    this.set({ share: null });
+    this.setTime(this.M.DAY.start); void this.showMap().then(() => this.play());
+  }
+
+  /** "Save as video": plays the whole episode from the start (ceremony included) and records the stage meanwhile,
+   *  then downloads it as <day>.webm. The overlay stays up with a progress bar. */
+  async saveVideo(): Promise<void> {
+    if (!this.engine || this.recorder || !this.ui.share) return;
+    if (!canRecord()) { this.patchShare({ note: "This browser can't record video. Try a recent Chrome, Edge or Firefox." }); return; }
+    let rec: EpisodeRecorder;
+    try { rec = new EpisodeRecorder(this.engine, () => this.ui.subtitle); } catch {
+      this.patchShare({ note: "Couldn't start the recording in this browser." }); return;
+    }
+    this.recorder = rec;
+    this.patchShare({ busy: true, bar: 0, note: 'Recording the episode… 0%' });
+    this.pause(); if (this.ui.ceremony) this.closeCeremony(true);
+    this.setTime(this.M.DAY.start); await this.showMap();
+    if (this.recorder !== rec) return;
+    rec.start();
+    const { DAY } = this.M, n = this.M.ceremony.length + 2;
+    this.recTimer = window.setInterval(() => {
+      const f = this.ui.active === 'ceremony' ? 0.85 + 0.15 * this.cerStep / n : 0.85 * (this.ui.t - DAY.start) / (DAY.end - DAY.start);
+      const pct = Math.round(clamp(f, 0, 0.99) * 100);
+      this.patchShare({ bar: pct, note: 'Recording the episode… ' + pct + '%' });
+    }, 250);
+    void this.play();
+  }
+
+  private stopRecording(): void {
+    clearInterval(this.recTimer);
+    this.recorder?.cancel(); this.recorder = null;
+  }
+
+  private async finishRecording(): Promise<void> {
+    const rec = this.recorder; if (!rec) return;
+    this.recorder = null; clearInterval(this.recTimer);
+    const secs = rec.seconds, blob = await rec.stop();
+    if (this.disposed) return;
+    const file = slugify(this.M.dayName) + '.' + rec.ext;
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = file; document.body.appendChild(a); a.click(); a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const len = Math.floor(secs / 60) + ':' + String(Math.round(secs % 60)).padStart(2, '0');
+    this.patchShare({ bar: 100, busy: false, note: 'Done: ' + file + ' · ' + len + ' · ' + (blob.size / 1e6).toFixed(1) + ' MB. The narrator\'s lines are in the picture; sound isn\'t recorded.' });
   }
 }

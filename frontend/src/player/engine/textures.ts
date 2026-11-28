@@ -1,10 +1,22 @@
-// Canvas textures and sprites of the player: map labels, photo badges, name tags, route dots.
+// Canvas textures and sprites of the player: map labels, photo badges, name tags, route dots, ceremony banners.
 import * as THREE from 'three';
 
 export function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void): THREE.CanvasTexture {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d')!, w, h);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+
+/** Text on a solid background, fitted to the width (banners, the podium's numbers). aspect: width / height. */
+export function textTex(text: string, bg: string, fg: string, aspect: number): THREE.CanvasTexture {
+  const w = 1024, h = Math.max(64, Math.round(1024 / Math.max(aspect, 0.5)));
+  return canvasTex(w, h, (g) => {
+    g.fillStyle = bg; g.fillRect(0, 0, w, h); if (!text) return;
+    g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+    let s = Math.floor(h * 0.5); g.font = '800 ' + s + 'px Arial';
+    while (g.measureText(text).width > w * 0.86 && s > 12) { s -= 4; g.font = '800 ' + s + 'px Arial'; }
+    g.fillText(text, w / 2, h / 2 + s * 0.04);
+  });
 }
 
 /** A rounded label. fixed: the same size on screen at any distance (h is then a fraction of the view height). */

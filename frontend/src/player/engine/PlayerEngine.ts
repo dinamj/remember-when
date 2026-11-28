@@ -3,6 +3,8 @@
 // The walkthrough and everything on top of the stage (HUD, subtitle, photo panel, timeline) live outside, in
 // ../controller.ts and the React components; they drive the engine through the methods below and hear back from it
 // through EngineEvents.
+//
+// The award ceremony's stage is ./ceremonyScene.ts: built on first use, shown as the scene 'ceremony'.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createSceneKit, type SceneKit } from '../../three/sceneKit.ts';
@@ -12,6 +14,7 @@ import { clamp, ease, reduceMotion } from '../util.ts';
 import { applyLight } from './lights.ts';
 import { buildMapScene, routeAt, type MapScene } from './mapScene.ts';
 import { buildPlaceScene, ensurePoleTextures, type PlaceScene } from './placeScene.ts';
+import { CeremonyScene } from './ceremonyScene.ts';
 import { MeshKit } from './textures.ts';
 
 export interface EngineEvents {
@@ -32,8 +35,12 @@ const FOLLOW_NEAR = new THREE.Vector3(0, 13, 15), FOLLOW_FAR = new THREE.Vector3
 const UP = new THREE.Vector3(0, 1, 0);
 
 export class PlayerEngine {
-  /** 'map' or a place id */
+  /** 'map', a place id or 'ceremony' */
   active = 'map';
+  /** the award ceremony's stage, once it has been opened */
+  ceremony: CeremonyScene | null = null;
+  /** called after each frame is drawn, with the canvas (the video export draws it into its own canvas) */
+  onFrame: ((canvas: HTMLCanvasElement) => void) | null = null;
   /** set by the walkthrough: the camera follows the group along the route */
   follow = false;
   /** set by the walkthrough: the camera orbits slowly */
@@ -56,6 +63,7 @@ export class PlayerEngine {
   private readonly places: Record<string, PlaceScene> = {};
   private tween: Tween | null = null;
   private t = 0;
+  private lastNow = performance.now();
   private disposed = false;
   private readonly camPos = new THREE.Vector3();
   private readonly camGoal = new THREE.Vector3();
@@ -132,17 +140,35 @@ export class PlayerEngine {
   }
 
   /* ------------------------------------------------------------ views */
-  /** Switch the scene the stage shows: 'map' or a place id. */
+  /** The ceremony's stage, built the first time (buildCeremony). */
+  ensureCeremony(): CeremonyScene {
+    if (!this.ceremony) this.ceremony = new CeremonyScene(this.kit, this.mk, this.M);
+    return this.ceremony;
+  }
+
+  /** Switch the scene the stage shows: 'map', a place id or 'ceremony'. */
   setActive(key: string): void {
     this.active = key;
-    const isMap = key === 'map';
+    const isMap = key === 'map', isCer = key === 'ceremony';
     this.controls.maxDistance = isMap ? 1400 : 160; this.controls.minDistance = 3;
-    this.controls.enabled = true;
+    this.controls.enabled = !isCer;
     this.camera.near = isMap ? 0.6 : 0.1; this.camera.far = isMap ? 3000 : 400; this.camera.updateProjectionMatrix();
-    if (!isMap) ensurePoleTextures(this.places[key], this.texLoader);
-    this.light(key, this.t);
+    if (isCer) {
+      // the ceremony moves the camera itself; a flight still under way ends here (or whoever awaits it hangs)
+      if (this.tween) { const r = this.tween.res; this.tween = null; r(); }
+      this.ensureCeremony(); this.stage.style.background = CeremonyScene.background;
+    } else {
+      if (!isMap) ensurePoleTextures(this.places[key], this.texLoader);
+      this.light(key, this.t);
+    }
     this.updateAvatars();
   }
+
+  /** The ceremony from the start: everyone in line, no stars (resetCeremony). */
+  resetCeremony(): void { this.ensureCeremony().reset(this.camera); }
+
+  /** The canvas the stage draws into. */
+  get canvasEl(): HTMLCanvasElement { return this.canvas; }
 
   // tall (phone) screens: move the camera back so the same things fit across
   private fitK(base: number) { return Math.max(1, base / (this.camera.aspect || 1)); }
@@ -214,7 +240,7 @@ export class PlayerEngine {
   get flying(): boolean { return !!this.tween; }
 
   /** Orbit controls on or off. They stay off during a flight, unless force (pause turns them on at once). */
-  setControlsEnabled(on: boolean, force = false): void { this.controls.enabled = on && (force || !this.tween); }
+  setControlsEnabled(on: boolean, force = false): void { this.controls.enabled = on && (force || !this.tween) && this.active !== 'ceremony'; }
 
   /** The pole whose photo is open grows and glows (null: none). */
   highlightPole(pole: PPole | null): void {
@@ -223,6 +249,7 @@ export class PlayerEngine {
 
   /* ------------------------------------------------------------ picking */
   private pick(e: PointerEvent | MouseEvent): { pole?: number; place?: string } | null {
+    if (this.active === 'ceremony') return null;
     const r = this.canvas.getBoundingClientRect();
     this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
@@ -262,6 +289,13 @@ export class PlayerEngine {
   }
 
   private loop = (now: number) => {
+    const dt = Math.min(0.05, (now - this.lastNow) / 1000); this.lastNow = now;
+    if (this.active === 'ceremony' && this.ceremony) {
+      this.ceremony.frame(now, dt, this.camera, (b) => this.fitK(b));
+      this.renderer.render(this.ceremony.scene, this.camera);
+      this.onFrame?.(this.canvas);
+      return;
+    }
     const S = this.active === 'map' ? this.map : this.places[this.active];
     const tw = this.tween, camera = this.camera, controls = this.controls;
     if (tw) {
@@ -297,6 +331,7 @@ export class PlayerEngine {
       });
     }
     this.renderer.render(S.scene, camera);
+    this.onFrame?.(this.canvas);
   };
 
   /* ------------------------------------------------------------ dispose */
@@ -315,7 +350,8 @@ export class PlayerEngine {
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     const textures = new Set<THREE.Texture>();
-    const scenes = [this.map.scene, ...Object.values(this.places).map((S) => S.scene)];
+    this.onFrame = null;
+    const scenes = [this.map.scene, ...Object.values(this.places).map((S) => S.scene), ...(this.ceremony ? [this.ceremony.scene] : [])];
     for (const scene of scenes) {
       scene.traverse((o) => {
         const m = o as THREE.Mesh;

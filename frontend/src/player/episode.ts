@@ -213,6 +213,9 @@ export interface PPerson {
   ink: string;
   shirt: string;
   pants: string;
+  /** the clothes as palette colour names, for the kit's figures (the award ceremony) */
+  shirtName?: string;
+  legsName?: string;
   /** minutes of the day the person is on the map */
   from: number;
   to: number;
@@ -284,6 +287,26 @@ export interface Travel {
   legs: [number, number];
 }
 
+/** One award of the ceremony. */
+export interface CerAward {
+  /** the card's title: the award's name, "Bonus: …" for the running gag */
+  kind: string;
+  who: string;
+  why: string;
+  tease: string;
+  line: string;
+  /** the proof photo's URL */
+  photo: string;
+}
+
+/** One place of the final ranking, worst first, as the podium climb is animated. */
+export interface CerRank {
+  who: string;
+  place: number;
+  line: string;
+  stars: number;
+}
+
 export interface EpisodeModel {
   ep: EpisodeFile;
   genre: string;
@@ -301,6 +324,10 @@ export interface EpisodeModel {
   travels: Travel[];
   allPhotos: PPhoto[];
   photoCount: number;
+  ceremony: CerAward[];
+  ranking: CerRank[];
+  /** the episode's narration, seconds (the share poster) */
+  seconds: number;
 }
 
 /** metres per scene unit on the map */
@@ -325,8 +352,10 @@ export function adaptEpisode(loaded: LoadedEpisode, map: BerlinMap): EpisodeMode
 
   // people: colour from the people palette (picked in the profile), clothes from the photos
   const shirtOf: Record<string, string | undefined> = {}, legsOf: Record<string, string | undefined> = {};
-  ep.places.forEach((pl) => (pl.scene.people || []).forEach((f) => { shirtOf[f.id] ??= pal(f.shirt); legsOf[f.id] ??= pal(f.legs); }));
+  const shirtName: Record<string, string | undefined> = {}, legsName: Record<string, string | undefined> = {};
+  ep.places.forEach((pl) => (pl.scene.people || []).forEach((f) => { shirtOf[f.id] ??= pal(f.shirt); legsOf[f.id] ??= pal(f.legs); shirtName[f.id] ??= f.shirt; legsName[f.id] ??= f.legs; }));
   const people: PPerson[] = ep.people.map((p) => ({ id: p.id, name: p.name, color: p.color, ink: p.ink, shirt: shirtOf[p.id] || '#8a8f98', pants: legsOf[p.id] || '#4a5f82',
+    shirtName: shirtName[p.id], legsName: legsName[p.id],
     from: p.first_seen ? T(p.first_seen) - 5 : 0, to: p.last_seen ? T(p.last_seen) + 20 : 0, photos: p.photos_taken }));
   const P = Object.fromEntries(people.map((p) => [p.id, p]));
   const placeTimes = ep.places.flatMap((pl) => [T(pl.from), T(pl.to)]);
@@ -374,8 +403,14 @@ export function adaptEpisode(loaded: LoadedEpisode, map: BerlinMap): EpisodeMode
   });
   const allPhotos = places.flatMap((pl) => pl.poles.flatMap((po) => po.photos));
 
+  // the award ceremony: awards in the episode's order; the podium worst first (4th place and below stand beside it)
+  const urlOf = (id: string) => allPhotos.find((x) => x.id === id)?.url || (PHOTO[id] ? photoUrl(PHOTO[id]) : '');
+  const ceremony: CerAward[] = (ep.awards ? ep.awards.items : []).map((a) => ({ kind: a.id === 'gag' ? 'Bonus: ' + a.name : a.name, who: a.winner, why: a.why,
+    tease: a.tease.text, line: a.line.text, photo: urlOf(a.photo) }));
+  const ranking: CerRank[] = (ep.awards ? ep.awards.podium : []).slice().reverse().map((r) => ({ who: r.person, place: r.rank, line: r.line.text, stars: r.stars }));
+
   return { ep, genre: loaded.genre, genres: loaded.genres, dayName: loaded.dayName || ep.day.title, map, people, P, DAY, places, routes, legT, legLines, travels, allPhotos,
-    photoCount: ep.photos.length };
+    photoCount: ep.photos.length, ceremony, ranking, seconds: ep.day.narration_seconds ?? 0 };
 }
 
 /* ================================================================ derived, pure */

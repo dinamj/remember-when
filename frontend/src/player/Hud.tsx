@@ -21,10 +21,10 @@ function SunIcon({ t }: { t: number }) {
   )
 }
 
-/** The bar at the top of the stage: back to the map, the place card, the trip chip, the clock with the sun. */
+/** The bar at the top of the stage: back to the map, the place card (or the ceremony's), the trip chip, the clock with the sun. */
 export default function Hud({ M, ui, ctl }: { M: EpisodeModel; ui: PlayerUi; ctl: PlayerController | null }) {
-  const isMap = ui.active === 'map'
-  const pl = isMap ? null : M.places.find((p) => p.id === ui.active) ?? null
+  const isMap = ui.active === 'map', isCer = ui.active === 'ceremony'
+  const pl = isMap || isCer ? null : M.places.find((p) => p.id === ui.active) ?? null
   const chip = modeChipAt(M, ui.t, ui.active)
   const indoor = !!pl && !pl.outdoor
   return (
@@ -34,8 +34,9 @@ export default function Hud({ M, ui, ctl }: { M: EpisodeModel; ui: PlayerUi; ctl
         Map of the day
       </button>
       <div className="placecard">
-        <b>{pl ? pl.name : M.dayName}</b>
-        <span>{pl ? pl.sub + ' · ' + fmt(pl.from) + ' to ' + fmt(pl.to) : 'Berlin · ' + M.places.length + ' places · ' + M.photoCount + ' photos'}</span>
+        <b>{isCer ? 'Award ceremony' : pl ? pl.name : M.dayName}</b>
+        <span>{isCer ? M.dayName + ' · ' + M.ceremony.length + ' stars to give'
+          : pl ? pl.sub + ' · ' + fmt(pl.from) + ' to ' + fmt(pl.to) : 'Berlin · ' + M.places.length + ' places · ' + M.photoCount + ' photos'}</span>
       </div>
       {chip && (
         <div className="modechip">
