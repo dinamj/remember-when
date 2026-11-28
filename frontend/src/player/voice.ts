@@ -1,10 +1,29 @@
 // The narrator's voice: the Gradium clips the build recorded for the episode's lines (backend/services/voice.py), one
 // per line, found by the line's text. Each clip is fetched and decoded once and plays through the player's shared
-// audio output (sfx.ts), so "Save as video" records it too. A browser that can't decode it (Ogg Opus) plays it with a
-// plain <audio> element instead (heard, but not in a recording).
+// audio output (sfx.ts), so "Save as video" records it too. A browser that can't decode Ogg Opus itself (iOS 18 Safari)
+// gets it decoded in WebAssembly (decodeOgg); only without Web Audio does a plain <audio> element play it.
 import { audioOut } from './sfx.ts';
 
 export interface Clip { url: string; seconds: number }
+
+/** Ogg Opus in WebAssembly, for browsers that can't decode it themselves (iOS 18 Safari: EncodingError). Loaded only
+ *  then (about 112 KB), and once for all clips. One decoder, so the clips (all preloaded at once) take turns. */
+let oggDecoder: Promise<import('ogg-opus-decoder').OggOpusDecoder> | null = null;
+let oggTurn: Promise<unknown> = Promise.resolve();
+function decodeOgg(ctx: BaseAudioContext, bytes: Uint8Array): Promise<AudioBuffer> {
+  oggDecoder = oggDecoder || import('ogg-opus-decoder').then(async ({ OggOpusDecoder }) => { const d = new OggOpusDecoder(); await d.ready; return d; });
+  const run = oggTurn.catch(() => {}).then(async () => {
+    const d = await oggDecoder!;
+    await d.reset();   // each clip is a file of its own
+    const { channelData, samplesDecoded, sampleRate } = await d.decodeFile(bytes);
+    if (!samplesDecoded) throw new Error('no audio');
+    const buf = ctx.createBuffer(channelData.length, samplesDecoded, sampleRate);
+    channelData.forEach((c, i) => buf.copyToChannel(c, i));
+    return buf;
+  });
+  oggTurn = run;
+  return run;
+}
 
 export class NarratorVoice {
   private readonly clips: Record<string, Clip>;
@@ -27,7 +46,11 @@ export class NarratorVoice {
     let p = this.buffers.get(url);
     if (!p) {
       p = fetch(url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
-        .then((b) => { const a = audioOut(); return a ? a.ctx.decodeAudioData(b) : null; })
+        .then(async (b) => {
+          const a = audioOut(); if (!a) return null;
+          const bytes = new Uint8Array(b.slice(0));   // decodeAudioData detaches its buffer; the fallback needs the bytes
+          try { return await a.ctx.decodeAudioData(b); } catch { return decodeOgg(a.ctx, bytes); }
+        })
         .catch(() => null);
       this.buffers.set(url, p);
     }

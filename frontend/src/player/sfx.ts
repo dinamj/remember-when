@@ -9,6 +9,9 @@ export function audioOut(): { ctx: AudioContext; out: GainNode } | null {
   try {
     const C = (window.AudioContext || (window as unknown as { webkitAudioContext?: Ctor }).webkitAudioContext) as Ctor | undefined;
     if (!C) return null;
+    // iPhone: Web Audio is muted by the ringer switch unless the page asks for media playback (Safari 16.4+)
+    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+    if (session && session.type !== 'playback') session.type = 'playback';
     actx = actx || new C();
     if (!master) { master = actx.createGain(); master.connect(actx.destination); }
     if (actx.state === 'suspended') void actx.resume();
