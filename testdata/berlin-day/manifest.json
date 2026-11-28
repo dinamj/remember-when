@@ -1,0 +1,657 @@
+{
+ "about": "Synthetic test day for the end-to-end pipeline. Ground truth for grouping, faces, bursts and blur. Made with gemini-nano-banana-2.1 by pipeline/make_test_day.py.",
+ "date": "2026-07-18",
+ "timezone": "+02:00",
+ "people": {
+  "mia": {
+   "name": "Mia",
+   "selfie": "selfies/mia.jpg",
+   "phone": "Apple iPhone 15",
+   "look": "Mia: fair skin with freckles, long wavy honey-blonde hair, round thin gold glasses; mustard-yellow t-shirt, light sand-coloured wide trousers, white sneakers"
+  },
+  "jonas": {
+   "name": "Jonas",
+   "selfie": "selfies/jonas.jpg",
+   "phone": "Google Pixel 8",
+   "look": "Jonas: tall and slim, long narrow face, short ash-blond side-parted hair, clean-shaven; mid-blue t-shirt, dark blue jeans"
+  },
+  "ben": {
+   "name": "Ben",
+   "selfie": "selfies/ben.jpg",
+   "phone": "samsung SM-S911B",
+   "look": "Ben: stocky, round face, thick curly black hair, clean-shaven, big grin; green t-shirt, khaki shorts"
+  },
+  "lea": {
+   "name": "Lea",
+   "selfie": "selfies/lea.jpg",
+   "phone": "Apple iPhone 13",
+   "look": "Lea: medium-brown skin, long straight black hair, small silver hoop earrings; coral-red t-shirt, light blue denim shorts"
+  }
+ },
+ "places": {
+  "bakery": {
+   "name": "Gorilla Bäckerei",
+   "address": "Hermannstraße 211, 12049 Berlin",
+   "gps": [
+    52.4778569,
+    13.4263351
+   ]
+  },
+  "delta": {
+   "name": "The Delta Campus (CODE University)",
+   "address": "Donaustraße 44, 12043 Berlin",
+   "gps": [
+    52.4798357,
+    13.4394354
+   ]
+  },
+  "lake": {
+   "name": "Schlachtensee",
+   "address": "near the boat rental, Marinesteig, 14129 Berlin",
+   "gps": [
+    52.4396,
+    13.2084
+   ]
+  }
+ },
+ "photos": [
+  {
+   "id": "b01",
+   "file": "photos/mia/IMG_4101.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T08:57:12+02:00",
+   "place": "bakery",
+   "people": [],
+   "gps": [
+    52.47791555443554,
+    13.426370616642405
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": true,
+   "prompt": "Street view of a small modern sourdough bakery in Berlin-Neukölln on a sunny Saturday morning: a large shop window with light wooden frames giving a view into the bakehouse, the word GORILLA in simple dark letters above the window, two small blue metal bistro tables with folding chairs on the wide pavement, an old Berlin apartment building above. A passer-by in the distance, nobody posing."
+  },
+  {
+   "id": "b02",
+   "file": "photos/mia/IMG_4102.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T09:01:40+02:00",
+   "place": "bakery",
+   "people": [
+    "jonas"
+   ],
+   "gps": [
+    52.47774646056731,
+    13.426233747630208
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Inside the bakery: Jonas stands at the counter ordering, seen from the side. A glass display counter with croissants and pastries, sourdough loaves on light wooden wall shelves, and behind it the wood-framed glass wall into the bakehouse, where an anonymous baker works with his back turned."
+  },
+  {
+   "id": "b03",
+   "file": "photos/jonas/PXL_20260718_070903031.jpg",
+   "uploader": "jonas",
+   "time": "2026-07-18T09:09:03+02:00",
+   "place": "bakery",
+   "people": [
+    "ben"
+   ],
+   "gps": [
+    52.47791238392551,
+    13.42655599619057
+   ],
+   "phone": "Google Pixel 8",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Ben sits at a blue metal bistro table on the pavement outside the bakery and takes a huge bite of a pistachio croissant, eyes closed with joy. A cappuccino in a white cup with a thin blue rim stands in front of him on a white plate with a blue rim."
+  },
+  {
+   "id": "b04",
+   "file": "photos/mia/IMG_4103.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T09:14:05+02:00",
+   "place": "bakery",
+   "people": [
+    "mia",
+    "jonas",
+    "ben"
+   ],
+   "gps": [
+    52.47774117638393,
+    13.426531740922586
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": "b-selfie",
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Group selfie taken by Mia at arm's length at the blue bistro table outside the bakery: Mia in front holding the phone, Jonas and Ben leaning in behind her. Plates with pastries and coffee cups on the table. Jonas is mid-word, Ben looks at his croissant instead of the camera."
+  },
+  {
+   "id": "b05",
+   "file": "photos/mia/IMG_4104.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T09:14:07+02:00",
+   "place": "bakery",
+   "people": [
+    "mia",
+    "jonas",
+    "ben"
+   ],
+   "gps": [
+    52.47776654046416,
+    13.426242410225916
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": "b-selfie",
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "The same group selfie two seconds later, nearly identical framing: now Ben looks at the camera but blinks with his eyes closed, Jonas laughs."
+  },
+  {
+   "id": "b06",
+   "file": "photos/mia/IMG_4105.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T09:14:11+02:00",
+   "place": "bakery",
+   "people": [
+    "mia",
+    "jonas",
+    "ben"
+   ],
+   "gps": [
+    52.47795994157595,
+    13.426169644421963
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": "b-selfie",
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "The same group selfie a few seconds later, nearly identical framing, the camera tilted a little: all three smile nicely into the camera. The good take."
+  },
+  {
+   "id": "b07",
+   "file": "photos/ben/20260718_092031.jpg",
+   "uploader": "ben",
+   "time": "2026-07-18T09:20:31+02:00",
+   "place": "bakery",
+   "people": [],
+   "gps": [
+    52.47793774800575,
+    13.426131529000845
+   ],
+   "phone": "samsung SM-S911B",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Top-down photo of the bistro table: two croissants, a slice of focaccia, a cinnamon bun and three coffees (flat white, cappuccino, espresso) on white plates and cups with thin blue rims on a pale blue table top. A hand with a green sleeve reaches in from the edge."
+  },
+  {
+   "id": "b08",
+   "file": "photos/mia/IMG_4106.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T09:27:54+02:00",
+   "place": "bakery",
+   "people": [
+    "jonas",
+    "ben"
+   ],
+   "gps": [
+    52.47779718872778,
+    13.426218154957931
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Candid: Jonas and Ben laugh at the blue bistro table outside the bakery. Jonas holds a coffee, Ben has crumbs on his shirt and holds a second pastry. Morning sun, bikes and cars on Hermannstraße in the background."
+  },
+  {
+   "id": "b09",
+   "file": "photos/jonas/PXL_20260718_073318032.jpg",
+   "uploader": "jonas",
+   "time": "2026-07-18T09:33:18+02:00",
+   "place": "bakery",
+   "people": [
+    "mia"
+   ],
+   "gps": [
+    52.47789230402866,
+    13.426160981826255
+   ],
+   "phone": "Google Pixel 8",
+   "burst": null,
+   "blurry": true,
+   "blur_radius": 28,
+   "place_shot": false,
+   "prompt": "Mia at the blue bistro table holding a coffee cup, turning her head. A failed snapshot: strong motion blur from camera shake, out of focus, faces smeared."
+  },
+  {
+   "id": "b10",
+   "file": "photos/ben/20260718_094602.jpg",
+   "uploader": "ben",
+   "time": "2026-07-18T09:46:02+02:00",
+   "place": "bakery",
+   "people": [
+    "ben"
+   ],
+   "gps": null,
+   "phone": "samsung SM-S911B",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Selfie of Ben on the pavement in front of the bakery window, holding up a paper bag of pastries to take away, grinning."
+  },
+  {
+   "id": "d01",
+   "file": "photos/mia/IMG_4107.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T10:21:30+02:00",
+   "place": "delta",
+   "people": [],
+   "gps": [
+    52.47986476300861,
+    13.439249154192265
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": true,
+   "prompt": "Wide view of the event hall at The Delta Campus in Berlin shortly before a hackathon opening, taken standing at the back: light grey concrete floor, a low two-tier magenta-carpeted stage on the left, many rows of white plastic chairs with thin metal legs, a few people taking seats, high white tables at the back, an industrial ceiling with steel galleries."
+  },
+  {
+   "id": "d02",
+   "file": "photos/jonas/PXL_20260718_082614033.jpg",
+   "uploader": "jonas",
+   "time": "2026-07-18T10:26:14+02:00",
+   "place": "delta",
+   "people": [
+    "mia",
+    "ben"
+   ],
+   "gps": [
+    52.479768590871046,
+    13.439510764582666
+   ],
+   "phone": "Google Pixel 8",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Mia and Ben sit next to each other in the front row of white chairs and smile up at the camera. Right behind them the magenta stage with a big screen on a stand showing 'Hackathon Berlin - Opening'."
+  },
+  {
+   "id": "d03",
+   "file": "photos/mia/IMG_4108.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T10:41:12+02:00",
+   "place": "delta",
+   "people": [],
+   "gps": [
+    52.4797347720974,
+    13.439559275118635
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": "d-speaker",
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "View from the middle of the audience: a made-up speaker, a woman with short grey hair and a black blazer, stands at a white lectern on the magenta stage. The big screen behind her shows a slide 'Welcome, hackers!'. Backs of audience heads in the foreground."
+  },
+  {
+   "id": "d04",
+   "file": "photos/mia/IMG_4109.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T10:41:14+02:00",
+   "place": "delta",
+   "people": [],
+   "gps": [
+    52.479826716888255,
+    13.43921450380943
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": "d-speaker",
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "The same shot two seconds later, zoomed in a little more: the speaker raises one hand while talking."
+  },
+  {
+   "id": "d05",
+   "file": "photos/mia/IMG_4110.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T10:41:17+02:00",
+   "place": "delta",
+   "people": [],
+   "gps": [
+    52.479905979638986,
+    13.439566205195202
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": "d-speaker",
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "The same shot a few seconds later, same zoom: the speaker laughs, the audience in front shifts a little."
+  },
+  {
+   "id": "d06",
+   "file": "photos/ben/20260718_111540.jpg",
+   "uploader": "ben",
+   "time": "2026-07-18T11:15:40+02:00",
+   "place": "delta",
+   "people": [
+    "jonas"
+   ],
+   "gps": [
+    52.47976753403437,
+    13.439247421673123
+   ],
+   "phone": "samsung SM-S911B",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Jonas presents on the magenta stage at the white lectern, speaking into its small microphone, one hand raised. The big screen next to him shows 'Team Relive' in large letters. Tall black column speakers on both sides of the screen. Taken from the third row, heads in the foreground."
+  },
+  {
+   "id": "d07",
+   "file": "photos/jonas/PXL_20260718_095209034.jpg",
+   "uploader": "jonas",
+   "time": "2026-07-18T11:52:09+02:00",
+   "place": "delta",
+   "people": [
+    "ben"
+   ],
+   "gps": null,
+   "phone": "Google Pixel 8",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Ben in his white audience chair eating a big pretzel, cheeks full. A paper coffee cup stands on the floor next to the chair; other attendees sit around him."
+  },
+  {
+   "id": "d08",
+   "file": "photos/mia/IMG_4111.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T12:31:47+02:00",
+   "place": "delta",
+   "people": [],
+   "gps": [
+    52.47974428362749,
+    13.439498636948674
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": true,
+   "prompt": "Side view along the magenta stage during the lunch break: the big screen on a black floor stand, two tall black column speakers, a dark grey sofa, a potted monstera plant, two small lounge chairs and a round side table. White chairs on the floor to the right, only a few people around."
+  },
+  {
+   "id": "d09",
+   "file": "photos/ben/20260718_124725.jpg",
+   "uploader": "ben",
+   "time": "2026-07-18T12:47:25+02:00",
+   "place": "delta",
+   "people": [
+    "mia",
+    "jonas",
+    "ben"
+   ],
+   "gps": [
+    52.479790784441256,
+    13.439597390539753
+   ],
+   "phone": "samsung SM-S911B",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Group selfie taken by Ben at arm's length in front of the magenta stage: Ben in front, Mia and Jonas behind him making peace signs."
+  },
+  {
+   "id": "d10",
+   "file": "photos/jonas/PXL_20260718_110651035.jpg",
+   "uploader": "jonas",
+   "time": "2026-07-18T13:06:51+02:00",
+   "place": "delta",
+   "people": [
+    "mia",
+    "ben"
+   ],
+   "gps": [
+    52.47980875066475,
+    13.439571402752627
+   ],
+   "phone": "Google Pixel 8",
+   "burst": null,
+   "blurry": true,
+   "blur_radius": 18,
+   "place_shot": false,
+   "prompt": "Mia and Ben at a high white table near the back of the hall, packing their laptops, paper cups on the table. A failed snapshot: heavy motion blur, the camera was moving, out of focus."
+  },
+  {
+   "id": "l01",
+   "file": "photos/mia/IMG_4112.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T14:23:05+02:00",
+   "place": "lake",
+   "people": [],
+   "gps": [
+    52.43969141637251,
+    13.208302112668491
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": true,
+   "prompt": "Schlachtensee lake in Berlin on a hot July afternoon: calm green-blue water, dense green summer forest on the far shore, a wooden jetty with small white rowing boats on the left, a strip of grass and sand along the shore in front. Nobody posing."
+  },
+  {
+   "id": "l02",
+   "file": "photos/jonas/PXL_20260718_123844036.jpg",
+   "uploader": "jonas",
+   "time": "2026-07-18T14:38:44+02:00",
+   "place": "lake",
+   "people": [
+    "mia",
+    "ben"
+   ],
+   "gps": [
+    52.439597357908305,
+    13.208354088242743
+   ],
+   "phone": "Google Pixel 8",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "On a grassy spot under trees at the lake shore, Mia and Ben spread out a big teal picnic blanket. Ben is already opening a bag of crisps. The lake glitters behind them."
+  },
+  {
+   "id": "l03",
+   "file": "photos/mia/IMG_4113.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T15:08:19+02:00",
+   "place": "lake",
+   "people": [
+    "jonas"
+   ],
+   "gps": [
+    52.43959418739828,
+    13.208452841833822
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Jonas kneels next to a small red kettle grill on the grass by the lake and lights the charcoal. A bag of charcoal and grill tongs lie next to him, the teal blanket and the lake behind."
+  },
+  {
+   "id": "l04",
+   "file": "photos/ben/20260718_154137.jpg",
+   "uploader": "ben",
+   "time": "2026-07-18T15:41:37+02:00",
+   "place": "lake",
+   "people": [
+    "lea"
+   ],
+   "gps": [
+    52.439644915558745,
+    13.20822241678797
+   ],
+   "phone": "samsung SM-S911B",
+   "burst": null,
+   "blurry": true,
+   "blur_radius": 9,
+   "place_shot": false,
+   "prompt": "Lea arrives along the lake path, waving, carrying a folded blue camping chair. Taken while walking: motion blur, slightly out of focus."
+  },
+  {
+   "id": "l05",
+   "file": "photos/mia/IMG_4114.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T16:32:50+02:00",
+   "place": "lake",
+   "people": [
+    "lea",
+    "ben"
+   ],
+   "gps": [
+    52.4395889032149,
+    13.208244939536813
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Lea sits in a blue camping chair holding a drink bottle. Ben sits on the teal picnic blanket next to her and eats a sausage in a bun. The lake and summer trees behind, afternoon sun."
+  },
+  {
+   "id": "l06",
+   "file": "photos/mia/IMG_4115.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T17:52:30+02:00",
+   "place": "lake",
+   "people": [
+    "mia",
+    "jonas",
+    "ben",
+    "lea"
+   ],
+   "gps": [
+    52.439523379340955,
+    13.208539467790908
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": "l-group",
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Group photo on a self-timer, the phone standing on a cooler: all four on and around the teal picnic blanket by the lake. Lea sits in her blue camping chair, Jonas holds grill tongs, the red kettle grill is smoking at the side. Mia is still running back into the frame from the camera."
+  },
+  {
+   "id": "l07",
+   "file": "photos/mia/IMG_4116.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T17:52:33+02:00",
+   "place": "lake",
+   "people": [
+    "mia",
+    "jonas",
+    "ben",
+    "lea"
+   ],
+   "gps": [
+    52.43963540402866,
+    13.208186033885994
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": "l-group",
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "The same self-timer group photo three seconds later, identical framing: Mia has arrived and kneels, Ben takes a bite of a sausage."
+  },
+  {
+   "id": "l08",
+   "file": "photos/mia/IMG_4117.JPG",
+   "uploader": "mia",
+   "time": "2026-07-18T17:52:38+02:00",
+   "place": "lake",
+   "people": [
+    "mia",
+    "jonas",
+    "ben",
+    "lea"
+   ],
+   "gps": [
+    52.43946631016043,
+    13.208371413434161
+   ],
+   "phone": "Apple iPhone 15",
+   "burst": "l-group",
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "The same self-timer group photo five seconds later, identical framing: everyone posed and smiling into the camera."
+  },
+  {
+   "id": "l09",
+   "file": "photos/lea/IMG_4191.JPG",
+   "uploader": "lea",
+   "time": "2026-07-18T19:34:12+02:00",
+   "place": "lake",
+   "people": [
+    "jonas"
+   ],
+   "gps": null,
+   "phone": "Apple iPhone 13",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": false,
+   "prompt": "Jonas at the red kettle grill flips sausages with tongs, smoke rising, warm golden evening light, the lake glittering behind him."
+  },
+  {
+   "id": "l10",
+   "file": "photos/ben/20260718_210448.jpg",
+   "uploader": "ben",
+   "time": "2026-07-18T21:04:48+02:00",
+   "place": "lake",
+   "people": [
+    "mia",
+    "lea"
+   ],
+   "gps": [
+    52.43950964046416,
+    13.208267462285656
+   ],
+   "phone": "samsung SM-S911B",
+   "burst": null,
+   "blurry": false,
+   "blur_radius": 0,
+   "place_shot": true,
+   "prompt": "Sunset over Schlachtensee: orange sky reflected in the calm water, the dark forest on the far shore, the wooden jetty with rowing boats on the left. Mia and Lea sit at the shore as small dark silhouettes."
+  }
+ ]
+}

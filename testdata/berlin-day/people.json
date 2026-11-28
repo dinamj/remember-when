@@ -1,0 +1,6 @@
+{
+ "mia": {"name": "Mia", "pronouns": "she/her", "color": "fuchsia"},
+ "jonas": {"name": "Jonas", "pronouns": "he/him", "color": "cobalt"},
+ "ben": {"name": "Ben", "pronouns": "he/him", "color": "tangerine"},
+ "lea": {"name": "Lea", "pronouns": "they/them", "color": "emerald"}
+}
