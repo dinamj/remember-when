@@ -8,10 +8,12 @@
   grid-template-areas: "stage brand" "stage main" "stage foot";
   column-gap: clamp(32px, 5vw, 80px);
   padding: 16px clamp(28px, 5vw, 72px) 16px 16px;
-  background: var(--bg);
+  background: transparent;
 }
 
-.landing-brand { grid-area: brand; display: flex; align-items: center; gap: 10px; padding-top: 18px; font-family: var(--display); font-weight: 800; font-size: 21px; }
+.landing-brand { grid-area: brand; display: flex; align-items: center; gap: 14px; padding-top: 18px; }
+.landing-brand .wordmark { font-size: 28px; }
+.landing-brand .brandmark { border-radius: 26%; }
 .landing-brand small { font-family: var(--body); font-weight: 500; font-size: 11px; color: var(--muted); border: 1px solid var(--line-2); border-radius: 999px; padding: 2px 7px; }
 
 /* the diorama: a lake afternoon behind the scene, the narrator's line in the player's subtitle look */
@@ -19,28 +21,29 @@
   grid-area: stage;
   position: relative; overflow: hidden; min-height: 560px;
   border-radius: 28px;
-  background: radial-gradient(120% 95% at 50% 38%, #fbfaf6 0%, #eef0e8 55%, #dde2d6 100%);
+  background: radial-gradient(80% 50% at 50% 100%, rgba(255, 170, 110, 0.35) 0%, transparent 70%), var(--sunset-sky);
+  box-shadow: var(--shadow-lg);
 }
 .landing-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .landing-stage .scene-labels { display: none; }
 .landing-caption {
   position: absolute; top: 18px; left: 20px; margin: 0; z-index: 1;
   font-size: 12px; color: var(--muted);
-  background: rgba(255, 255, 255, 0.7); border-radius: 999px; padding: 5px 11px;
+  background: rgba(255, 255, 255, 0.78); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border-radius: 999px; padding: 5px 11px; box-shadow: var(--shadow-sm);
 }
 .landing-sub {
   position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 1;
   width: min(620px, calc(100% - 40px));
   display: flex; gap: 14px; align-items: baseline;
-  background: rgba(35, 37, 42, 0.9); color: #f6f3ee; border-radius: 16px; padding: 13px 18px;
+  background: var(--narrator); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: #f6f3ee; border-radius: 18px; padding: 13px 18px; box-shadow: 0 12px 30px -12px rgba(31, 24, 56, 0.6);
 }
-.landing-sub .who { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #c9bcf7; white-space: nowrap; }
+.landing-sub .who { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--narrator-who); white-space: nowrap; }
 .landing-sub .line { font-size: 16px; line-height: 1.45; animation: landing-line 0.6s ease-out; }
 @keyframes landing-line { from { opacity: 0; } to { opacity: 1; } }
 
 /* the sign-in column */
 .landing-main { grid-area: main; align-self: center; display: flex; flex-direction: column; gap: 22px; max-width: 460px; padding: 40px 0; }
-.landing-main h1 { font-size: clamp(38px, 3.6vw, 54px); line-height: 1.02; font-weight: 800; letter-spacing: -0.025em; }
+.landing-main h1 { font-size: clamp(38px, 3.6vw, 54px); line-height: 1.02; font-weight: 800; letter-spacing: -0.03em; }
 .landing-lede { margin: 0; font-size: 17px; line-height: 1.55; color: var(--muted); max-width: 40ch; }
 .landing-signin { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; max-width: 360px; }
 .landing-reason { margin: 0; font-weight: 600; color: var(--accent-deep); }
@@ -66,7 +69,9 @@
     grid-template-areas: "brand" "stage" "main" "foot";
     padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
   }
-  .landing-brand { padding: 14px 0 12px; font-size: 19px; gap: 8px; }
+  .landing-brand { padding: 14px 0 12px; gap: 10px; }
+  .landing-brand .brandmark { width: 42px; height: 42px; }
+  .landing-brand .wordmark { font-size: 22px; }
   .landing-stage { min-height: 0; height: min(46vh, 420px); border-radius: 22px; }
   .landing-caption { top: 12px; left: 12px; font-size: 11px; padding: 4px 9px; }
   .landing-sub { bottom: 12px; width: calc(100% - 24px); flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 14px; }

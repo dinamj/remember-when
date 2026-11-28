@@ -75,10 +75,10 @@ export default function Join() {
   }
 
   const art = (
-    <div className="hero-art" style={{ background: 'linear-gradient(180deg,#eef0f6,#e2e2ee)' }}>
+    <div className="hero-art" style={{ background: 'linear-gradient(180deg,#f3eefd,#e9e2f7)' }}>
       {/* 3D hero: after the scene kit (step 3) */}
       <div className="quote">
-        <div className="eyebrow" style={{ color: '#c9bcf7' }}>Narrator</div>
+        <div className="eyebrow" style={{ color: 'var(--narrator-who)' }}>Narrator</div>
         <div style={{ fontSize: 16, lineHeight: 1.45 }}>
           “{me ? `${me.name} is back. The narrator pretends not to have noticed.` : `${name.trim() || 'Someone new'} has been invited. The snack table has been warned.`}”
         </div>
@@ -202,7 +202,7 @@ export default function Join() {
             </div>
           </div>
           <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 13, lineHeight: 1.5 }}>
-            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ width: 20, height: 20, margin: 0, accentColor: '#7a5ce6', flexShrink: 0 }} />
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ width: 20, height: 20, margin: 0, accentColor: '#6e4ae6', flexShrink: 0 }} />
             I agree that my face is matched in the photos of this day. Only people in this day can see the result.
           </label>
           {error && <div className="error" role="alert">{error}</div>}

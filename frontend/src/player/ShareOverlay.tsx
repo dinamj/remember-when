@@ -37,7 +37,7 @@ export default function ShareOverlay({ M, share, ctl }: { M: EpisodeModel; share
         <h2 id="shTitle">{M.dayName}</h2>
         <div className="poster">
           {share.photo && <img alt="Cover of the episode" src={share.photo} />}
-          <div className="ttl"><span style={{ fontSize: 13 }}>A Lore episode{M.seconds ? ' · ' + length(M.seconds) : ''}</span><b>{M.dayName}</b></div>
+          <div className="ttl"><span style={{ fontSize: 13 }}>A Remember When episode{M.seconds ? ' · ' + length(M.seconds) : ''}</span><b>{M.dayName}</b></div>
         </div>
         {share.bar !== null && <div className="bar" style={{ height: 8 }}><i style={{ width: share.bar + '%' }} /></div>}
         <span className="muted" style={{ fontSize: 13 }} aria-live="polite">{share.note}</span>

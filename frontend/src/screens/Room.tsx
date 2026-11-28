@@ -299,7 +299,7 @@ function Teaser({ day }: { day: Day }) {
   else line = `${top.name} added ${plural(top.photo_count, 'photo')}. The narrator is taking notes.`
   return (
     <div className="teaser">
-      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#c9bcf7" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ffb48c" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" style={{ flexShrink: 0 }}>
         <rect x="9" y="3" width="6" height="11" rx="3" />
         <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
       </svg>

@@ -4,7 +4,7 @@
 // Google brings the browser back to this same URL, so a join link (?t=) carries on as before. session.ts does the rest.
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { LoreMark } from '../components/TopBar.tsx'
+import { BrandMark, Wordmark } from '../components/TopBar.tsx'
 import lake from '../dev/examples/berlin-lake.json'
 import { clearNotice, continueAsTestUser, continueWithGoogle, testLoginOffered } from '../session.ts'
 import type { SceneLayout } from '../three/sceneKit.ts'
@@ -102,14 +102,14 @@ export default function Landing() {
   return (
     <div className="landing">
       <div className="landing-brand">
-        <LoreMark />
-        Lore <small>working name</small>
+        <BrandMark size={52} />
+        <Wordmark />
       </div>
       <Diorama />
       <main className="landing-main">
         <h1>Your group's day, told back by a narrator.</h1>
         <p className="landing-lede">
-          Everyone adds their photos of the day. Lore pools them, rebuilds the places you went and plays the day back as a short episode, with a narrator who has opinions.
+          Everyone adds their photos of the day. Remember When pools them, rebuilds the places you went and plays the day back as a short episode, with a narrator who has opinions.
         </p>
         <div className="landing-signin">
           {reason && <p className="landing-reason">{reason}</p>}

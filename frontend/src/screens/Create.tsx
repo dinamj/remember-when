@@ -79,7 +79,7 @@ export default function Create() {
         <div className="hero-art">
           {/* 3D hero: after the scene kit (step 3) */}
           <div className="quote">
-            <div className="eyebrow" style={{ color: '#c9bcf7' }}>Narrator</div>
+            <div className="eyebrow" style={{ color: 'var(--narrator-who)' }}>Narrator</div>
             <div style={{ fontSize: 16, lineHeight: 1.45 }}>“Everyone took photos. Nobody looked at them again. Until now.”</div>
           </div>
         </div>
@@ -89,7 +89,7 @@ export default function Create() {
             <div className="eyebrow">New day</div>
             <h1>Relive a day you spent together</h1>
             <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-              Everyone adds their photos. Lore finds who was where, rebuilds the places in 3D and tells the story of your day, with a narrator who has opinions.
+              Everyone adds their photos. Remember When finds who was where, rebuilds the places in 3D and tells the story of your day, with a narrator who has opinions.
             </p>
             <label className="label" htmlFor="dayName">
               Name of the day
