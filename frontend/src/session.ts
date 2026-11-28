@@ -3,9 +3,15 @@
 // Local backend: no logins; "who am I" per day lives in localStorage (me.ts).
 // Supabase backend: everyone signs in anonymously on their first visit (supabase-js keeps the session in localStorage
 // and refreshes its token), and the API knows the caller from the token: the day JSON says which person is theirs
-// (`me`) and whether they are the host (`is_host`). Nothing about accounts shows in the UI.
+// (`me`) and whether they are the host (`is_host`).
+//
+// "Keep my days" (Google): the anonymous login links a Google identity and
+// keeps its user id, so nothing changes on the server. If that Google account is already someone's login (another
+// phone, or before clearing site data), the browser signs in with Google instead and asks the API to move this
+// browser's days over (POST /api/me/merge with the anonymous login's token, kept in sessionStorage meanwhile).
+// The name and email shown come from supabase-js here; the API only ever uses the user id.
 
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { createClient, type AuthError, type Session, type SupabaseClient } from '@supabase/supabase-js'
 
 export type Config = { backend: 'local' } | { backend: 'supabase'; supabaseUrl: string | null; publishableKey: string | null }
 
@@ -43,16 +49,25 @@ async function start(): Promise<void> {
   if (config.backend !== 'supabase') return
   if (!config.supabaseUrl || !config.publishableKey)
     throw new StartError('The server runs on Supabase but has no SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY.')
-  client ??= createClient(config.supabaseUrl, config.publishableKey, {
-    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
-  })
+  if (!client) {
+    // PKCE: Google sends back a one-time ?code= instead of tokens in the URL. detectSessionInUrl off: start() handles
+    // the return itself (finishGoogle), before an anonymous sign-in could replace the session it needs.
+    client = createClient(config.supabaseUrl, config.publishableKey, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, flowType: 'pkce' },
+    })
+    client.auth.onAuthStateChange((_event, session) => setAccount(session))
+  }
   const unreachable = new StartError("Can't reach the sign-in service right now. Check the connection and try again.")
   try {
+    const back = returned
+    returned = null   // once: a retry after a failed start must not use the code again
+    if (back && (await finishGoogle(client, back))) return new Promise<void>(() => {})   // off to Google
     const { data, error } = await client.auth.getSession()
     if (error) throw error
-    if (data.session) return
+    if (data.session) return setAccount(data.session)
     const signIn = await client.auth.signInAnonymously()
     if (signIn.error) throw signIn.error
+    setAccount(signIn.data.session)
   } catch (err) {
     // network failures reach us as AuthRetryableFetchError (status 0) or a TypeError
     const status = (err as { status?: number }).status
@@ -73,4 +88,171 @@ export async function refreshedToken(): Promise<string | null> {
   if (!client) return null
   const { data, error } = await client.auth.refreshSession()
   return error ? null : (data.session?.access_token ?? null)
+}
+
+// ------------------------------------------------------------------ the account in the top bar
+
+/** Who is signed in, for the top bar only (never for a decision: the API decides from the user id). */
+export type Account = { userId: string; anonymous: boolean; email: string | null; name: string | null }
+type AccountState = { account: Account | null; notice: string | null }
+
+let state: AccountState = { account: null, notice: null }
+const listeners = new Set<() => void>()
+
+function update(changes: Partial<AccountState>): void {
+  state = { ...state, ...changes }
+  listeners.forEach((fn) => fn())
+}
+
+function setAccount(session: Session | null): void {
+  const u = session?.user
+  const meta = (u?.user_metadata ?? {}) as Record<string, unknown>
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  const account = u ? { userId: u.id, anonymous: !!u.is_anonymous, email: text(u.email), name: text(meta.full_name) ?? text(meta.name) } : null
+  const had = state.account
+  if (had && account && had.userId === account.userId && had.anonymous === account.anonymous && had.email === account.email && had.name === account.name) return
+  update({ account })
+}
+
+/** For useSyncExternalStore: the account (null in the local backend or before start) and a one-line notice after
+ *  coming back from Google. */
+export function subscribeAccount(fn: () => void): () => void {
+  listeners.add(fn)
+  return () => void listeners.delete(fn)
+}
+export const accountState = (): AccountState => state
+export const clearNotice = (): void => update({ notice: null })
+
+// ------------------------------------------------------------------ Google sign-in
+
+const PENDING = 'lore.google'          // sessionStorage: 'link' or 'signin', set just before leaving for Google
+const FROM_TOKEN = 'lore.google.from'  // sessionStorage: the anonymous login's access token, for the merge
+const RETURN_PARAMS = ['code', 'error', 'error_code', 'error_description']
+
+function session(key: string, value?: string | null): string | null {
+  try {
+    if (value === null) sessionStorage.removeItem(key)
+    else if (value !== undefined) sessionStorage.setItem(key, value)
+    return sessionStorage.getItem(key)
+  } catch {
+    return null   // storage blocked: Google sign-in then just doesn't come back to a merge
+  }
+}
+
+type Return = { step: string; code: string | null; error: string | null; errorCode: string | null }
+
+/** Coming back from Google: what it sent (?code= or an error, in the query or the hash), read and taken out of the
+ *  address bar when this module loads, before the router reads the URL. Only when this tab left for Google. */
+function readReturn(): Return | null {
+  const step = session(PENDING)
+  if (!step || typeof window === 'undefined') return null
+  const url = new URL(window.location.href)
+  const hash = new URLSearchParams(url.hash.slice(1))
+  const get = (k: string) => url.searchParams.get(k) ?? hash.get(k)
+  const ret = { step, code: get('code'), error: get('error'), errorCode: get('error_code') }
+  if (!ret.code && !ret.error && !ret.errorCode) {
+    // e.g. the back button on Google's page: nothing came back, and the anonymous session is still here
+    session(PENDING, null)
+    session(FROM_TOKEN, null)
+    return null
+  }
+  RETURN_PARAMS.forEach((k) => url.searchParams.delete(k))
+  if (RETURN_PARAMS.some((k) => hash.has(k))) url.hash = ''
+  window.history.replaceState(window.history.state, '', url.toString())
+  return ret
+}
+
+let returned = readReturn()
+
+/** Where Google sends the browser back: the page it started from. */
+function here(): string {
+  const { origin, pathname, search } = window.location
+  return origin + pathname + search
+}
+
+/** One short sentence for a failed start of Google sign-in. */
+function googleError(error: AuthError): string {
+  const text = `${error.code ?? ''} ${error.message}`.toLowerCase()
+  if (text.includes('not enabled') || text.includes('manual_linking_disabled') || text.includes('provider_disabled'))
+    return "Google sign-in isn't switched on for this app yet."
+  if (!error.status) return "Can't reach the sign-in service right now. Try again in a moment."
+  return "Google sign-in didn't start. Try again in a moment."
+}
+
+/** "Keep my days" / "Continue with Google". An anonymous login links Google (same user id, nothing moves). Returns an
+ *  error sentence, or null while the browser leaves for Google. */
+export async function continueWithGoogle(): Promise<string | null> {
+  if (!client) return "Google sign-in isn't available here."
+  session(PENDING, 'link')
+  const { error } = await client.auth.linkIdentity({ provider: 'google', options: { redirectTo: here() } })
+  if (!error) return null
+  session(PENDING, null)
+  return googleError(error)
+}
+
+/** Back from Google. Returns true when the browser is leaving for Google again (the account already existed). */
+async function finishGoogle(c: SupabaseClient, ret: Return): Promise<boolean> {
+  session(PENDING, null)
+  if (ret.code) {
+    const { error } = await c.auth.exchangeCodeForSession(ret.code)
+    if (error) {
+      session(FROM_TOKEN, null)
+      update({ notice: "Google sign-in didn't finish. Try again." })
+    } else if (ret.step === 'signin') {
+      await mergeEarlierLogin(c)
+    } else {
+      update({ notice: 'Your days are kept with your Google account now.' })
+    }
+    return false
+  }
+  if (ret.errorCode === 'identity_already_exists' && ret.step === 'link') {
+    // This Google account is already someone's login: sign in with it instead, and bring this browser's days along.
+    // The anonymous login's token is kept for the merge (valid for an hour; Google takes a minute at most).
+    const { data } = await c.auth.getSession()
+    if (data.session?.user.is_anonymous) session(FROM_TOKEN, data.session.access_token)
+    session(PENDING, 'signin')
+    const { error } = await c.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here() } })
+    if (!error) return true
+    session(PENDING, null)
+    session(FROM_TOKEN, null)
+    update({ notice: googleError(error) })
+    return false
+  }
+  // cancelled on Google's page (access_denied), or anything else Auth refused
+  session(FROM_TOKEN, null)
+  update({ notice: ret.error === 'access_denied' ? 'Google sign-in was cancelled.' : "Google sign-in didn't work. Try again later." })
+  return false
+}
+
+/** After signing in with an existing Google account: move the anonymous login's days to it (POST /api/me/merge). */
+async function mergeEarlierLogin(c: SupabaseClient): Promise<void> {
+  const from = session(FROM_TOKEN)
+  session(FROM_TOKEN, null)
+  if (!from) return
+  const { data } = await c.auth.getSession()
+  const token = data.session?.access_token
+  let moved: { days: string[] } | null = null
+  try {
+    const res = await fetch('/api/me/merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ from_token: from }),
+    })
+    if (res.ok) moved = (await res.json()) as { days: string[] }
+  } catch {
+    // network: same message as a refusal
+  }
+  if (!moved) update({ notice: "The days of this browser couldn't be moved to your Google account." })
+  else if (moved.days.length) update({ notice: 'The days of this browser are in your Google account now.' })
+}
+
+/** Sign out of Google on this browser only, then a fresh anonymous login (the app always has one). Returns an error
+ *  sentence, or null. */
+export async function signOutToAnonymous(): Promise<string | null> {
+  if (!client) return null
+  await client.auth.signOut({ scope: 'local' })   // 'global' (the default) would sign out every phone
+  const { data, error } = await client.auth.signInAnonymously()
+  if (error) return "Signed out, but couldn't start a new session. Reload the page."
+  setAccount(data.session)
+  return null
 }

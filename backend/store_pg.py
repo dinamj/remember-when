@@ -225,6 +225,40 @@ class PgRepo:
             sets.append("error = %s"); args.append(error)
         self.conn.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE id = %s", (*args, job_id))
 
+    # ---------------------------------------------------------------- a login's days
+    def user_days(self, user_id: str) -> list[dict]:
+        """The days this login hosts or has a person in, newest date first: {id, name, date, genre, is_host,
+        built_job} (built_job: an app build finished; days.my_days also counts an episode file)."""
+        rows = self._all(
+            "SELECT d.id, d.name, d.date, d.genre, d.host_user = %(u)s AS is_host, "
+            "EXISTS (SELECT 1 FROM jobs j WHERE j.day_id = d.id AND j.status = 'done') AS built_job "
+            "FROM days d WHERE d.host_user = %(u)s "
+            "OR EXISTS (SELECT 1 FROM people p WHERE p.day_id = d.id AND p.user_id = %(u)s) "
+            "ORDER BY d.date DESC, d.created_at DESC", {"u": user_id})
+        return [{**r, "date": r["date"].isoformat()} for r in rows]
+
+    def user_is_anonymous(self, user_id: str) -> bool | None:
+        """Whether the Auth user is anonymous now (None: no such user). A token keeps the is_anonymous it was issued
+        with for up to an hour, also after its user linked Google, so the merge asks the database as well."""
+        row = self._one("SELECT is_anonymous FROM auth.users WHERE id = %s", (user_id,))
+        return None if row is None else bool(row["is_anonymous"])
+
+    def merge_user(self, from_user: str, to_user: str) -> dict:
+        """Moves from_user's days to to_user (days.merge_logins; call inside tx()). Their people rows get to_user as
+        login, and the days they host get to_user as host. In a day where to_user already has a person, to_user's
+        person stays theirs and from_user's stays in the day without a login (one person per login and day).
+        Returns {days, people, hosted, unlinked}: the day ids touched, and how many rows each step changed."""
+        unlinked = [r["day_id"] for r in self._all(
+            "UPDATE people SET user_id = NULL WHERE user_id = %(f)s "
+            "AND day_id IN (SELECT day_id FROM people WHERE user_id = %(t)s) RETURNING day_id",
+            {"f": from_user, "t": to_user})]
+        people = [r["day_id"] for r in self._all(
+            "UPDATE people SET user_id = %(t)s WHERE user_id = %(f)s RETURNING day_id", {"f": from_user, "t": to_user})]
+        hosted = [r["id"] for r in self._all(
+            "UPDATE days SET host_user = %(t)s WHERE host_user = %(f)s RETURNING id", {"f": from_user, "t": to_user})]
+        return {"days": sorted({*unlinked, *people, *hosted}), "people": len(people), "hosted": len(hosted),
+                "unlinked": sorted(unlinked)}
+
     # ---------------------------------------------------------------- tests and tools
     def user_exists(self, user_id: str) -> bool:
         """A Supabase Auth user with this id (tools/move_day.py checks --host-user)."""

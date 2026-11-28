@@ -12,6 +12,8 @@ route but palette and genres needs a login (auth.py), and who may do what is dec
 - join (add a person): with the invite token, or as the host; one person per login and day;
 - upload photos: only as your own person (403 otherwise);
 - change the day, build it: only the host (403 otherwise). The invite token is only shown to the host.
+- list "your days" (GET /days): only the caller's own, as host or person;
+- move an anonymous login's days to the caller (POST /me/merge): with that login's token (merge_logins).
 No people.json in Storage: the build writes it from the rows (step 3).
 """
 import datetime as dt
@@ -31,6 +33,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
+import auth
 import files as storage
 import store
 from auth import Caller, caller
@@ -306,6 +309,64 @@ def patch_day(day_id: str, body: DayPatch, who: Caller = Depends(caller)):
             with r.tx():
                 r.update_day(day_id, **changes)
         return day_out(r, day_id, acc)
+
+
+# ------------------------------------------------------------------ a login's days
+@router.get("/days")
+def my_days(who: Caller = Depends(caller)):
+    """The Home screen's "Your days". Supabase backend: the days the caller hosts or has a person in, never anyone
+    else's. Local backend (suggestion, Claude): every day, since without logins everyone may open every day anyway;
+    is_host is None there (the browser remembers it, frontend/src/me.ts)."""
+    with store.repo() as r:
+        rows = r.user_days(who.user_id) if store.supabase() else r.all_days()
+    # a day counts as built after an app build, or with its episode file (CLI-built or imported days: is_built);
+    # the file check is one Storage request per day, so only for days without a finished build, side by side
+    unknown = [d for d in rows if not d["built_job"]]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        episodes = dict(zip((d["id"] for d in unknown), pool.map(lambda d: has_episode(d["id"], d["genre"]), unknown)))
+    return [{"id": d["id"], "name": d["name"], "date": d["date"], "built": d["built_job"] or episodes[d["id"]],
+             "is_host": d["is_host"]} for d in rows]
+
+
+class MergeIn(BaseModel):
+    from_token: str
+
+
+@router.post("/me/merge")
+def merge_logins(body: MergeIn, who: Caller = Depends(caller)):
+    """After "Keep my days" found the Google account already in use (another phone, cleared site data): the browser
+    signed in with Google and sends the anonymous login it had before (from_token, its access token). That login's
+    days move to the caller: its people rows and the days it hosts (store_pg.PgRepo.merge_user, one transaction).
+
+    from_token is checked like any login token (auth.verified_claims: signature, expiry, audience, issuer), and must
+    belong to an anonymous user, by its claims and by Auth's users table now. Never from a real account: holding a
+    token of someone's account would otherwise be enough to pull their days for good. Holding an anonymous login's
+    token already gives full access to its days, so moving them gives nothing new.
+
+    Local backend: 404, there are no logins to merge (suggestion, Claude)."""
+    if not store.supabase():
+        raise HTTPException(404, "Not found")
+    try:
+        claims = auth.verified_claims(body.from_token.strip())
+    except HTTPException as exc:
+        # 403, not 401: the caller's own login is fine (a 401 would make the app renew it and retry). An expired token
+        # (an hour after it was issued) ends here too; the app then says those days couldn't be moved.
+        if exc.status_code != 401:
+            raise
+        raise HTTPException(403, "That earlier sign-in isn't valid any more, so its days can't be moved.")
+    from_user = str(claims["sub"])
+    if from_user == who.user_id:
+        return {"days": [], "people": 0, "hosted": 0, "unlinked": []}
+    if claims.get("is_anonymous") is not True:
+        raise HTTPException(403, "Only the days of an anonymous login can be moved.")
+    with store.repo() as r:
+        if r.user_is_anonymous(from_user) is not True:   # linked to an account since the token was issued, or deleted
+            raise HTTPException(403, "Only the days of an anonymous login can be moved.")
+        try:
+            with r.tx():
+                return r.merge_user(from_user, who.user_id)
+        except store.Conflict:   # the caller joined one of those days at the same moment
+            raise HTTPException(409, "Something changed at the same moment. Try again.")
 
 
 # ------------------------------------------------------------------ people

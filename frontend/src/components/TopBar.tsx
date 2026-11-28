@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { health } from '../api.ts'
+import AccountMenu from './AccountMenu.tsx'
 
 const STEPS = [
   { key: 'create', label: 'Create' },
@@ -82,6 +83,7 @@ export default function TopBar() {
       <span className={`health ${badge.cls}`} role="status" title="Checks /api/health every 10 s">
         {badge.text}
       </span>
+      <AccountMenu />
     </header>
   )
 }

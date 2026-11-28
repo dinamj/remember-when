@@ -162,7 +162,9 @@ site_url = "http://localhost:5173"
 # The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
 # external_url = ""
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-additional_redirect_urls = ["http://127.0.0.1:5173"]
+# Google sign-in comes back to the page it started from (session.ts), so the whole app is allowed: ./dev.sh (5173)
+# and a second Vite for checks (5175), as localhost and 127.0.0.1.
+additional_redirect_urls = ["http://127.0.0.1:5173", "http://localhost:5173/**", "http://127.0.0.1:5173/**", "http://localhost:5175/**", "http://127.0.0.1:5175/**"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.
@@ -342,6 +344,19 @@ url = ""
 # If enabled, the nonce check will be skipped. Required for local sign in with Google auth.
 skip_nonce_check = false
 # If enabled, it will allow the user to successfully authenticate when the provider does not return an email address.
+email_optional = false
+
+# Google sign-in ("Keep my days"). Off locally: `supabase start` must work without Google
+# credentials. To try it on the local stack: a Google OAuth client (type Web) with the redirect URI
+# http://127.0.0.1:54321/auth/v1/callback, both values in the shell that runs `supabase start`, and enabled = true here
+# (not committed). Unset env() values stay as they are; with enabled = false nothing reads them.
+[auth.external.google]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+redirect_uri = ""
+url = ""
+skip_nonce_check = false
 email_optional = false
 
 # Allow Solana wallet holders to sign in to your project via the Sign in with Solana (SIWS) standard.

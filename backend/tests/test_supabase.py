@@ -4,7 +4,7 @@ Postgres and Storage exactly as in the local backend.
 Runs only against the LOCAL Supabase stack (`npx --yes supabase@3.1.0 start`), never a hosted project: the settings
 come from .env.supabase-local or `npx --yes supabase@3.1.0 status`, and every URL must point at this machine.
 Without the stack the tests skip. Logins are real anonymous sign-ins on the local Auth (3 per run; the local limit is
-30 per hour). Every day, file and user made here is deleted again.
+30 per hour), plus an email login per merge test, standing in for a Google user. Every day, file and user made here is deleted again.
 """
 import hashlib
 import json
@@ -265,6 +265,114 @@ def test_config_never_gives_the_secret_key(monkeypatch):
     assert "sb_secret" not in r.text
     monkeypatch.setenv("RELIVE_BACKEND", "local")
     assert TestClient(main.app).get("/api/config").json() == {"backend": "local"}
+
+
+# ------------------------------------------------------------------ Google sign-in: your days, merging logins
+@pytest.fixture
+def account(api, supa):
+    """A login that isn't anonymous, standing in for a Google user (Google itself can't run locally): an email user
+    made with the local Auth's admin API, signed in with its password. Afterwards its days, files and the user are
+    deleted."""
+    import secrets
+
+    import httpx
+
+    import files
+
+    base, secret = supa["SUPABASE_URL"], supa["SUPABASE_SECRET_KEY"]
+    email, password = f"relive-test-{secrets.token_hex(6)}@example.test", secrets.token_urlsafe(18)
+    r = httpx.post(f"{base}/auth/v1/admin/users", json={"email": email, "password": password, "email_confirm": True},
+                   headers={"apikey": secret})
+    r.raise_for_status()
+    user_id = r.json()["id"]
+    try:
+        r = httpx.post(f"{base}/auth/v1/token?grant_type=password", json={"email": email, "password": password},
+                       headers={"apikey": supa["SUPABASE_PUBLISHABLE_KEY"]})
+        if r.status_code == 429:
+            pytest.skip("local Auth's sign-in limit reached (30 per hour); try again later")
+        r.raise_for_status()
+        yield {"token": r.json()["access_token"], "id": user_id}
+    finally:
+        days = [row[0] for row in db(supa, "DELETE FROM days WHERE host_user = %s RETURNING id", (user_id,))]
+        for day_id in days:
+            files.SupabaseFiles().delete_day(day_id)
+        httpx.delete(f"{base}/auth/v1/admin/users/{user_id}", headers={"apikey": secret})
+
+
+def merge(c, into, from_token):
+    return c.post("/api/me/merge", json={"from_token": from_token}, headers=h(into) if into else {})
+
+
+def test_my_days_lists_only_the_callers_days(api, users):
+    host, guest, outsider = users["host"], users["guest"], users["outsider"]
+    first, second = make_day(api, host, "First"), make_day(api, host, "Second")
+    assert join(api, second, guest, "Ben", "tangerine", t=second["invite_token"]).status_code == 201
+    theirs = make_day(api, outsider, "Not yours")
+
+    def listed(user):
+        r = api.get("/api/days", headers=h(user))
+        assert r.status_code == 200, r.text
+        return {d["id"]: d["is_host"] for d in r.json()}
+
+    assert listed(host) == {first["id"]: True, second["id"]: True}
+    assert listed(guest) == {second["id"]: False}             # a guest sees the day they joined, nothing else
+    assert listed(outsider) == {theirs["id"]: True}
+    assert api.get("/api/days").status_code == 401
+
+
+def test_merge_moves_an_anonymous_logins_days(api, users, account):
+    """The second phone: Google is already someone's account, so the app signs in with it and moves the anonymous
+    login's days over: the day it hosts and the day it joined."""
+    anon, host = users["guest"], users["host"]
+    own = make_day(api, anon, "Hosted by the anonymous login")
+    assert join(api, own, anon, "Mia", "fuchsia", host="true").status_code == 201
+    joined = make_day(api, host, "Joined by the anonymous login")
+    assert join(api, joined, anon, "Ben", "tangerine", t=joined["invite_token"]).status_code == 201
+
+    r = merge(api, account, anon["token"])
+    assert r.status_code == 200, r.text
+    assert r.json() == {"days": sorted([own["id"], joined["id"]]), "people": 2, "hosted": 1, "unlinked": []}
+    got = api.get(f"/api/days/{own['id']}", headers=h(account)).json()
+    assert (got["me"], got["is_host"]) == ("mia", True) and got["invite_token"] == own["invite_token"]
+    got = api.get(f"/api/days/{joined['id']}", headers=h(account)).json()
+    assert (got["me"], got["is_host"]) == ("ben", False)
+    assert api.get(f"/api/days/{own['id']}", headers=h(anon)).status_code == 404   # the anonymous login has nothing left
+    assert merge(api, account, anon["token"]).json()["days"] == []                 # again: nothing to move
+    assert merge(api, account, account["token"]).json()["days"] == []              # from yourself: nothing to do
+
+
+def test_merge_refuses_real_accounts_and_bad_tokens(api, users, account, supa):
+    """Only an anonymous login's days can be moved, and only with its valid token: otherwise any token of a real
+    account would be enough to pull its days for good."""
+    import jwt
+
+    anon = users["guest"]
+    day = make_day(api, account, "The account's own day")
+    assert merge(api, anon, account["token"]).status_code == 403                # a real account's token
+    head, _, sig = account["token"].split(".")
+    claims = jwt.decode(account["token"], options={"verify_signature": False})
+    faked = jwt.utils.base64url_encode(json.dumps({**claims, "is_anonymous": True}).encode()).decode()
+    assert merge(api, anon, f"{head}.{faked}.{sig}").status_code == 403         # its claims changed: bad signature
+    assert merge(api, anon, "nonsense").status_code == 403
+    assert merge(api, None, account["token"]).status_code == 401                # no login of your own
+    assert db(supa, "SELECT host_user::text FROM days WHERE id = %s", (day["id"],)) == [(account["id"],)]
+
+
+def test_merge_keeps_the_callers_person_in_a_shared_day(api, users, account, supa):
+    """Both logins are in the same day: the caller keeps their own person; the anonymous one's person stays in the day
+    without a login, and the hosting still moves."""
+    anon = users["guest"]
+    day = make_day(api, anon)
+    assert join(api, day, anon, "Mia", "fuchsia", host="true").status_code == 201
+    assert join(api, day, account, "Ben", "tangerine", t=day["invite_token"]).status_code == 201
+
+    r = merge(api, account, anon["token"])
+    assert r.status_code == 200, r.text
+    assert r.json() == {"days": [day["id"]], "people": 0, "hosted": 1, "unlinked": [day["id"]]}
+    got = api.get(f"/api/days/{day['id']}", headers=h(account)).json()
+    assert (got["me"], got["is_host"], got["host_person"]) == ("ben", True, "mia")
+    assert db(supa, "SELECT id, user_id::text FROM people WHERE day_id = %s ORDER BY seq", (day["id"],)) == [
+        ("mia", None), ("ben", account["id"])]
 
 
 # ------------------------------------------------------------------ who may change a day

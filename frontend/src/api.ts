@@ -113,6 +113,18 @@ export type Day = {
   invite_token?: string
 }
 
+/** A day in "Your days" on the Home screen (GET /api/days). */
+export type MyDay = {
+  id: string
+  name: string
+  /** YYYY-MM-DD */
+  date: string
+  /** an episode is there to watch */
+  built: boolean
+  /** Supabase backend: the caller created the day; local backend: null (me.ts remembers it) */
+  is_host: boolean | null
+}
+
 export type Photo = {
   /** <person>/<file name> */
   id: string
@@ -189,6 +201,11 @@ export function getGenres(): Promise<Genre[]> {
 
 export function createDay(name: string, date: string): Promise<Day> {
   return sendJSON<Day>('POST', '/days', { name, date })
+}
+
+/** The caller's days, newest first: as host or person (Supabase backend); every day (local backend, no logins). */
+export function listMyDays(): Promise<MyDay[]> {
+  return getJSON<MyDay[]>('/days')
 }
 
 /** t: the invite token, so the join screen can show the day before joining (Supabase backend). */

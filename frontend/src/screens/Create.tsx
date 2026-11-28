@@ -1,8 +1,54 @@
-import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { createDay, importBerlin } from '../api.ts'
-import { setHost, setMe } from '../me.ts'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { createDay, importBerlin, listMyDays, type MyDay } from '../api.ts'
+import { formatDate } from '../format.ts'
+import { isHost, setHost, setMe } from '../me.ts'
 import { supabaseMode } from '../session.ts'
+import { useAccount } from '../useAccount.ts'
+
+/** "Your days": the days this login hosts or joined (Supabase), every day on this computer (local). Nothing when
+ *  there are none, or when the list can't be loaded (it's a shortcut, the links still work). */
+function YourDays() {
+  const userId = useAccount().account?.userId
+  const [days, setDays] = useState<MyDay[] | null>(null)
+  useEffect(() => {
+    if (supabaseMode() && !userId) return   // between signing out and the new anonymous login
+    let alive = true
+    listMyDays()
+      .then((d) => alive && setDays(d))
+      .catch(() => alive && setDays(null))
+    return () => {
+      alive = false
+    }
+  }, [userId])   // again after signing in or out: another login, other days
+  if (!days?.length) return null
+  return (
+    <section className="card mydays" aria-labelledby="yourDays">
+      <h2 id="yourDays">Your days</h2>
+      <ul>
+        {days.map((d) => {
+          const host = d.is_host ?? isHost(d.id)
+          return (
+            <li key={d.id}>
+              <Link className="day-name" to={`/d/${d.id}`}>
+                {d.name}
+              </Link>
+              <span className="when">
+                {formatDate(d.date)}
+                {host ? ' · host' : supabaseMode() ? ' · guest' : ''}
+              </span>
+              {d.built && (
+                <Link className="watch" to={`/d/${d.id}/play`}>
+                  Watch
+                </Link>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
 
 /** 1 Create (host): name and date of the day. */
 export default function Create() {
@@ -55,6 +101,7 @@ export default function Create() {
           </div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <YourDays />
           <form className="card form" onSubmit={onCreate}>
             <div className="eyebrow">New day</div>
             <h1>Relive a day you spent together</h1>

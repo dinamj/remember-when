@@ -7,7 +7,8 @@ The browser signs in with Supabase (anonymously at first) and sends its access t
   "authenticated" and issuer SUPABASE_URL/auth/v1.
 - A project still on the legacy shared secret (HS256): we don't hold that secret, so Supabase Auth checks the token
   (GET /auth/v1/user), which also catches a signed-out session.
-Only the user id (`sub`) is used, never user_metadata (users can edit that themselves).
+Only the user id (`sub`) is used, never user_metadata (users can edit that themselves). The one other claim read is
+`is_anonymous`, and only to refuse merging days out of a real account (days.merge_logins).
 
 In the local backend there are no logins: every request is the same anonymous caller with no user id, and the
 access rules in days.py let it do everything, as before.
@@ -52,6 +53,12 @@ def jwks_client(url: str) -> jwt.PyJWKClient:
 
 def verify(token: str) -> str:
     """The user id of a valid Supabase access token; HTTPException 401 otherwise (503 if Auth can't be reached)."""
+    return str(verified_claims(token)["sub"])
+
+
+def verified_claims(token: str) -> dict:
+    """The claims of a valid Supabase access token (signature, expiry, audience, issuer): always sub, and is_anonymous
+    as Auth sets it. HTTPException 401 otherwise (503 if Auth can't be reached)."""
     url = os.environ["SUPABASE_URL"].rstrip("/")
     try:
         alg = jwt.get_unverified_header(token).get("alg")
@@ -72,7 +79,7 @@ def verify(token: str) -> str:
         raise unauthorized("That login token isn't valid. Sign in again.")
     if claims.get("role") != "authenticated" or not claims.get("sub"):
         raise unauthorized("That token isn't a user's login. Sign in again.")
-    return str(claims["sub"])
+    return claims
 
 
 def user_from_auth(url: str, token: str) -> dict:
@@ -87,4 +94,4 @@ def user_from_auth(url: str, token: str) -> dict:
     if r.status_code != 200:
         raise HTTPException(503, "Can't check logins right now. Try again in a moment.")
     user = r.json()
-    return {"sub": user.get("id"), "role": user.get("role") or user.get("aud")}
+    return {"sub": user.get("id"), "role": user.get("role") or user.get("aud"), "is_anonymous": user.get("is_anonymous")}

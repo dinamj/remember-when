@@ -214,6 +214,14 @@ class SqliteRepo:
         """name, date, genre, host_person."""
         self.conn.execute(f"UPDATE days SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?", (*changes.values(), day_id))
 
+    def all_days(self) -> list[dict]:
+        """Every day, newest date first (days.my_days: no logins here, so everyone may open every day). Same keys as
+        PgRepo.user_days; is_host None: the browser remembers that (frontend/src/me.ts)."""
+        rows = self.conn.execute("SELECT id, name, date, genre, EXISTS (SELECT 1 FROM jobs j WHERE j.day_id = days.id "
+                                 "AND j.status = 'done') AS built_job FROM days ORDER BY date DESC, created_at DESC, rowid DESC")
+        return [{"id": r["id"], "name": r["name"], "date": r["date"], "genre": r["genre"], "is_host": None,
+                 "built_job": bool(r["built_job"])} for r in rows]
+
     # ---------------------------------------------------------------- people
     @staticmethod
     def _person(row) -> dict:
