@@ -1,7 +1,17 @@
-import { useMemo, useRef, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import type { PlayerController } from './controller.ts'
 import type { EpisodeModel } from './episode.ts'
-import { clamp, fmt, skyColor, sunAt } from './util.ts'
+import { buildScale, edgeLabels } from './timelineScale.ts'
+import { skyColor, sunAt } from './util.ts'
+
+/** Text widths for the scale, measured in the page's own font (a guess before fonts load is fine: it's redone on resize). */
+let measureCtx: CanvasRenderingContext2D | null = null
+function textW(text: string, font: string): number {
+  measureCtx = measureCtx || document.createElement('canvas').getContext('2d')
+  if (!measureCtx) return text.length * 7
+  measureCtx.font = font
+  return measureCtx.measureText(text).width
+}
 
 const icon = (d: string) => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
@@ -24,32 +34,64 @@ const TROPHY = (
 )
 
 /** Controls (previous, play, next, sound) and the chapter bar with the sky of the day, photo dots and
- *  the playhead. The photos taken on the way sit on their trip as dots in
+ *  the playhead. Place-first, not linear in time: each
+ *  place's block is wide enough for its name, with its arrival and departure times on its edges (timelineScale.ts). The photos taken on the way sit on their trip as dots in
  *  the photographer's colour, where the group passes them; clicking one opens it. After the day's end, set apart by a
  *  gap, the award ceremony's block: clicking it goes to the ceremony, and the playhead sits on it while it's on. */
 export default function Timeline({ M, t, playing, voice, ctl, ceremony }: Props) {
-  const { DAY } = M
+  const dayRef = useRef<HTMLDivElement>(null)
   const chaptersRef = useRef<HTMLDivElement>(null)
   const drag = useRef(false)
-  const pct = (x: number) => ((x - DAY.start) / (DAY.end - DAY.start) * 100) + '%'
+  // the space the day has, px, and whether it's the phone layout (smaller minimums and text, as in player.css)
+  const [avail, setAvail] = useState(0)
+  const [phone, setPhone] = useState(() => window.matchMedia('(max-width: 640px)').matches)
+  useLayoutEffect(() => {
+    const el = dayRef.current; if (!el) return
+    const mq = window.matchMedia('(max-width: 640px)')
+    const ro = new ResizeObserver(() => { setAvail(el.clientWidth); setPhone(mq.matches) })
+    ro.observe(el); setAvail(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+  // names are measured in the page's web fonts: measure again once they've loaded
+  const [fonts, setFonts] = useState(0)
+  useEffect(() => { let alive = true; void document.fonts?.ready.then(() => { if (alive) setFonts((n) => n + 1) }); return () => { alive = false } }, [])
+
+  const S = useMemo(() => {
+    const family = getComputedStyle(document.body).fontFamily, mono = getComputedStyle(document.documentElement).getPropertyValue('--mono') || 'monospace'
+    const nameFont = `600 ${phone ? 11 : 12}px ${family}`, pad = (phone ? 12 : 20) + 4   // + a little slack: an exact fit still gets "…"
+    const timeFont = `11px ${mono}`
+    const scale = buildScale(M, Math.max(avail, 1), {
+      placeMax: 160, tripMin: phone ? 8 : 12, edgeMin: phone ? 4 : 6,
+      nameW: (n) => textW(n, nameFont) + pad, timeW: textW('00:00', timeFont),
+    })
+    return { scale, labels: edgeLabels(scale, (t) => textW(t, timeFont) + 2) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fonts: measure again when the web fonts are in
+  }, [M, avail, phone, fonts])
 
   const fixed = useMemo(() => {
-    const pc = (x: number) => ((x - DAY.start) / (DAY.end - DAY.start) * 100) + '%'
-    const ticks: string[] = []
-    for (let h = DAY.start / 60; h <= DAY.end / 60; h += 2) ticks.push(String(h).padStart(2, '0') + ':00')
+    const sc = S.scale, pc = (x: number) => (x / sc.width * 100) + '%'
+    // the sky: the time of day's colour at each block's edges and middle, where that time sits on the scale
     const stops: string[] = []
-    for (let i = 0; i <= 12; i++) { const x = DAY.start + (DAY.end - DAY.start) * i / 12, s = sunAt(x); stops.push('#' + skyColor(s.p, s.after).getHexString() + ' ' + (i / 12 * 100) + '%') }
-    const chaps = [
-      ...M.places.map((pl) => ({ key: pl.id, from: pl.from, to: pl.to, label: pl.name + ' · ' + fmt(pl.from), color: pl.color as string | undefined, travel: false })),
-      ...M.travels.map((g, i) => ({ key: 'travel' + i, from: g.from, to: g.to, label: '', color: undefined, travel: true })),
-    ].map((c) => ({ ...c, left: pc(c.from), width: 'calc(' + pc(c.to) + ' - ' + pc(c.from) + ')' }))
-    const dots = M.allPhotos.map((ph) => ({ key: ph.id, left: pc(ph.time) }))
-    const way = M.wayPhotos.map((ph) => ({ ph, left: pc(ph.way!.t), color: M.P[ph.by]?.color, label: 'Photo on the way by ' + (M.P[ph.by]?.name ?? ph.by) + ' · ' + ph.t }))
-    return { ticks, sky: 'linear-gradient(90deg,' + stops.join(',') + ')', chaps, dots, way }
-  }, [M, DAY])
+    sc.segs.forEach((g) => [g.t0, (g.t0 + g.t1) / 2, g.t1].forEach((x) => { const s = sunAt(x); stops.push('#' + skyColor(s.p, s.after).getHexString() + ' ' + pc(sc.x(x))) }))
+    const chaps = sc.segs.filter((g) => g.kind !== 'edge').map((g) => ({
+      key: g.place ? g.place.id : 'travel' + g.t0, from: g.t0, to: g.t1, label: g.place?.name ?? '', color: g.place?.color as string | undefined,
+      travel: g.kind === 'trip', left: pc(g.x0), width: pc(g.x1 - g.x0) }))
+    const dots = M.allPhotos.map((ph) => ({ key: ph.id, left: pc(sc.x(ph.time)) }))
+    const way = M.wayPhotos.map((ph) => ({ ph, left: pc(sc.x(ph.way!.t)), color: M.P[ph.by]?.color, label: 'Photo on the way by ' + (M.P[ph.by]?.name ?? ph.by) + ' · ' + ph.t }))
+    const times = S.labels.map((l) => ({ text: l.text, left: pc(l.x) }))
+    return { sky: 'linear-gradient(90deg,' + stops.join(',') + ')', chaps, dots, way, times }
+  }, [M, S])
+
+  const scrolls = S.scale.width > avail + 1
+  const head = S.scale.x(t)
+  // a timeline wider than the screen keeps the playhead in view
+  useEffect(() => {
+    const el = dayRef.current; if (!el || !scrolls || drag.current) return
+    if (head < el.scrollLeft + 24 || head > el.scrollLeft + el.clientWidth - 24) el.scrollTo({ left: head - el.clientWidth / 2, behavior: 'smooth' })
+  }, [head, scrolls])
 
   // drag anywhere on the bar to move through the day
-  const toT = (e: PointerEvent) => { const r = chaptersRef.current!.getBoundingClientRect(); return DAY.start + clamp((e.clientX - r.left) / r.width, 0, 1) * (DAY.end - DAY.start) }
+  const toT = (e: PointerEvent) => { const r = chaptersRef.current!.getBoundingClientRect(); return S.scale.t((e.clientX - r.left) / r.width * S.scale.width) }
   const down = (e: PointerEvent<HTMLDivElement>) => { drag.current = true; e.currentTarget.setPointerCapture(e.pointerId); ctl?.scrubTo(toT(e), true) }
   const move = (e: PointerEvent<HTMLDivElement>) => { if (drag.current) ctl?.scrubTo(toT(e), false) }
   const up = () => { drag.current = false }
@@ -71,13 +113,14 @@ export default function Timeline({ M, t, playing, voice, ctl, ceremony }: Props)
         </button>
       </div>
       <div className="track">
-        <div className="day" onPointerDown={down} onPointerMove={move} onPointerUp={up}>
-          <div className="ticks">{fixed.ticks.map((s) => <span key={s}>{s}</span>)}</div>
+        <div className={'day' + (scrolls ? ' scrolls' : '')} ref={dayRef}>
+        <div className="dayin" style={scrolls ? { width: S.scale.width } : undefined} onPointerDown={down} onPointerMove={move} onPointerUp={up}>
+          <div className="ticks">{fixed.times.map((d, i) => <span key={i} style={{ left: d.left }}>{d.text}</span>)}</div>
           <div className="chapters" ref={chaptersRef}>
             <div className="sky" style={{ background: fixed.sky }} />
             {fixed.chaps.map((c) => (
               <div key={c.key} className={'chap' + (c.travel ? ' travel' : '')} style={{ left: c.left, width: c.width, background: c.color }}
-                aria-current={String(!ceremony && t >= c.from && t <= c.to) as 'true' | 'false'}>{c.label}</div>
+                aria-current={String(!ceremony && t >= c.from && t <= c.to) as 'true' | 'false'}>{c.label && <span>{c.label}</span>}</div>
             ))}
             {fixed.dots.map((d) => <span key={d.key} className="pdot" style={{ left: d.left }} />)}
             {fixed.way.map((d) => (
@@ -85,7 +128,8 @@ export default function Timeline({ M, t, playing, voice, ctl, ceremony }: Props)
                 onPointerDown={(e) => e.stopPropagation()} onClick={() => ctl?.clickWayPhoto(d.ph)} />
             ))}
           </div>
-          {!ceremony && <div className="playhead" style={{ left: pct(t) }} />}
+          {!ceremony && <div className="playhead" style={{ left: (head / S.scale.width * 100) + '%' }} />}
+        </div>
         </div>
         {M.ceremony.length > 0 && (
           <div className="cer">

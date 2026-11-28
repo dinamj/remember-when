@@ -79,14 +79,20 @@
 .ctl[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-deep); }
 .track { position: relative; user-select: none; touch-action: none; display: flex; gap: 8px; }
 .day { position: relative; flex: 1 1 auto; min-width: 0; }
-.ticks { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: var(--muted); margin: 0 0 6px; }
+/* a day whose places don't fit at their minimum width scrolls sideways (the Awards block stays put on the right) */
+.day.scrolls { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding-bottom: 4px; }
+.dayin { position: relative; }
+/* no hour axis (the scale isn't linear): each place's arrival and departure, centred on its block's edges */
+.ticks { position: relative; height: 13px; font-family: var(--mono); font-size: 11px; line-height: 13px; color: var(--muted); margin: 0 0 6px; }
+.ticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 .chapters { position: relative; height: 44px; border-radius: 12px; overflow: hidden; cursor: pointer; }
 .pdot { position: absolute; bottom: 4px; width: 7px; height: 7px; border-radius: 50%; background: #ffffff; border: 2px solid var(--accent); transform: translateX(-50%); pointer-events: none; }
 .pdot.way { width: 7px; height: 7px; bottom: 4px; padding: 0; border: 1px solid #fff; box-shadow: 0 0 0 1px rgba(35,37,42,0.18); pointer-events: auto; cursor: pointer; }
 .pdot.way:hover, .pdot.way:focus-visible { transform: translateX(-50%) scale(1.45); outline: none; z-index: 1; }
 .sky { position: absolute; inset: 0; }
-.chap { pointer-events: none; position: absolute; top: 4px; bottom: 15px; border-radius: 7px; display: flex; align-items: center; padding: 0 10px; font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; border: 0; text-align: left; }
-.chap.travel { background: repeating-linear-gradient(135deg, rgba(35,37,42,0.07) 0 6px, transparent 6px 12px); color: var(--muted); font-weight: 500; }
+.chap { pointer-events: none; position: absolute; top: 4px; bottom: 15px; border-radius: 7px; display: flex; align-items: center; padding: 0 10px; min-width: 0; box-sizing: border-box; font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; border: 0; text-align: left; }
+.chap > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.chap.travel { padding: 0; background: repeating-linear-gradient(135deg, rgba(35,37,42,0.07) 0 6px, transparent 6px 12px); color: var(--muted); font-weight: 500; }
 .chap[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--ink); }
 .playhead { position: absolute; top: 18px; bottom: -4px; width: 0; pointer-events: none; }
 .playhead::before { content: ""; position: absolute; left: -1.5px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--accent); }
@@ -149,7 +155,6 @@
   .controls > :first-child { grid-column: 2; }
   .controls .sound { justify-self: end; }
   .play { width: 54px; height: 54px; }
-  .ticks span:nth-child(even) { visibility: hidden; }
   .chapters { height: 40px; }
   .chap { font-size: 11px; padding: 0 6px; }
   .cerblock { height: 40px; padding: 0 11px; }
