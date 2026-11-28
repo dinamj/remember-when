@@ -6,9 +6,8 @@
 import type { EpisodeModel, PPhoto, PPole } from './episode.ts';
 import { placeAt } from './episode.ts';
 import type { PlayerEngine } from './engine/PlayerEngine.ts';
-import { canRecord, EpisodeRecorder, slugify } from './recorder.ts';
 import { RULES, tripMs } from './rules.ts';
-import { recordTap, sfxDrumroll, sfxFanfare } from './sfx.ts';
+import { sfxDrumroll, sfxFanfare } from './sfx.ts';
 import { NarratorVoice } from './voice.ts';
 import { clamp, ease, lerp, reduceMotion, sleep } from './util.ts';
 
@@ -33,10 +32,6 @@ export interface ShareUi {
   /** the poster: the last award's photo */
   photo: string;
   note: string;
-  /** the progress bar while a video is recorded (percent), or null */
-  bar: number | null;
-  /** recording: Save and Watch again are off */
-  busy: boolean;
 }
 
 export interface PlayerUi {
@@ -74,10 +69,6 @@ export class PlayerController {
   /** the ceremony's cancel token, and its "Next" button while it waits */
   private cerTok = 0;
   private cerNext: (() => void) | null = null;
-  /** how far the ceremony is (for the recording's progress): 0 at the start, one per award, one for the star of the day */
-  private cerStep = 0;
-  private recorder: EpisodeRecorder | null = null;
-  private recTimer = 0;
   /** the narrator's Gradium clips; with none, the voice button reads the lines with the browser's speech instead */
   private readonly voice: NarratorVoice;
   /** when the current narrator line's clip ends (performance.now() ms; its length counts with the sound off too) */
@@ -111,8 +102,6 @@ export class PlayerController {
   dispose(): void {
     this.token++; this.cerTok++;
     if (this.cerNext) this.cerNext();
-    clearInterval(this.recTimer);
-    this.recorder?.cancel(); this.recorder = null;
     clearTimeout(this.syncTimer);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     this.voice.stop();
@@ -426,7 +415,7 @@ export class PlayerController {
     const E = this.engine, M = this.M, C = E.ensureCeremony();
     await new Promise<void>((r) => { void this.fadeSwap(() => { this.set({ view: 'ceremony', active: 'ceremony' }); E.setActive('ceremony'); E.resetCeremony(); r(); }); });
     if (this.disposed) return;
-    const tok = ++this.cerTok; this.cerStep = 0;
+    const tok = ++this.cerTok;
     this.set({ ceremony: true }); this.setCard(null);
     const sound = () => this.ui.voice;
     this.setSubtitle('Narrator', M.cerIntro || 'Everybody on stage, please. It is time for the awards.');
@@ -448,7 +437,6 @@ export class PlayerController {
       this.setCard({ kind: a.kind, btn: i < M.ceremony.length - 1 ? 'Next award' : M.star ? 'Star of the day' : 'See the episode', title: p?.name ?? a.who, color: p?.color ?? '#f2c94c', why: a.why,
         photo: a.photo, alt: 'Proof photo: ' + (p?.name ?? a.who) });
       this.setSubtitle('Narrator', a.line);
-      this.cerStep = i + 1;
       if (!await this.waitNext(auto ? Math.max(RULES.cerAwardMs, this.lineMs() + 800) : 0, tok)) return;
     }
     // the star of the day: steps out of the line, rises on the pedestal, cheers; the others stay in line and clap
@@ -468,7 +456,6 @@ export class PlayerController {
         awards: M.ceremony.filter((a) => a.who === q.id).map((a) => a.kind) })).filter((r) => r.awards.length);
       this.setCard({ kind: 'Star of the day', btn: 'See the episode', title: name, color: p?.color ?? '#f2c94c',
         why: (n === 2 ? 'The only one with two stars: ' : n > 1 ? `The only one with ${n} stars: ` : '') + S.awards.join(' and ') + '.', rows });
-      this.cerStep = M.ceremony.length + 1;
       if (!await this.waitNext(auto ? RULES.cerFinalMs : 0, tok)) return;
     } else if (M.cerOutro) {
       this.setCard(null); this.setSubtitle('Narrator', M.cerOutro);
@@ -492,16 +479,12 @@ export class PlayerController {
 
   /* ------------------------------------------------------------ share */
   openShare(): void {
-    if (this.recorder) { void this.finishRecording(); return; }
     const M = this.M, last = M.ceremony[M.ceremony.length - 1];
-    this.set({ share: { photo: (last && last.photo) || M.allPhotos[0]?.url || '', note: SHARE_NOTE, bar: null, busy: false } });
+    this.set({ share: { photo: (last && last.photo) || M.allPhotos[0]?.url || '', note: SHARE_NOTE } });
   }
 
-  private patchShare(patch: Partial<ShareUi>) { if (this.ui.share) this.set({ share: { ...this.ui.share, ...patch } }); }
-
-  /** "Explore the day" (and Escape): close the overlay; a recording under way stops without saving. */
+  /** "Explore the day" (and Escape): close the overlay. */
   closeShare(): void {
-    if (this.recorder) { this.stopRecording(); this.pause(); this.closeCeremony(true); }
     this.set({ share: null });
   }
 
@@ -509,51 +492,5 @@ export class PlayerController {
   watchAgain(): void {
     this.set({ share: null });
     this.setTime(this.M.DAY.start); void this.showMap().then(() => this.play());
-  }
-
-  /** "Save as video": plays the whole episode from the start (ceremony included) and records the stage meanwhile,
-   *  then downloads it as <day>.webm. The overlay stays up with a progress bar. */
-  async saveVideo(): Promise<void> {
-    if (!this.engine || this.recorder || !this.ui.share) return;
-    if (!canRecord()) { this.patchShare({ note: "This browser can't record video. Try a recent Chrome, Edge or Firefox." }); return; }
-    let rec: EpisodeRecorder;
-    // with the narrator's clips the video gets the sound: the voice on, and the player's audio output recorded
-    const sound = this.voice.has ? recordTap() : null;
-    if (sound && !this.ui.voice) this.set({ voice: true });
-    try { rec = new EpisodeRecorder(this.engine, () => this.ui.subtitle, sound); } catch {
-      this.patchShare({ note: "Couldn't start the recording in this browser." }); return;
-    }
-    this.recorder = rec;
-    this.patchShare({ busy: true, bar: 0, note: 'Recording the episode… 0%' });
-    this.pause(); if (this.ui.ceremony) this.closeCeremony(true);
-    this.setTime(this.M.DAY.start); await this.showMap();
-    if (this.recorder !== rec) return;
-    rec.start();
-    const { DAY } = this.M, n = this.M.ceremony.length + 2;
-    this.recTimer = window.setInterval(() => {
-      const f = this.ui.active === 'ceremony' ? 0.85 + 0.15 * this.cerStep / n : 0.85 * (this.ui.t - DAY.start) / (DAY.end - DAY.start);
-      const pct = Math.round(clamp(f, 0, 0.99) * 100);
-      this.patchShare({ bar: pct, note: 'Recording the episode… ' + pct + '%' });
-    }, 250);
-    void this.play();
-  }
-
-  private stopRecording(): void {
-    clearInterval(this.recTimer);
-    this.recorder?.cancel(); this.recorder = null;
-  }
-
-  private async finishRecording(): Promise<void> {
-    const rec = this.recorder; if (!rec) return;
-    this.recorder = null; clearInterval(this.recTimer);
-    const secs = rec.seconds, blob = await rec.stop();
-    if (this.disposed) return;
-    const file = slugify(this.M.dayName) + '.' + rec.ext;
-    const url = URL.createObjectURL(blob), a = document.createElement('a');
-    a.href = url; a.download = file; document.body.appendChild(a); a.click(); a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    const len = Math.floor(secs / 60) + ':' + String(Math.round(secs % 60)).padStart(2, '0');
-    this.patchShare({ bar: 100, busy: false, note: 'Done: ' + file + ' · ' + len + ' · ' + (blob.size / 1e6).toFixed(1) + ' MB.'
-      + (rec.hasSound ? ' With the narrator\'s voice.' : ' The narrator\'s lines are in the picture; sound isn\'t recorded.') });
   }
 }

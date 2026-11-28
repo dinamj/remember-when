@@ -1,6 +1,6 @@
 // The narrator's voice: the Gradium clips the build recorded for the episode's lines (backend/services/voice.py), one
 // per line, found by the line's text. Each clip is fetched and decoded once and plays through the player's shared
-// audio output (sfx.ts), so "Save as video" records it too. A browser that can't decode Ogg Opus itself (iOS 18 Safari)
+// audio output (sfx.ts). A browser that can't decode Ogg Opus itself (iOS 18 Safari)
 // gets it decoded in WebAssembly (decodeOgg); only without Web Audio does a plain <audio> element play it.
 import { audioOut } from './sfx.ts';
 

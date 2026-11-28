@@ -89,7 +89,7 @@ export class PlayerEngine {
   active = 'map';
   /** the award ceremony's stage, once it has been opened */
   ceremony: CeremonyScene | null = null;
-  /** called after each frame is drawn, with the canvas (the video export draws it into its own canvas) */
+  /** called after each frame is drawn, with the canvas (the render spike in frontend/spike/render/ draws it into its own canvas) */
   onFrame: ((canvas: HTMLCanvasElement) => void) | null = null;
   /** set by the walkthrough: the camera follows the group along the route */
   follow = false;

@@ -1,5 +1,5 @@
-// The player's sound: one AudioContext with one output (the speakers, and a recording's audio track while "Save as
-// video" runs), the ceremony's synthesised drumroll and fanfare, and the narrator's clips (voice.ts) play through it.
+// The player's sound: one AudioContext with one output (the speakers); the ceremony's synthesised drumroll and fanfare
+// and the narrator's clips (voice.ts) play through it.
 type Ctor = typeof AudioContext;
 let actx: AudioContext | null = null;
 let master: GainNode | null = null;
@@ -17,12 +17,6 @@ export function audioOut(): { ctx: AudioContext; out: GainNode } | null {
     if (actx.state === 'suspended') void actx.resume();
     return { ctx: actx, out: master };
   } catch { return null; }
-}
-
-/** Everything the player plays from now on, as a stream for MediaRecorder ("Save as video"). */
-export function recordTap(): MediaStream | null {
-  const a = audioOut(); if (!a) return null;
-  try { const d = a.ctx.createMediaStreamDestination(); a.out.connect(d); return d.stream; } catch { return null; }
 }
 
 function audio(on: boolean): AudioContext | null {

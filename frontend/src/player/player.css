@@ -143,7 +143,11 @@
   .photo-panel::before { content: ""; align-self: center; width: 40px; height: 5px; border-radius: 3px; background: var(--line-2); }
   .photo-panel h2 { font-size: 17px; }
   .timeline { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px 12px 12px; border-radius: 18px; }
-  .controls { justify-content: center; gap: 14px; }
+  /* the timeline on top, the buttons below it: previous, play and next centred, sound on the right edge */
+  .track { order: -1; }
+  .controls { display: grid; grid-template-columns: 1fr auto auto auto 1fr; gap: 14px; }
+  .controls > :first-child { grid-column: 2; }
+  .controls .sound { justify-self: end; }
   .play { width: 54px; height: 54px; }
   .ticks span:nth-child(even) { visibility: hidden; }
   .chapters { height: 40px; }
