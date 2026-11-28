@@ -91,7 +91,7 @@ def enabled():
 
 def attach(ep, out, genre):
     """Each spoken line with a cached clip gets audio (the clip's day-relative path) and seconds (its real length plus
-    PAD); the others keep their estimate. Sets ep["timing"]["source"]: "voice" (all), "mixed" or "estimate"."""
+    PAD); the others keep their estimate. Sets ep["timing"]["source"]: "audio" (all), "mixed" or "estimate"."""
     lines = spoken(ep)
     n = 0
     for x in lines:
@@ -100,7 +100,7 @@ def attach(ep, out, genre):
             x["audio"] = f"out/voice/{c['key']}.ogg"
             x["seconds"] = round(c["seconds"] + PAD, 2)
             n += 1
-    ep["timing"]["source"] = "voice" if lines and n == len(lines) else "mixed" if n else "estimate"
+    ep["timing"]["source"] = "audio" if lines and n == len(lines) else "mixed" if n else "estimate"
     if n:
         ep["timing"]["voice"] = VOICES[genre][0]
     return n

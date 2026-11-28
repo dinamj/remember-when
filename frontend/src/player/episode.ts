@@ -140,7 +140,7 @@ export interface EpisodeAwards {
 export interface EpisodeFile {
   version: number;
   day: EpisodeDay;
-  /** source: "voice" (every line has a clip), "mixed" or "estimate" */
+  /** source: "audio" (every line has a clip), "mixed" or "estimate" */
   timing?: { source: string; words_per_second: number; pad: number; min_seconds: number; voice?: string };
   people: EpisodePerson[];
   places: EpisodePlace[];

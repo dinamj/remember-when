@@ -192,7 +192,7 @@ def test_voice_is_paid_once_then_cached(client, no_network, fake_gradium):
     with gemini.paid_calls_blocked():
         ep = build.build(folder, "nature")
     assert len(fake_gradium) == len(texts) and episode.read_bytes() == first
-    assert ep["timing"]["source"] == "voice"
+    assert ep["timing"]["source"] == "audio"
     line = ep["cold_open"]
     assert line["audio"].startswith("out/voice/") and line["seconds"] == round(len(line["text"]) / 15 + voice.PAD, 2)
     assert (folder / line["audio"]).read_bytes() == b"OggS" + line["text"].encode()

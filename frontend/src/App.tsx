@@ -4,6 +4,7 @@ import './App.css'
 import TopBar from './components/TopBar.tsx'
 import Build from './screens/Build.tsx'
 import Create from './screens/Create.tsx'
+import Days from './screens/Days.tsx'
 import DevMap from './dev/DevMap.tsx'
 import DevScene from './dev/DevScene.tsx'
 import Join from './screens/Join.tsx'
@@ -41,6 +42,7 @@ export default function App() {
         {start.ready ? (
           <Routes>
             <Route path="/" element={<Create />} />
+            <Route path="/days" element={<Days />} />
             <Route path="/d/:dayId" element={<Room />} />
             <Route path="/d/:dayId/join" element={<Join />} />
             <Route path="/d/:dayId/build" element={<Build />} />
