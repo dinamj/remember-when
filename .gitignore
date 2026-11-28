@@ -8,3 +8,7 @@ testdata/berlin-day/raw/
 .venv/
 pipeline/models/
 testdata/*/out/
+backend/data/
+node_modules/
+dist/
+*.tsbuildinfo

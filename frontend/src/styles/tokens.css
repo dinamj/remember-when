@@ -1,0 +1,24 @@
+/* Design tokens. One light look in the
+   "Natural" palette, violet as the app colour. */
+:root {
+  --bg: #f4f1eb;
+  --surface: #ffffff;
+  --surface-2: #f7f4ef;
+  --line: #e4dfd6;
+  --line-2: #d6d0c5;
+  --ink: #23252a;
+  --muted: #62655f;
+  --accent: #7a5ce6;
+  --accent-ink: #ffffff;
+  --accent-soft: #efeafd;
+  --accent-deep: #4f37b8;
+  --night: #23213a;
+  --warn-bg: #fff4e6;
+  --warn-line: #f0c38f;
+  --warn-ink: #7a360b;
+  --ok: #2f7a4d;
+  --display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
