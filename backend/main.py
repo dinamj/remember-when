@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 
+import days
 import store
 
 VERSION = "0.1"
@@ -35,4 +36,5 @@ def health():
     return {"ok": True, "version": VERSION, "db": db}
 
 
+api.include_router(days.router)
 app.include_router(api)
