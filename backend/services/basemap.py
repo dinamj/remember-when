@@ -15,8 +15,10 @@ plus OUTER_MARGIN (fully drawn) and OUTER_PAD (the fade band). The player fades 
 edge into the background, so no map border shows. The area itself, its level and its detail don't change with it.
 One more Overpass query (outer_query).
 
-Data: the Overpass API (overpass-api.de), free with fair use: one POST query for the base map (by bounding box) and
-one per place for its detail (around its centre), one at a time, each with one retry. Cached in <day>/out/:
+Data: the Overpass API, free with fair use: one POST query for the base map (by bounding box) and one per place for
+its detail (around its centre), one at a time. Each query goes to the public servers with the whole planet in turn
+(ENDPOINTS: overpass-api.de, VK Maps, private.coffee; the same data, so the same answer), up to TRIES tries with
+growing waits (_fetch). Cached in <day>/out/:
 - out/map/<query key>.json.gz: the raw answer, keyed by the query text (so by the area, or by the place's centre).
   Answers the current map doesn't use are deleted after a complete build.
 - out/map.json: the result, with meta.key = the area, the outer ring's area, the places (ids and centres) and VERSION. A build whose
@@ -42,10 +44,22 @@ from .keys import key_of
 from .route import dp_keep
 
 VERSION = 6           # bump when the processing changes: map.json is rebuilt from the cached raw answers
-ENDPOINT = "https://overpass-api.de/api/interpreter"
 UA = {"User-Agent": "photo-day-pipeline/0.1 (hackathon prototype)"}
 TIMEOUT_S = 180       # the query's own timeout on the server; the client gives up 60 s after it
-RETRY_WAIT_S = 30
+# Public Overpass servers with the whole planet, free and without a key (wiki.openstreetmap.org/wiki/Overpass_API): the
+# same query gets the same answer from each, up to the last minutes' edits. All allow this use: overpass-api.de
+# with fair use (a User-Agent, one query at a time, a 30 s pause after a 429), private.coffee (formerly kumi.systems)
+# and VK Maps without a limit. Tried in turn (_fetch), in the order they did best in a test (5 tiny queries each:
+# overpass-api.de 1 answer then refused connections, VK Maps 4 in 5-10 s, private.coffee none, every one hung 60 s).
+ENDPOINTS = ("https://overpass-api.de/api/interpreter",
+             "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+             "https://overpass.private.coffee/api/interpreter")
+ENDPOINT = ENDPOINTS[0]
+TRIES = 6                 # per query, each on the next server
+WAITS_S = (2, 5, 10, 20, 40)   # before the 2nd, 3rd, ... try
+PER_TRY_S = 180           # one try's whole answer (a server that hangs costs this once: it goes last)
+QUERY_BUDGET_S = 600      # no new try after this long on one query
+BUSY_WAIT_S = 30          # a server that answered 429 (too many requests) gets no request for this long
 M_PER_DEG = 111320
 
 MARGIN = 0.15         # around the places, routes and photos on the way, of the area's size ...
@@ -110,7 +124,10 @@ AREAS = [
 MINOR_AREAS = {"grass", "built"}   # left out of the largest areas
 MINOR = "residential|living_street|unclassified|pedestrian"
 PATHS = "footway|path|cycleway|track|steps|bridleway"
-_last = [0.0]
+_last = [0.0]          # when the last request went out (one a second at most, from all threads)
+_lock = threading.Lock()
+_order = list(ENDPOINTS)   # the server that answered last first, one that failed last
+_rest_until = {}       # endpoint -> time.time() before which it gets no request (after a 429)
 
 
 # ------------------------------------------------------------------ the area
@@ -303,14 +320,17 @@ def detail_query(lat, lng):
             f"(around:{DETAIL_LINES_M},{lat:.5f},{lng:.5f});\n);\nout geom qt;")
 
 
-def _post(query):
-    wait = 1.05 - (time.time() - _last[0])
+def _post(query, endpoint=ENDPOINT, limit=TIMEOUT_S + 60):
+    """One request to one Overpass server; the whole answer within limit seconds. Raises on any failure, also on an
+    answer that is cut off (a 200 with an error remark)."""
+    with _lock:
+        wait = 1.05 - (time.time() - _last[0])
+        _last[0] = time.time() + max(wait, 0)
     if wait > 0:
         time.sleep(wait)
-    _last[0] = time.time()
-    req = urllib.request.Request(ENDPOINT, data=urllib.parse.urlencode({"data": query}).encode(), headers=UA)
-    deadline = time.time() + TIMEOUT_S + 60   # the whole answer, not just each read: a stuck server can't hold a build
-    with urllib.request.urlopen(req, timeout=TIMEOUT_S + 20) as r:
+    req = urllib.request.Request(endpoint, data=urllib.parse.urlencode({"data": query}).encode(), headers=UA)
+    deadline = time.time() + limit   # the whole answer, not just each read: a stuck server can't hold a build
+    with urllib.request.urlopen(req, timeout=min(limit, TIMEOUT_S + 20)) as r:
         chunks = []
         while chunk := r.read1(1 << 16):   # read1: back after each receive, so a trickling answer meets the deadline
             chunks.append(chunk)
@@ -323,14 +343,14 @@ def _post(query):
     return data
 
 
-def _post_within(query, seconds):
+def _post_within(query, seconds, endpoint=ENDPOINT):
     """_post with a hard time limit: a connection that hangs anywhere (handshake, headers, a trickling body) can't hold
     up the build. The stuck thread is left behind (daemon) and ends with its socket."""
     box = {}
 
     def work():
         try:
-            box["data"] = _post(query)
+            box["data"] = _post(query, endpoint, seconds)
         except Exception as e:
             box["error"] = e
 
@@ -344,24 +364,64 @@ def _post_within(query, seconds):
     return box["data"]
 
 
+def _host(endpoint):
+    return urllib.parse.urlsplit(endpoint).hostname
+
+
+def _pick():
+    """The server for the next try: the first in _order that isn't resting after a 429, else the one that rests
+    shortest (after waiting for it)."""
+    with _lock:
+        now = time.time()
+        ep = next((e for e in _order if _rest_until.get(e, 0) <= now), None) or min(_order, key=lambda e: _rest_until.get(e, 0))
+        wait = _rest_until.get(ep, 0) - now
+    if wait > 0:
+        time.sleep(wait)
+    return ep
+
+
+def _fetch(query):
+    """The answer to an Overpass query from the first server that gives one: up to TRIES tries, each on the next server
+    in turn (ENDPOINTS: the same OSM data, so the same answer), with growing waits between them (WAITS_S). The server
+    that answered goes first for the next query, one that failed to the end. Returns (data, requests made); when every
+    try fails, raises the last error with .requests set."""
+    start, err, n = time.time(), None, 0
+    for i in range(TRIES):
+        if i:
+            if time.time() + WAITS_S[i - 1] - start > QUERY_BUDGET_S:
+                break
+            time.sleep(WAITS_S[i - 1])
+        ep = _pick()
+        n += 1
+        try:
+            data = _post_within(query, PER_TRY_S, ep)
+        except Exception as e:
+            err = e
+            with _lock:
+                if ep in _order:
+                    _order.remove(ep)
+                    _order.append(ep)
+                if getattr(e, "code", None) == 429:   # too many requests: that server asks for a pause
+                    _rest_until[ep] = time.time() + BUSY_WAIT_S
+            nxt = f", next try in {WAITS_S[i]} s" if i + 1 < TRIES else ""
+            print(f"  overpass: {_host(ep)} failed ({str(e)[:160]}){nxt}")
+            continue
+        with _lock:
+            if ep in _order:
+                _order.remove(ep)
+                _order.insert(0, ep)
+        return data, n
+    err.requests = n
+    raise err
+
+
 def overpass(query, cache_dir):
-    """The answer to an Overpass query: from cache_dir (keyed by the query text) or one request, with one retry.
+    """The answer to an Overpass query: from cache_dir (keyed by the query text) or from the servers (_fetch).
     Returns (data, requests made)."""
     f = cache_dir / f"{key_of(query)}.json.gz"
     if f.exists():
         return json.loads(gzip.decompress(f.read_bytes())), 0
-    tries = 0
-    for attempt in range(2):
-        tries += 1
-        try:
-            data = _post_within(query, TIMEOUT_S + 90)
-            break
-        except Exception as e:
-            if attempt:
-                e.requests = tries   # for the caller's count
-                raise
-            print(f"  overpass failed ({str(e)[:160]}), retrying in {RETRY_WAIT_S} s")
-            time.sleep(RETRY_WAIT_S)
+    data, tries = _fetch(query)
     cache_dir.mkdir(parents=True, exist_ok=True)
     f.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), 6))
     return data, tries

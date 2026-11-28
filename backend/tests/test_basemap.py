@@ -82,3 +82,43 @@ def test_outer_ring_leaves_out_only_what_the_core_map_covers():
     o = basemap.make_outer(core, outer, {"elements": [lake, edge, wood, road_in, road_out]})
     assert len(o["areas"]["water"]) == 1 and len(o["areas"]["wood"]) == 1
     assert len(o["lines"]["primary"]) == 1
+
+
+def test_a_failing_server_hands_the_query_to_the_next(monkeypatch):
+    """Overpass servers fail often (502/504, 429, hangs): a query goes to the next server in turn, the one that answered
+    goes first next time, and a server that answered 429 gets its pause. No real request, no real waiting."""
+    import urllib.error
+
+    calls, sleeps = [], []
+    a, b, c = basemap.ENDPOINTS
+
+    def fake_post(query, seconds, endpoint):
+        calls.append(endpoint)
+        if endpoint == a:
+            raise urllib.error.HTTPError(endpoint, 429, "Too Many Requests", {}, None)
+        if endpoint == b:
+            raise urllib.error.HTTPError(endpoint, 504, "Gateway Timeout", {}, None)
+        return {"elements": [], "from": endpoint}
+
+    monkeypatch.setattr(basemap, "_post_within", fake_post)
+    monkeypatch.setattr(basemap.time, "sleep", sleeps.append)
+    monkeypatch.setattr(basemap, "_order", list(basemap.ENDPOINTS))
+    monkeypatch.setattr(basemap, "_rest_until", {})
+
+    data, n = basemap._fetch("q")
+    assert data["from"] == c and n == 3 and calls == [a, b, c]
+    assert sleeps == list(basemap.WAITS_S[:2])
+    assert basemap._order[0] == c and a in basemap._rest_until
+
+    calls.clear()
+    basemap._fetch("q2")
+    assert calls == [c]   # the server that answered last goes first
+
+    def all_fail(query, seconds, endpoint):
+        calls.append(endpoint)
+        raise TimeoutError("hangs")
+
+    monkeypatch.setattr(basemap, "_post_within", all_fail)
+    with pytest.raises(TimeoutError) as e:
+        basemap._fetch("q3")
+    assert e.value.requests == basemap.TRIES
