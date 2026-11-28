@@ -1,0 +1,30 @@
+/* The build's loading picture: a hand-drawn travel map over the 3D preview while the build runs. */
+.travelmap {
+  position: absolute; inset: 0; z-index: 2; overflow: hidden; container-type: size;
+  display: flex; align-items: center; justify-content: center;
+  background: #f1e6cc;
+  background-image: radial-gradient(#0000 60%, #8a6a3a22 100%), repeating-linear-gradient(37deg, #0000 0 3px, #8a6a3a0f 3px 4px), repeating-linear-gradient(-53deg, #0000 0 5px, #fff3 5px 6px);
+  opacity: 0; visibility: hidden; transition: opacity 0.6s ease, visibility 0s linear 0.6s;
+}
+.travelmap.on { opacity: 1; visibility: visible; transition: opacity 0.6s ease; }
+.tm-board { position: relative; width: min(100cqw, 100cqh * 800 / 520); aspect-ratio: 800 / 520; container-type: inline-size; }
+.tm-board svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tm-hand { font-family: "Caveat", cursive; }
+.tm-thumb { position: absolute; width: 11%; background: #fff; padding: 3px 3px 10px; box-shadow: 0 2px 6px #0005; opacity: 0; }
+.tm-thumb img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--surface-2); }
+.tm-thumb::after { content: ""; position: absolute; left: 50%; top: -7px; width: 34%; height: 13px; margin-left: -17%; background: #e8d27acc; transform: rotate(-4deg); }
+.tm-stamp { position: absolute; width: 14%; opacity: 0; }
+.tm-stamp > div {
+  width: 100%; aspect-ratio: 1; border: 3px double currentColor; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 8%; overflow: hidden; font: 700 clamp(8px, 1.9cqw, 15px) / 1.15 var(--display); color: var(--orange); mix-blend-mode: multiply;
+}
+.tm-stamp.blue > div { color: var(--accent); }
+.tm-stamp small { font: 500 clamp(10px, 2.1cqw, 17px) "Caveat", cursive; }
+.tm-stamp.final { width: 22%; }
+.tm-stamp.final > div { border-radius: 6px; aspect-ratio: 2 / 1; border-style: solid; color: var(--accent); font-size: clamp(12px, 3cqw, 24px); }
+.tm-note {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); margin: 0; padding: 6px 14px; border-radius: 999px;
+  background: rgba(255, 253, 250, 0.85); color: var(--accent-deep); font: 500 15px "Caveat", cursive; transition: opacity 0.4s ease;
+}
+@media (max-width: 480px) { .tm-stamp > div { border-width: 2px; padding: 5%; } }
+@media (prefers-reduced-motion: reduce) { .travelmap, .travelmap.on, .tm-note { transition: none; } }

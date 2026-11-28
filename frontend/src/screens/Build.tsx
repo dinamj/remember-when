@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, getBuild, getGenres, startBuild, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
 import PreviewDiorama from '../components/PreviewDiorama.tsx'
+import TravelMap from '../components/TravelMap.tsx'
 import { plural } from '../format.ts'
 import { amHost as callerIsHost } from '../me.ts'
 import { useDay } from '../useDay.ts'
@@ -114,7 +115,6 @@ export default function Build() {
     return (
       <section className="build">
         {/* before the build: the same loop through the day as on Create */}
-        <PreviewDiorama className="build-stage" />
         <div className="card">
           <div className="eyebrow">{amHost ? 'Ready to build' : 'Waiting for the host'}</div>
           <h1 style={{ fontSize: 32 }}>{day.name}</h1>
@@ -157,7 +157,10 @@ export default function Build() {
 
   return (
     <section className="build">
-      <PreviewDiorama className="build-stage" minutes={timeOfDay(shown)} />
+      {/* while the build runs, the hand-drawn travel map covers the preview (fades); the preview runs on under it */}
+      <PreviewDiorama className="build-stage" minutes={timeOfDay(shown)}>
+        <TravelMap dayId={dayId} progress={progressOf(shown)} show={active} />
+      </PreviewDiorama>
       <div className="card">
         <div className="eyebrow">{done ? 'Your day is ready' : failed ? 'The build stopped' : 'Building your day'}</div>
         <h1 style={{ fontSize: 32 }}>{day.name}</h1>
