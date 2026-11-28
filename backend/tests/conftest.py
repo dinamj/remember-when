@@ -29,6 +29,15 @@ if any(os.environ.get(k) and not on_this_machine(os.environ[k]) for k in ("SUPAB
         os.environ.pop(k, None)
 
 
+@pytest.fixture(autouse=True)
+def no_gradium_key(monkeypatch):
+    """Tests never read the real GRADIUM_API_KEY: the voice step sees none and skips (so a cached build stays free).
+    The voice tests set a fake key and a fake tts on top of this."""
+    from services import gradium
+
+    monkeypatch.setattr(gradium, "api_key", lambda required=True: None)
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "local")   # these tests are about the local backend, whatever the shell says

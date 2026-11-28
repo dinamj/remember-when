@@ -6,9 +6,10 @@ lives in the jobs row as JSON, so any browser can poll it.
 
 A day has one genre: the build and the episode are always the day's genre.
 
-Money: building is free when every Gemini result is cached in out/. The estimate counts what isn't, from the cache files
-alone (no model call). A build whose estimate is $0.00 runs inside gemini.paid_calls_blocked(), so if the estimate is
-ever wrong the build stops with an error instead of spending money. A paid build needs confirm_paid (the app's Build
+Money: building is free when every Gemini result and Gradium clip is cached in out/. The estimate counts what isn't, from
+the cache files alone (no model call): dollars for Gemini, credits for Gradium. A build whose estimate has neither runs
+inside gemini.paid_calls_blocked() (which blocks Gradium too), so if the estimate is ever wrong the build stops with an
+error instead of spending money. A paid build needs confirm_paid (the app's Build
 button sends it; the UI never shows prices), so no other caller spends by accident. Every build start prints its
 estimate to the server log, the only place the app's costs show.
 
@@ -41,7 +42,7 @@ import store
 from auth import Caller, caller
 from dayfolder import Workdir
 from days import GENRES, only_host, open_day
-from services import build, gemini
+from services import build, gemini, voice
 from services.build import STEPS
 
 router = APIRouter()
@@ -71,11 +72,14 @@ def estimate(folder, genre: str) -> dict:
 
 def log_estimate(day_id: str, job_id: str, est: dict) -> None:
     """The estimate in the server log (the terminal running uvicorn), as the CLI prints it."""
-    lines = [f"[build {day_id}] job {job_id}, {est['genre']}: {est['photos']} photos, {est['places']} places, "
-             f"{'about $' + format(est['total'], '.2f') + ' (paid calls allowed)' if est['total'] else '$0.00, all cached (paid calls blocked)'}"]
+    cost = (f"about ${est['total']:.2f} + {est.get('credits', 0):,} Gradium credits (paid calls allowed)" if est["paid"]
+            else "$0.00 and 0 credits, all cached (paid calls blocked)")
+    lines = [f"[build {day_id}] job {job_id}, {est['genre']}: {est['photos']} photos, {est['places']} places, {cost}"]
     for s in est["steps"]:
         if not s["cached"]:
-            lines.append(f"  {s['label']:<40} {s['calls']:>3} {'calls' if s['paid'] else 'requests'}  ${s['cost']:.4f}")
+            price = f"{s['credits']:,} credits" if s["key"] == "voice" else f"${s['cost']:.4f}"
+            lines.append(f"  {s['label']:<40} {s['calls']:>3} {'calls' if s['paid'] else 'requests'}  {price}")
+    lines += [f"  warning: {w}" for w in est.get("warnings", [])]
     print("\n".join(lines), flush=True)
 
 
@@ -154,6 +158,8 @@ def run_job(job_id: str, day_id: str, genre: str, blocked: bool, work: Workdir |
             s["detail"] = info["detail"]
         if info.get("cost") is not None:
             s["cost"] = round(info["cost"], 4)
+        if info.get("credits"):
+            s["credits"] = info["credits"]
         if status == "done" and info.get("failed"):
             s["status"] = "error"
             s["detail"] = f"{s['detail']}: {info['failed'][0]}"
@@ -244,11 +250,12 @@ def start_build(day_id: str, body: BuildIn | None = None, who: Caller = Depends(
         with _start_lock, store.repo() as r:
             refuse_if_building(r, day_id)
             est = estimate(work.path, genre)
-            if est["total"] > 0 and not body.confirm_paid:
-                raise HTTPException(409, {"message": f"This build calls Gemini and costs about ${est['total']:.2f}. "
-                                                     "Confirm to build.", "estimate": est})
+            if est["paid"] and not body.confirm_paid:
+                raise HTTPException(409, {"message": f"This build makes paid calls (about ${est['total']:.2f} and "
+                                                     f"{est.get('credits', 0):,} Gradium credits). Confirm to build.",
+                                          "estimate": est})
             job_id = secrets.token_hex(6)
-            blocked = est["total"] == 0
+            blocked = not est["paid"]
             try:
                 with r.tx():
                     r.insert_job(job_id, day_id, new_progress(genre, blocked))
@@ -286,7 +293,9 @@ def episode(day_id: str, who: Caller = Depends(caller)):
 
     Someone removed from the day after the build (days.remove_person): their photos are deleted, so they leave the
     episode at once (no broken pictures), until a rebuild writes a new one. So does any photo whose file is gone. Their
-    figure and the narration about them stay until then."""
+    figure and the narration about them stay until then.
+
+    Voiced lines (services/voice.py) get an audio_url next to their audio path: signed (Supabase) or the file route."""
     with store.repo() as r:
         g = checked_genre(open_day(r, day_id, who).day)
         people = {p["id"] for p in r.people(day_id)}
@@ -307,6 +316,15 @@ def episode(day_id: str, who: Caller = Depends(caller)):
         for p in photos:
             p["url"] = f"/api/days/{day_id}/files/{p['file']}"
     keep_photos(ep, photos)
+    lines = [x for x in voice.spoken(ep) if x.get("audio") and storage.safe_rel(x["audio"])]
+    if store.supabase():
+        urls = fs.urls(day_id, list(dict.fromkeys(x["audio"] for x in lines)))
+        for x in lines:
+            if urls.get(x["audio"]):
+                x["audio_url"] = urls[x["audio"]]
+    else:
+        for x in lines:
+            x["audio_url"] = f"/api/days/{day_id}/files/{x['audio']}"
     return ep
 
 

@@ -1,6 +1,7 @@
 """Building a day: the whole sequence the app's build job runs, and what it would cost.
 
-    build(day, genre)      run_day.run (places, names, route, map ... venue), script.run (Neon), awards.ceremony, export.export
+    build(day, genre)      run_day.run (places, names, route, map ... venue), script.run (Neon), awards.ceremony,
+                           voice.run (Gradium), export.export
     estimate(day, genres)  the paid calls a run would make, from the cache files alone (no model call, no network)
 
 Both the app (jobs.py) and the CLI (cli.py build / estimate) call these, so they always run the same steps.
@@ -8,7 +9,7 @@ Both the app (jobs.py) and the CLI (cli.py build / estimate) call these, so they
 import json
 import pathlib
 
-from . import awards, basemap, export, photos, placenames, run_day, script, sortout, venue
+from . import awards, basemap, export, photos, placenames, run_day, script, sortout, venue, voice
 from .describe import outfit_text
 
 # USD per unit, rough figures measured on the Berlin test day (CLAUDE.md, "Paid API calls"). The one place they live.
@@ -30,10 +31,11 @@ STEPS = [
     ("venue", "Rebuilding the places in 3D"),
     ("script", "Writing the narrator script"),
     ("awards", "Picking the awards"),
+    ("voice", "Recording the narrator's voice"),
     ("export", "Putting the episode together"),
 ]
 LABELS = dict(STEPS)
-PAID_STEPS = ("describe", "venue", "script", "awards")
+PAID_STEPS = ("describe", "venue", "script", "awards", "voice")
 
 
 class NoPhotos(ValueError):
@@ -64,11 +66,15 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
       by the award facts and the Neon script's gags. When run-day runs first and would change day.json (anything
       uncached above, or out/day-inputs.json differs from the current inputs), every script and ceremony counts as a
       call: their input changes.
+    - voice (Gradium, paid in credits, not dollars: 1 credit per character): out/voice/<voice.cache_key>.json per
+      distinct spoken line, keyed by its text and the genre's voice and settings. With the script and ceremony cached,
+      the lines are known (export.episode) and only the uncached ones count; else every genre counts
+      voice.CHARS_PER_EPISODE. Counts 0 without GRADIUM_API_KEY (the step then skips). Each step has "credits".
     - places, names, route, map, sort out, faces and export make no paid calls (names, route and map use free OSM
       lookups, cached in out/places-osm.json, out/route.json and out/map.json). The map step counts as cached when
       out/map.json was made for the area and places as they are now (else calls = its Overpass requests, cost 0).
-    Raises NoPhotos if the day has none. Returns {photos, places, steps: [{key, label, paid, cached, calls, cost}],
-    total, paid, warnings}."""
+    Raises NoPhotos if the day has none. Returns {photos, places, steps: [{key, label, paid, cached, calls, cost,
+    credits}], total (USD), credits (Gradium), paid (any dollars or credits: run with calls allowed), warnings}."""
     folder = pathlib.Path(day)
     out = folder / "out"
     steps = set(steps or LABELS)
@@ -120,6 +126,20 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
     todo = {"describe": (len(describe_todo), COST_DESCRIBE_PHOTO), "venue": (len(venue_todo), COST_VENUE_PLACE),
             "script": (len(script_todo), COST_SCRIPT), "awards": (len(awards_todo), COST_AWARDS)}
 
+    # the voice: the lines of each genre's episode, known when its Neon script and ceremony are cached and stay
+    warnings, voice_calls, voice_credits = [], 0, 0
+    if "voice" in steps:
+        if not voice.enabled():
+            warnings.append("no GRADIUM_API_KEY in .env: the episode gets no voice")
+        else:
+            for g in genres:
+                if day_now and (g, "neon") not in script_todo and g not in awards_todo:
+                    texts = voice.todo(out, g, export.episode(folder, g))
+                    voice_calls += len(texts); voice_credits += sum(len(t) for t in texts)
+                else:
+                    voice_calls += 1; voice_credits += voice.CHARS_PER_EPISODE   # lines unknown until the script exists
+        todo["voice"] = (voice_calls, 0.0)
+
     if "map" in steps:   # free, but say whether it makes requests; the routes as route.json has them
         try:
             gaps = list(json.loads((out / "route.json").read_text()).values())
@@ -131,20 +151,22 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
     for key, label in STEPS:
         calls, unit = todo.get(key, (0, 0.0)) if key in steps else (0, 0.0)
         out_steps.append({"key": key, "label": label, "paid": key in PAID_STEPS, "cached": calls == 0, "calls": calls,
-                          "cost": round(calls * unit, 4)})
+                          "cost": round(calls * unit, 4), "credits": voice_credits if key == "voice" and calls else 0})
     total = round(sum(s["cost"] for s in out_steps), 4)
-    return {"photos": len(pics), "places": len(places), "steps": out_steps, "total": total, "paid": total > 0,
-            "warnings": []}
+    return {"photos": len(pics), "places": len(places), "steps": out_steps, "total": total, "credits": voice_credits,
+            "paid": total > 0 or voice_credits > 0, "warnings": warnings}
 
 
 # ------------------------------------------------------------------ build
 def build(day, genre, model=SCRIPT_MODEL, on_step=None):
-    """The whole build of one genre: run_day.run (places ... venue), script.run, awards.ceremony, export.export.
+    """The whole build of one genre: run_day.run (places ... venue), script.run, awards.ceremony, voice.run (the clips
+    of the episode's lines), export.export.
     Uses and fills the cache in <day>/out/; makes paid calls only for what isn't cached (run it inside
     gemini.paid_calls_blocked() to forbid them).
 
     on_step(key, status, info): progress per step in STEPS, status "running", "done" or "error", info {"detail": str,
-    "cost": float (USD spent now, paid steps only), "cached": bool, "failed": [str] (describe and venue)}.
+    "cost": float (USD spent now, paid steps only), "credits": int (Gradium credits spent, voice), "cached": bool,
+    "failed": [str] (describe and venue)}. A voice clip that fails doesn't fail the build: its line keeps the estimate.
     Raises BuildFailed when a step fails, gemini.PaidCallBlocked when a needed call is blocked. Returns the episode."""
     day = pathlib.Path(day)
     failed = {}
@@ -176,6 +198,8 @@ def build(day, genre, model=SCRIPT_MODEL, on_step=None):
     aw = awards.ceremony(day, genre)
     step("awards", "done", {"detail": f"{len(aw['awards'])} awards" + (" · cached" if cached else ""),
                             "cost": 0.0 if cached else aw["meta"]["cost"], "cached": cached})
+
+    voice.run(day, genre, export.episode(day, genre), on_step=step)
 
     step("export", "running", {})
     _, ep = export.export(day, genre)

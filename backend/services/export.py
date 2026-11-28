@@ -12,7 +12,7 @@ import math
 import pathlib
 import re
 
-from . import REPO, awards, markers, script as S
+from . import REPO, awards, markers, script as S, voice
 from .route import plan_day
 from .script import GENRES
 
@@ -109,8 +109,17 @@ def poles(photo_ids, camera_at, by, layout):
 
 
 def export(day, genre):
+    """Writes out/episode-<genre>.json (episode()). Returns (file, episode)."""
+    ep = episode(day, genre)
+    f = pathlib.Path(day) / "out" / f"episode-{genre}.json"
+    f.write_text(json.dumps(ep, indent=1, ensure_ascii=False))
+    return f, ep
+
+
+def episode(day, genre):
     """The episode from the Neon script and the ceremony cached for the day as it is now (day.json and the layouts),
-    never from ones written for an earlier version of the day."""
+    never from ones written for an earlier version of the day. Lines with a cached voice clip (voice.attach) get its
+    path and real length. Reads cache files only; writes nothing."""
     day = pathlib.Path(day)
     out = day / "out"
     d = json.loads((out / "day.json").read_text())
@@ -194,13 +203,9 @@ def export(day, genre):
             "star": aw["star"],
             "outro": line(aw["data"]["outro"]),
         }
-    narr = [ep["cold_open"], ep["closing"]] + [x for p in places for x in [p["chapter"]["intro"]] + p["chapter"]["stops"]]
-    if ep["awards"]:
-        narr += [ep["awards"]["intro"], ep["awards"]["outro"]] + [x for a in ep["awards"]["items"] for x in (a["tease"], a["line"])]
-    ep["day"]["narration_seconds"] = round(sum(x["seconds"] for x in narr))
-    f = out / f"episode-{genre}.json"
-    f.write_text(json.dumps(ep, indent=1, ensure_ascii=False))
-    return f, ep
+    voice.attach(ep, out, genre)
+    ep["day"]["narration_seconds"] = round(sum(x["seconds"] for x in voice.spoken(ep)))
+    return ep
 
 
 def add_thumbs(day, ep, width=480, aspect=1.30):

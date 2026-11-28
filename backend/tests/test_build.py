@@ -55,9 +55,10 @@ def test_estimate_berlin_is_free(client, no_network):
     assert r.status_code == 200, r.text
     est = r.json()
     assert est["total"] == 0 and est["paid"] is False
-    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "map", "sortout", "faces", "describe", "venue", "script", "awards", "export"]
+    assert [s["key"] for s in est["steps"]] == ["places", "names", "route", "map", "sortout", "faces", "describe", "venue", "script", "awards", "voice", "export"]
     assert all(s["cached"] and s["calls"] == 0 for s in est["steps"])
-    assert est["photos"] == 34 and est["places"] == 3 and est["warnings"] == []
+    assert est["photos"] == 34 and est["places"] == 3 and est["credits"] == 0
+    assert est["warnings"] == ["no GRADIUM_API_KEY in .env: the episode gets no voice"]   # tests never see the real key
     assert no_network == []
 
 
@@ -95,7 +96,7 @@ def test_cached_build_of_berlin(client, no_network):
     assert r.json()["status"] in ("queued", "running") and r.json()["paid"] is False
     job = wait_for(client, day_id)
     assert job["status"] == "done", job
-    assert [s["status"] for s in job["steps"]] == ["done"] * 11
+    assert [s["status"] for s in job["steps"]] == ["done"] * 12
     assert job["cost_so_far"] == 0 and job["genre"] == "nature"
     assert {s["key"]: s["detail"] for s in job["steps"]}["describe"] == "25 photos · cached"
     assert episode.stat().st_mtime_ns > before
@@ -133,6 +134,87 @@ def test_blocked_build_stops_on_a_cache_miss(client, no_network):
     assert no_network == []
 
 
+
+# ------------------------------------------------------------------ the voice (Gradium)
+@pytest.fixture
+def fake_gradium(monkeypatch):
+    """A fake key and a fake Gradium call (behind the real paid-call check): every call is recorded, none leaves."""
+    from services import gemini, gradium
+
+    calls = []
+
+    def fake_tts(text, voice_id, json_config=None):
+        if gemini.calls_blocked():
+            raise gemini.PaidCallBlocked("blocked")
+        calls.append(text)
+        return b"OggS" + text.encode(), {"seconds": len(text) / 15, "segments": [], "request_id": "x", "credits": len(text)}
+
+    monkeypatch.setattr(gradium, "api_key", lambda required=True: "test-key")
+    monkeypatch.setattr(gradium, "tts", fake_tts)
+    return calls
+
+
+def test_voice_cache_key():
+    from services import voice
+
+    k = voice.cache_key("Ben is eating again.", "W5htOuyiFI4Fwhxs", {"temp": 0.5})
+    assert k == voice.cache_key("Ben is eating again.", "W5htOuyiFI4Fwhxs", {"temp": 0.5})
+    assert len({k, voice.cache_key("Ben is eating again!", "W5htOuyiFI4Fwhxs", {"temp": 0.5}),
+                voice.cache_key("Ben is eating again.", "x69x43aS-5mVLCX2", {"temp": 0.5}),
+                voice.cache_key("Ben is eating again.", "W5htOuyiFI4Fwhxs", {"temp": 0.6})}) == 4
+
+
+@needs_berlin_cache
+def test_voice_is_paid_once_then_cached(client, no_network, fake_gradium):
+    """The estimate counts every uncached line in credits; once voiced, a build makes no Gradium call, the episode
+    plays the clips with their real lengths and stays byte-identical; a lost clip costs only its own line again."""
+    import jobs
+    from services import build, export, gemini, voice
+
+    day_id = berlin_day()
+    folder = store.day_dir(day_id)
+    texts = list(dict.fromkeys(x["text"] for x in voice.spoken(export.episode(folder, "nature"))))
+    est = jobs.estimate(folder, "nature")
+    step = {s["key"]: s for s in est["steps"]}["voice"]
+    assert est["paid"] is True and est["total"] == 0 and est["credits"] == sum(map(len, texts)) == step["credits"]
+    assert step["calls"] == len(texts) and step["paid"] and not step["cached"]
+    with gemini.paid_calls_blocked(), pytest.raises(gemini.PaidCallBlocked):   # a free build can't voice it
+        build.build(folder, "nature")
+    assert fake_gradium == []
+
+    build.build(folder, "nature")   # paid: voices each line once
+    assert sorted(fake_gradium) == sorted(texts)
+    est = jobs.estimate(folder, "nature")
+    assert est["paid"] is False and est["credits"] == 0 and all(s["cached"] for s in est["steps"])
+
+    episode = folder / "out" / "episode-nature.json"
+    first = episode.read_bytes()
+    with gemini.paid_calls_blocked():
+        ep = build.build(folder, "nature")
+    assert len(fake_gradium) == len(texts) and episode.read_bytes() == first
+    assert ep["timing"]["source"] == "voice"
+    line = ep["cold_open"]
+    assert line["audio"].startswith("out/voice/") and line["seconds"] == round(len(line["text"]) / 15 + voice.PAD, 2)
+    assert (folder / line["audio"]).read_bytes() == b"OggS" + line["text"].encode()
+    served = client.get(f"/api/days/{day_id}/episode").json()["cold_open"]
+    assert client.get(served["audio_url"]).content == b"OggS" + line["text"].encode()
+
+    voice.meta_file(folder / "out", voice.clip_key("nature", texts[3])).unlink()
+    est = jobs.estimate(folder, "nature")
+    assert est["credits"] == len(texts[3]) and {s["key"]: s for s in est["steps"]}["voice"]["calls"] == 1
+    assert no_network == []
+
+
+def test_gradium_blocked_before_the_key(monkeypatch, no_network):
+    from services import gemini, gradium
+
+    def key(required=True):
+        raise AssertionError("the Gradium key was read")
+
+    monkeypatch.setattr(gradium, "api_key", key)
+    with gemini.paid_calls_blocked(), pytest.raises(gemini.PaidCallBlocked, match="Gradium"):
+        gradium.tts("Ben is eating again.", "W5htOuyiFI4Fwhxs")
+    assert no_network == []
 
 
 def add_job(day_id, job_id, status, genre="nature"):

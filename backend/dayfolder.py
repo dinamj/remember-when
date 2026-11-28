@@ -26,7 +26,7 @@ import store
 # What out/ holds, by extension, and the content type it is stored with. The builds bucket accepts exactly these
 # (supabase/migrations/20261128164011_schema_and_buckets.sql); anything else stops the upload with an error.
 OUT_TYPES = {".json": "application/json", ".gz": "application/gzip", ".html": "text/html", ".txt": "text/plain",
-             ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+             ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".ogg": "audio/ogg"}
 WORKERS = 8
 PULLED = ".supabase-pull.json"   # in a folder pulled by the CLI: the day id and the out/ files pulled (for push)
 

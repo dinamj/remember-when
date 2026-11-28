@@ -4,6 +4,7 @@
     .venv/bin/python backend/cli.py script testdata/berlin-day --genre all --model both
     .venv/bin/python backend/cli.py awards testdata/berlin-day --genre all
     .venv/bin/python backend/cli.py awards testdata/berlin-day --genre nature --plan  # who gets what, no call (free)
+    .venv/bin/python backend/cli.py voice testdata/berlin-day --genre sports        # the narrator's clips (Gradium)
     .venv/bin/python backend/cli.py export testdata/berlin-day --genre all --app-js out/episodes.js
     .venv/bin/python backend/cli.py route testdata/berlin-day
     .venv/bin/python backend/cli.py map testdata/berlin-day                      # the map of the day (free OSM data)
@@ -17,10 +18,10 @@
 
 Every command calls the same service functions as the app's build job (services/), with the same cache in <day>/out/.
 
-Money: paid Gemini calls are blocked by default. Every command runs inside gemini.paid_calls_blocked(), so a missing
-cache entry stops the command with an error instead of spending money. Commands that may call Gemini (run-day, script,
-awards, build) take --allow-paid: the CLI then prints the cost estimate and asks for "y" before it calls anything
-(--yes skips the question). With an estimate of $0.00 it runs blocked anyway.
+Money: paid Gemini and Gradium calls are blocked by default. Every command runs inside gemini.paid_calls_blocked(), so a missing
+cache entry stops the command with an error instead of spending money. Commands that may call them (run-day, script,
+awards, voice, build) take --allow-paid: the CLI then prints the cost estimate (dollars for Gemini, credits for Gradium)
+and asks for "y" before it calls anything (--yes skips the question). With nothing to pay it runs blocked anyway.
 
 pull and push copy a day between the Supabase backend and a local folder, e.g. for a paid build from the terminal
 (pull, build --allow-paid, push). move copies a day of the local backend (backend/data or $REMEMBER_WHEN_DATA_DIR) into
@@ -35,7 +36,7 @@ import pathlib
 import sys
 
 from services import build as B
-from services import awards, basemap, export, gemini, route, run_day, script
+from services import awards, basemap, export, gemini, route, run_day, script, voice
 from services.script import GENRES, MODELS
 
 
@@ -53,11 +54,12 @@ def print_estimate(est):
         if s["key"] == "map":   # free, but it may ask OpenStreetMap (Overpass)
             print(f"  {s['label']:<40} {'cached' if s['cached'] else str(s['calls']) + ' requests':>10}  free")
         if s["paid"]:
+            price = f"{s['credits']:,} Gradium credits" if s["key"] == "voice" else usd(s["cost"])
             print(f"  {s['label']:<40} {'cached' if s['cached'] else str(s['calls']) + ' call' + ('s' if s['calls'] != 1 else ''):>10}"
-                  f"  {usd(s['cost'])}")
+                  f"  {price}")
     for w in est["warnings"]:
         print("  warning:", w)
-    print(f"  {'Total':<40} {'':>10}  {usd(est['total'])}")
+    print(f"  {'Total':<40} {'':>10}  {usd(est['total'])}" + (f" + {est['credits']:,} Gradium credits" if est.get("credits") else ""))
 
 
 def guarded(a, estimate, work):
@@ -67,12 +69,14 @@ def guarded(a, estimate, work):
             return work()
     est = estimate()
     print_estimate(est)
-    if est["total"] == 0:
+    if not est["paid"]:
         print("Everything is cached: running with paid calls blocked anyway.")
         with gemini.paid_calls_blocked():
             return work()
     if not a.yes:
-        answer = input(f"This makes paid Gemini calls for about {usd(est['total'])}. Type y to go on: ")
+        what = " and ".join(x for x in (f"Gemini calls for about {usd(est['total'])}" if est["total"] else "",
+                                        f"Gradium calls for about {est['credits']:,} credits" if est.get("credits") else "") if x)
+        answer = input(f"This makes paid {what}. Type y to go on: ")
         if answer.strip().lower() != "y":
             print("Stopped. Nothing was spent.")
             return 1
@@ -129,6 +133,20 @@ def cmd_awards(a):
         return 0 if len(awards.run(a.day, genres, a.redo)) == len(genres) else 1
 
     return guarded(a, lambda: B.estimate(a.day, genres, steps=["awards"], redo="awards" if a.redo else None), work)
+
+
+def cmd_voice(a):
+    """The narrator's clips for the episode as the cache has it now (script and ceremony must be cached), then the
+    episode file again with them."""
+    def work():
+        res = voice.run(a.day, a.genre, export.episode(a.day, a.genre),
+                        on_step=lambda k, status, info: print(f"[voice] {status}: {info.get('detail', '')}", flush=True))
+        f, ep = export.export(a.day, a.genre)
+        print(f"{f}: timing {ep['timing']['source']}, narration {ep['day']['narration_seconds'] // 60} min "
+              f"{ep['day']['narration_seconds'] % 60} s")
+        return 1 if res["failed"] else 0
+
+    return guarded(a, lambda: B.estimate(a.day, [a.genre], steps=["voice"]), work)
 
 
 def cmd_export(a):
@@ -347,7 +365,7 @@ def parser():
         p.add_argument("day", type=pathlib.Path, help="the day folder: photos/<person>/*.jpg, selfies/, people.json, out/")
         if paid:
             p.add_argument("--allow-paid", action="store_true",
-                           help="allow paid Gemini calls for what isn't cached: shows the estimate and asks first")
+                           help="allow paid Gemini or Gradium calls for what isn't cached: shows the estimate and asks first")
             p.add_argument("--yes", action="store_true", help="with --allow-paid: don't ask")
         p.set_defaults(fn=fn)
         return p
@@ -362,6 +380,8 @@ def parser():
     p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
     p.add_argument("--redo", action="store_true", help="write the ceremony again (paid)")
     p.add_argument("--plan", action="store_true", help="only show the awards code picks and who gets them (free, no call)")
+    p = add("voice", cmd_voice, "step 6b: the narrator's voice, one Gradium clip per line not cached yet (paid, credits)", paid=True)
+    p.add_argument("--genre", default="nature", choices=list(GENRES))
     p = add("export", cmd_export, "step 7: the episode file per genre, from the cache (free)")
     p.add_argument("--genre", default="nature", choices=list(GENRES) + ["all"])
     p.add_argument("--app-js", help="also write the episodes as window.EPISODES to this .js file")
