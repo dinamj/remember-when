@@ -479,6 +479,42 @@ def sample_photos() -> list[tuple[str, bytes]]:
     return [("berlin.jpg", BEN_PHOTO.read_bytes()), ("IMG_0001.jpg", ny), ("canon.jpg", no_offset), ("bare.jpg", bare.tobytes())]
 
 
+def test_faces_from_upload_same_from_both_backends(supa_env, supa, users, monkeypatch, tmp_path):
+    """The faces found at upload come back from Postgres' jsonb and from SQLite as the same faces.json text, which the
+    build's cache key hashes: a day moved between the backends stays cached. Removing the person takes them along."""
+    from fastapi.testclient import TestClient
+
+    import dayfolder
+    import main
+    import store
+
+    group = ("group.jpg", (BERLIN / "photos" / "mia" / "IMG_4115.JPG").read_bytes())   # four faces
+    texts = {}
+    for backend in ("local", "supabase"):
+        monkeypatch.setenv("RELIVE_BACKEND", backend)
+        with TestClient(main.app) as c:
+            if backend == "local":
+                day = c.post("/api/days", json={"name": "Local", "date": "2026-07-18"}).json()
+                c.post(f"/api/days/{day['id']}/people", data={"name": "Ben", "color": "tangerine"})
+                assert c.post(f"/api/days/{day['id']}/people/ben/photos", files=[("files", group)]).status_code == 201
+            else:
+                host, guest = users["host"], users["guest"]
+                day = make_day(c, host)
+                assert join(c, day, host, "Mia", "fuchsia", host="true").status_code == 201
+                assert join(c, day, guest, "Ben", "tangerine", t=day["invite_token"]).status_code == 201
+                assert upload(c, day, guest, "ben", group).status_code == 201
+            with store.repo() as r:
+                (tmp_path / backend).mkdir()
+                dayfolder.write_faces_json(tmp_path / backend, r.photo_faces(day["id"]))
+            texts[backend] = (tmp_path / backend / "faces.json").read_text()
+    assert len(json.loads(texts["local"])["photos/ben/group.jpg"]) == 4
+    assert texts["supabase"] == texts["local"]
+    with TestClient(main.app) as c:
+        assert c.delete(f"/api/days/{day['id']}/people/ben", headers=h(host)).status_code == 200
+    with store.repo() as r:
+        assert r.photo_faces(day["id"]) == {}
+
+
 def test_upload_round_trip_matches_local(supa_env, supa, users, monkeypatch):
     """The same uploads through both backends give the same photos list (ids, times with their own offsets, places),
     and the signed URL downloads the very file the local backend stores: shrunk, at most 1024 px."""

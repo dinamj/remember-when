@@ -34,12 +34,14 @@ from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
 import auth
+import dayfolder
 import files as storage
 import store
 from auth import Caller, caller
 from services.export import people_palette
+from services.faces import faces_at_upload
 from services.photos import exif_of
-from services.shrink import shrink
+from services.shrink import shrink, upright
 
 router = APIRouter()
 
@@ -217,15 +219,28 @@ def write_people_json(r, day_id: str) -> None:
     path.write_text(json.dumps(people, ensure_ascii=False, indent=1) + "\n")
 
 
-def insert_photo(r, day_id: str, person_id: str, name: str, data: bytes) -> dict:
-    """Read the stored photo's EXIF and add its row (photos/<person>/<name>). Returns the row."""
+def insert_photo(r, day_id: str, person_id: str, name: str, data: bytes, faces: list | None = None) -> dict:
+    """Read the stored photo's EXIF and add its row (photos/<person>/<name>), with the faces found at upload (None:
+    not looked at). Returns the row."""
     ex = exif_of(data)
     gps = ex.get("gps")
     photo_id = f"{person_id}/{name}"
     r.insert_photo(day_id, photo_id, person_id, f"photos/{person_id}/{name}", ex.get("time"),
                    gps[0] if gps else None, gps[1] if gps else None,
-                   sha256=hashlib.sha256(data).hexdigest() if store.supabase() else None)
+                   sha256=hashlib.sha256(data).hexdigest() if store.supabase() else None, faces=faces)
     return r.photo(day_id, photo_id)
+
+
+def find_faces(img, label: str) -> list | None:
+    """The faces in an upload's full-size upright image, with their embeddings (services/faces.py), found before the
+    original is thrown away; only these and the 1024 px copy are kept (a face that is 20-40 px in the
+    stored copy is often hundreds of pixels in the original). None when they can't be found (no face models on this
+    server, or OpenCV failed): the upload never fails for it, and the build then looks at the stored copy instead."""
+    try:
+        return faces_at_upload(img)
+    except Exception as exc:
+        print(f"[upload] finding the faces in {label} failed, stored without: {exc!r}", flush=True)
+        return None
 
 
 def new_day_id(r, name: str) -> str:
@@ -552,6 +567,7 @@ def remove_person(day_id: str, person_id: str, who: Caller = Depends(caller)):
             r.delete_person(day_id, person_id)
         if not supa:
             write_people_json(r, day_id)
+            dayfolder.write_faces_json(store.day_dir(day_id), r.photo_faces(day_id))   # without their photos' faces
     try:
         if supa:
             fs = storage.SupabaseFiles()
@@ -639,7 +655,8 @@ def upload_photos(day_id: str, person_id: str, files: list[UploadFile] = File(..
             if data[:2] != JPEG_MAGIC:
                 skipped.append({"file": label, "reason": "only JPEG photos for now"})
                 continue
-            small = shrink(data)   # 1024 px on the long side, upright, time and GPS kept; the original isn't kept
+            img = upright(data)   # full size, decoded once: for the faces, then the small copy
+            small = shrink(data, img=img) if img is not None else None   # 1024 px, upright, time and GPS kept; the original isn't kept
             if small is None:
                 skipped.append({"file": label, "reason": "couldn't read this photo"})
                 continue
@@ -649,6 +666,8 @@ def upload_photos(day_id: str, person_id: str, files: list[UploadFile] = File(..
             if name is None:
                 skipped.append({"file": label, "reason": "already added"})
                 continue
+            faces = find_faces(img, label)
+            del img   # the original's pixels: not kept
             rel = f"photos/{person_id}/{name}"
             fs.put(day_id, rel, small)
             thumb = small_copy(small, storage.THUMB_W) if supa else None   # local: made on request (?w=)
@@ -656,7 +675,7 @@ def upload_photos(day_id: str, person_id: str, files: list[UploadFile] = File(..
                 fs.put(day_id, storage.thumb_rel(rel), thumb)
             try:
                 with r.tx():
-                    added.append(insert_photo(r, day_id, person_id, name, small))
+                    added.append(insert_photo(r, day_id, person_id, name, small, faces))
             except store.Conflict:   # Postgres: the same photo was added at the same moment by another request
                 fs.delete(day_id, [rel, storage.thumb_rel(rel)])
                 skipped.append({"file": label, "reason": "already added"})

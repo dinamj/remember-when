@@ -144,9 +144,10 @@ def check_files(folder: Path, people: list[dict], photos: list[dict]) -> tuple[d
     return hashes, notes
 
 
-def stage(folder: Path, staged: Path, people: list[dict], photos: list[dict]) -> None:
+def stage(folder: Path, staged: Path, people: list[dict], photos: list[dict], faces: dict | None = None) -> None:
     """The day as dayfolder.pull will download it from Supabase: the photos with a row, the selfies in the rows, a
-    photos/<person>/ folder for everyone, people.json from the rows (people_json_text) and out/ (dayfolder.out_files)."""
+    photos/<person>/ folder for everyone, people.json from the rows (people_json_text), faces.json (the faces found at
+    upload: {file: faces}, from the rows) and out/ (dayfolder.out_files)."""
     (staged / "photos").mkdir(parents=True)
     (staged / "selfies").mkdir()
     for p in people:
@@ -156,6 +157,7 @@ def stage(folder: Path, staged: Path, people: list[dict], photos: list[dict]) ->
         (staged / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(folder / rel, staged / rel)
     (staged / "people.json").write_text(dayfolder.people_json_text(people))
+    dayfolder.write_faces_json(staged, faces or {})
 
 
 def refresh_inputs(staged: Path) -> None:
@@ -196,6 +198,8 @@ def move(day_id: str, host_user: str, say=print) -> dict | None:
     except ValueError:
         raise Refused(f"--host-user must be a Supabase auth user id (a UUID), not {host_user!r}.")
     day, people, photos, folder = read_local(day_id)
+    with store.SqliteRepo() as r:
+        faces = r.photo_faces(day_id)   # found at upload; they move with the rows
     if day["genre"] not in days.GENRES:
         raise Refused(f"The day's genre {day['genre']!r} isn't one of {', '.join(days.GENRES)}.")
     hashes, notes = check_files(folder, people, photos)
@@ -215,9 +219,10 @@ def move(day_id: str, host_user: str, say=print) -> dict | None:
     claimed = False
     try:
         # 1. the cost on Supabase must not exceed the cost here; checked before anything is created
+        dayfolder.write_faces_json(folder, faces)   # as a local build sees it (dayfolder.Workdir)
         local_est = estimate(folder, day["genre"])
         staged = tmp / "staged" / day_id   # named as the day folder (out/script/review.html shows the name)
-        stage(folder, staged, people, photos)
+        stage(folder, staged, people, photos, faces)
         staged_est = estimate(staged, day["genre"])
         say(f"Estimate here: {costs(local_est)}; as Supabase will download it: {costs(staged_est)}")
         if total(staged_est) > total(local_est):
@@ -245,7 +250,7 @@ def move(day_id: str, host_user: str, say=print) -> dict | None:
                     for p in photos:
                         r.insert_photo(day_id, p["id"], p["person_id"], p["file"],
                                        dt.datetime.fromisoformat(p["taken_at"]) if p["taken_at"] else None,
-                                       p["lat"], p["lng"], sha256=hashes[p["id"]])
+                                       p["lat"], p["lng"], sha256=hashes[p["id"]], faces=faces.get(p["file"]))
                     if host_person:
                         r.update_day(day_id, host_person=host_person)
             except store.Conflict:   # another day with this id got there first: its rows, not ours

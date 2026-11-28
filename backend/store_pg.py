@@ -156,6 +156,9 @@ class PgRepo:
         self.conn.execute("DELETE FROM people WHERE day_id = %s AND id = %s", (day_id, person_id))
 
     # ---------------------------------------------------------------- photos
+    # every column but faces (embeddings, about 1 kB per face): only photo_faces reads those
+    PHOTO = "day_id, id, person_id, path, taken_at, taken_offset_min, lat, lng"
+
     @staticmethod
     def _photo(row) -> dict:
         return {"id": row["id"], "day_id": row["day_id"], "person_id": row["person_id"], "file": _rel(row["day_id"], row["path"]),
@@ -166,14 +169,14 @@ class PgRepo:
         return {r["person_id"]: r["n"] for r in rows}
 
     def photos(self, day_id: str, person: str | None = None) -> list[dict]:
-        sql, args = "SELECT * FROM photos WHERE day_id = %s", [day_id]
+        sql, args = f"SELECT {self.PHOTO} FROM photos WHERE day_id = %s", [day_id]
         if person:
             sql += " AND person_id = %s"
             args.append(person)
         return [self._photo(r) for r in self._all(sql + " ORDER BY created_at, id", args)]
 
     def photo(self, day_id: str, photo_id: str) -> dict | None:
-        row = self._one("SELECT * FROM photos WHERE day_id = %s AND id = %s", (day_id, photo_id))
+        row = self._one(f"SELECT {self.PHOTO} FROM photos WHERE day_id = %s AND id = %s", (day_id, photo_id))
         return None if row is None else self._photo(row)
 
     def photo_ids(self, day_id: str, person_id: str) -> set[str]:
@@ -183,13 +186,20 @@ class PgRepo:
         """A photo in the day whose stored file has one of these SHA-256s (unique per day)."""
         return self._one("SELECT 1 FROM photos WHERE day_id = %s AND sha256 = ANY(%s)", (day_id, list(hashes))) is not None
 
-    def insert_photo(self, day_id, photo_id, person_id, file, taken_at: dt.datetime | None, lat, lng, sha256=None) -> None:
+    def insert_photo(self, day_id, photo_id, person_id, file, taken_at: dt.datetime | None, lat, lng, sha256=None,
+                     faces: list | None = None) -> None:
         instant, offset = taken_parts(taken_at)
         self.conn.execute(
-            "INSERT INTO photos (day_id, id, person_id, path, taken_at, taken_offset_min, lat, lng, sha256) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (day_id, photo_id, person_id, f"{day_id}/{file}", instant, offset, lat, lng, sha256),
+            "INSERT INTO photos (day_id, id, person_id, path, taken_at, taken_offset_min, lat, lng, sha256, faces) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (day_id, photo_id, person_id, f"{day_id}/{file}", instant, offset, lat, lng, sha256,
+             None if faces is None else Jsonb(faces)),
         )
+
+    def photo_faces(self, day_id: str) -> dict[str, list]:
+        """{file: faces} of the photos with faces stored from upload. Same as SqliteRepo.photo_faces."""
+        rows = self._all("SELECT path, faces FROM photos WHERE day_id = %s AND faces IS NOT NULL", (day_id,))
+        return {_rel(day_id, r["path"]): r["faces"] for r in rows}
 
     # ---------------------------------------------------------------- jobs
     @staticmethod

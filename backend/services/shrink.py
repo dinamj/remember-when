@@ -26,17 +26,26 @@ _UPRIGHT = {
 }
 
 
-def shrink(data, keep_exif=True):
-    """data (a JPEG, or for selfies any image OpenCV reads) as an upright JPEG at most LONG_SIDE px on the long side.
-    With keep_exif, the time, GPS, make and model are written back. Never upscales. A JPEG that needs neither turning
-    nor shrinking and wouldn't get smaller is returned as it is. None when the image can't be read."""
-    jpeg = data[:2] == b"\xff\xd8"
+def upright(data):
+    """data decoded at full size and turned upright by its EXIF Orientation (JPEG only), or None when it can't be read.
+    The upload finds faces on this (services/faces.py) and hands it to shrink(), so the photo is decoded once."""
     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
     if img is None:
         return None
+    turn = orientation_of(data) if data[:2] == b"\xff\xd8" else 1
+    return _UPRIGHT[turn](img) if turn in _UPRIGHT else img
+
+
+def shrink(data, keep_exif=True, img=None):
+    """data (a JPEG, or for selfies any image OpenCV reads) as an upright JPEG at most LONG_SIDE px on the long side.
+    With keep_exif, the time, GPS, make and model are written back. Never upscales. A JPEG that needs neither turning
+    nor shrinking and wouldn't get smaller is returned as it is. None when the image can't be read. img: upright(data),
+    when the caller has it already."""
+    jpeg = data[:2] == b"\xff\xd8"
+    img = upright(data) if img is None else img
+    if img is None:
+        return None
     turn = orientation_of(data) if jpeg else 1
-    if turn in _UPRIGHT:
-        img = _UPRIGHT[turn](img)
     h, w = img.shape[:2]
     scale = LONG_SIDE / max(h, w)
     if scale < 1:

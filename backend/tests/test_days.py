@@ -267,3 +267,54 @@ def test_remove_person_and_their_photos_leave_the_episode(client):
     on_poles = [i for pl in after["places"] for po in pl["poles"] for i in po["photos"]]
     assert on_poles and set(on_poles) <= shown and all(pl["poles"] for pl in after["places"])
     assert all(a["photo"] is None or a["photo"] in shown for a in after["awards"]["items"])
+
+
+needs_face_models = pytest.mark.skipif(not (REPO / "backend" / "services" / "models" / "face_recognition_sface_2021dec.onnx").is_file(),
+                                       reason="face models missing (backend/services/README.md)")
+
+
+@needs_face_models
+def test_faces_found_at_upload_fit_the_stored_copy(client):
+    """The faces are found on the full-size original at upload, which a phone stores sideways plus an EXIF Orientation.
+    Their boxes must land on the face in the stored upright 1024 px copy, and the embedding must be of an upright face
+    (it matches the selfie). The stored rows never hand the embeddings to the browser."""
+    import cv2
+    import numpy as np
+
+    from services.faces import SFACE_COSINE, FaceMatcher
+    from services.photos import exif_segment, write_exif
+
+    day = make_day(client)
+    add_person(client, day["id"], name="Ben", color="tangerine")
+    selfie = cv2.imread(str(BERLIN / "selfies" / "mia.jpg"))   # 896 x 1200
+    upright = np.full((3000, 2250, 3), 200, np.uint8)            # the photo as seen, face small and off to the left
+    face = cv2.resize(selfie, (448, 600), interpolation=cv2.INTER_AREA)
+    upright[300:900, 150:598] = face
+    sideways = cv2.rotate(upright, cv2.ROTATE_90_COUNTERCLOCKWISE)   # as the camera wrote it; Orientation 6 turns it back
+    ok, buf = cv2.imencode(".jpg", sideways, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    upload = write_exif(buf.tobytes(), exif_segment("Apple", "iPhone 15", "2026:07:04 14:03:12", "-04:00", None, orientation=6))
+    r = client.post(f"/api/days/{day['id']}/people/ben/photos", files=[("files", ("IMG_0002.jpg", upload, "image/jpeg"))])
+    p = r.json()["added"][0]
+    assert "faces" not in p and "embedding" not in r.text
+
+    with store.SqliteRepo() as repo:
+        faces = repo.photo_faces(day["id"])[p["file"]]
+    assert len(faces) == 1 and len(faces[0]["embedding"]) == 128
+    stored = cv2.imread(str(store.day_dir(day["id"]) / p["file"]))
+    h, w = stored.shape[:2]
+    assert (h, w) == (1024, 768)
+    fm = FaceMatcher()
+    found = max(fm.detect(stored), key=lambda f: f[2] * f[3])   # the face, found again on the stored copy
+    x, y, bw, bh = faces[0]["box"]
+    assert abs(x * w - found[0]) < 6 and abs(y * h - found[1]) < 6 and abs(bw * w - found[2]) < 6 and abs(bh * h - found[3]) < 6
+    assert x < 0.3 and y < 0.3   # top-left of the upright photo: not turned the wrong way
+    fm.enroll("mia", BERLIN / "selfies" / "mia.jpg")
+    assert fm.match_stored(faces)[0]["sim"] >= SFACE_COSINE
+
+    # the build's faces.json (written into the day folder for a build) goes with Ben when he is removed
+    from dayfolder import Workdir
+
+    folder = Workdir(day["id"]).path
+    assert list(json.loads((folder / "faces.json").read_text())) == [p["file"]]
+    assert client.delete(f"/api/days/{day['id']}/people/ben").status_code == 200
+    assert not (folder / "faces.json").exists()

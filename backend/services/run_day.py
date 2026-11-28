@@ -30,6 +30,8 @@ from .placenames import name_places
 from .route import plan_day
 from .venue import cache_key as venue_key, remap, venue_call
 
+FACES = "faces.json"   # the faces found at upload, by photo file (backend/dayfolder.write_faces_json)
+
 
 def jdump(path, obj):
     path.write_text(json.dumps(obj, indent=1, ensure_ascii=False, default=lambda o: o.isoformat() if isinstance(o, dt.datetime) else str(o)))
@@ -63,12 +65,23 @@ def site_photos(photos, places, site, described):
 
 def inputs_key(day, photos, described, venue_keys):
     """What day.json and the layouts are made from, besides code: the photos (file and content), which have a
-    description, people.json, the selfies (faces) and each site's venue key (which covers the map lookup)."""
+    description, people.json, the selfies (faces), the faces found at upload (faces.json, only when there is one, so
+    the keys of days without it stay as they were) and each site's venue key (which covers the map lookup)."""
     day = pathlib.Path(day)
     pf = day / "people.json"
     selfies = {f.name: file_key(f) for f in sorted((day / "selfies").glob("*.jpg"))} if (day / "selfies").is_dir() else {}
-    return key_of({"photos": [[p["file"], p["key"]] for p in photos], "described": sorted(described),
-                   "people": pf.read_text() if pf.exists() else None, "selfies": selfies, "venues": venue_keys})
+    inputs = {"photos": [[p["file"], p["key"]] for p in photos], "described": sorted(described),
+              "people": pf.read_text() if pf.exists() else None, "selfies": selfies, "venues": venue_keys}
+    if (day / FACES).is_file():
+        inputs["faces"] = (day / FACES).read_text()
+    return key_of(inputs)
+
+
+def stored_faces(day):
+    """{photo file: faces found at upload} from <day>/faces.json (written by the app's build from the photos rows,
+    backend/dayfolder.py), or {} when there is none (photos uploaded before faces were stored, the test days, the CLI)."""
+    f = pathlib.Path(day) / FACES
+    return json.loads(f.read_text()) if f.is_file() else {}
 
 
 def in_photo(ctx, photo_id, pid):
@@ -263,9 +276,9 @@ def run(day, redo=None, on_step=None):
     fm = FaceMatcher()
     for k in people:
         fm.enroll(k, day / "selfies" / f"{k}.jpg")
-    faces = {}
-    for n, p in enumerate(photos, 1):
-        faces[p["id"]] = fm.match(day / p["file"])
+    faces, stored = {}, stored_faces(day)
+    for n, p in enumerate(photos, 1):   # faces found at upload on the original if stored, else on the photo here
+        faces[p["id"]] = fm.match_stored(stored[p["file"]]) if p["file"] in stored else fm.match(day / p["file"])
         step("faces", "running", f"{n}/{len(photos)} photos")
     matched = sum(1 for rows in faces.values() for r in rows if r.get("person"))
     print("faces matched:", matched)

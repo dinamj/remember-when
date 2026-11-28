@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS photos (
   lat REAL,
   lng REAL,
   created_at TEXT,
+  faces TEXT,
   PRIMARY KEY (day_id, id)
 );
 CREATE TABLE IF NOT EXISTS jobs (
@@ -153,7 +154,18 @@ def init() -> None:
         return
     with connect() as conn:
         conn.executescript(SCHEMA)
+        add_missing_columns(conn)
     conn.close()
+
+
+# Columns added after the first release, for app.db files made before them: (table, column, type).
+LATER_COLUMNS = [("photos", "faces", "TEXT")]   # faces found at upload, JSON; NULL: not looked at
+
+
+def add_missing_columns(conn: sqlite3.Connection) -> None:
+    for table, column, kind in LATER_COLUMNS:
+        if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
 
 def now() -> str:
@@ -292,11 +304,20 @@ class SqliteRepo:
         """Postgres only: the local backend finds duplicates by comparing the files (days.py)."""
         return False
 
-    def insert_photo(self, day_id, photo_id, person_id, file, taken_at: dt.datetime | None, lat, lng, sha256=None) -> None:
+    def insert_photo(self, day_id, photo_id, person_id, file, taken_at: dt.datetime | None, lat, lng, sha256=None,
+                     faces: list | None = None) -> None:
+        """faces: what services.faces found at upload ([] for none), or None when nobody looked (days.upload_photos)."""
         self.conn.execute(
-            "INSERT INTO photos (id, day_id, person_id, file, taken_at, lat, lng, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (photo_id, day_id, person_id, file, taken_at.isoformat() if taken_at else None, lat, lng, now()),
+            "INSERT INTO photos (id, day_id, person_id, file, taken_at, lat, lng, created_at, faces) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (photo_id, day_id, person_id, file, taken_at.isoformat() if taken_at else None, lat, lng, now(),
+             None if faces is None else json.dumps(faces)),
         )
+
+    def photo_faces(self, day_id: str) -> dict[str, list]:
+        """{file: faces} of the day's photos that have faces stored from upload (never in the photo rows: the browser
+        doesn't get them). The build's faces.json (dayfolder.write_faces_json)."""
+        rows = self.conn.execute("SELECT file, faces FROM photos WHERE day_id = ? AND faces IS NOT NULL", (day_id,))
+        return {r["file"]: json.loads(r["faces"]) for r in rows}
 
     # ---------------------------------------------------------------- jobs
     @staticmethod

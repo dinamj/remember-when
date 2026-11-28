@@ -107,6 +107,41 @@ def test_added_photos_dont_get_other_photos_results(berlin, no_network):
     assert no_network == []
 
 
+
+@needs_berlin_cache
+@pytest.mark.skipif(not (REPO / "backend" / "services" / "models" / "face_recognition_sface_2021dec.onnx").is_file(),
+                    reason="face models missing (backend/services/README.md)")
+def test_faces_stored_at_upload_match_as_on_the_photo(berlin, no_network):
+    """A day whose photos came with faces found at upload (faces.json, written from the photos rows): the build
+    matches those embeddings instead of looking at the photos, and must assign the same people as it does from the
+    photos (the stored numbers are rounded, the boxes relative). faces.json is part of the day's inputs: with it the
+    script and awards are due again, but nothing else (descriptions and venues stay cached), and the build stays free."""
+    import cv2
+
+    import dayfolder
+    from services.faces import FaceMatcher
+
+    fm = FaceMatcher()
+    stored = {p["file"]: fm.find(cv2.imread(str(berlin / p["file"]))) for p in photos.load_day(berlin)}
+    assert sum(map(len, stored.values())) > 50
+    before = json.loads((berlin / "out" / "day.json").read_text())
+    assert build.estimate(berlin, [GENRE])["total"] == 0
+    dayfolder.write_faces_json(berlin, stored)
+    calls = {s["key"]: s["calls"] for s in build.estimate(berlin, [GENRE])["steps"]}
+    assert (calls["describe"], calls["venue"], calls["script"], calls["awards"]) == (0, 0, 1, 1)
+
+    with gemini.paid_calls_blocked():
+        run_day.run(berlin)
+    after = {p["file"]: p["faces"] for p in json.loads((berlin / "out" / "day.json").read_text())["photos"]}
+    for p in before["photos"]:
+        was, now = p["faces"], after[p["file"]]
+        assert [(f["person"], f.get("match")) for f in now] == [(f["person"], f.get("match")) for f in was], p["file"]
+        for f, g in zip(now, was):
+            assert f["box"] == pytest.approx(g["box"], abs=0.0015)
+            assert f["sims"] == pytest.approx(g["sims"], abs=0.002)
+    assert no_network == []
+
+
 def fresh_day(tmp_path):
     """A day nobody built: one photo of Ben's and his selfie. Any place name is pre-filled, so no OSM request."""
     day = tmp_path / "fresh"

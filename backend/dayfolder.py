@@ -2,12 +2,13 @@
 
 The pipeline (services/) reads and writes a day folder, and stays that way:
 - pull(day_id, folder): photos/<person>/<file> (one per photos row), selfies/<person>.jpg (people rows), people.json
-  (written from the people rows) and all of out/ from the builds bucket. Returns the MD5 of every out/ file pulled.
+  (written from the people rows), faces.json (the faces found at upload, from the photos rows; only when a photo has
+  them) and all of out/ from the builds bucket. Returns the MD5 of every out/ file pulled.
 - push_out(...): uploads the out/ files that are new or changed (by MD5), with a content type per extension, and
   deletes a remote out/ file only when the pipeline deleted it locally (basemap drops raw map answers the day no
   longer uses). Nothing else is ever deleted.
-- Workdir: the folder a build job runs on: the day folder itself (local backend), or a pull into a temporary folder
-  that save() uploads from and close() deletes (Supabase backend).
+- Workdir: the folder a build job runs on: the day folder itself (local backend, with faces.json written afresh from
+  the rows), or a pull into a temporary folder that save() uploads from and close() deletes (Supabase backend).
 
 MD5 rather than SHA-256: Storage reports each file's MD5 as its eTag, so the CLI's push can compare with what is in
 Storage now without downloading it. Files are copied with up to WORKERS requests at a time.
@@ -61,6 +62,21 @@ def people_json_text(people: list[dict]) -> str:
     return "{\n" + ",\n".join(lines) + "\n}\n" if lines else "{}\n"
 
 
+FACES = "faces.json"
+
+
+def write_faces_json(folder: Path, faces: dict[str, list]) -> None:
+    """<folder>/faces.json ({photo file: [{box, score, embedding}]}, services/faces.py) for the photos with faces
+    stored at upload, one line per photo, sorted; no file at all when none has them, so a day without them (every day
+    uploaded before faces were stored, the test days) keeps its build cache keys (run_day.inputs_key hashes this file's text)."""
+    path = Path(folder) / FACES
+    if not faces:
+        path.unlink(missing_ok=True)
+        return
+    lines = [f" {json.dumps(rel)}: {json.dumps(faces[rel], separators=(',', ':'), sort_keys=True)}" for rel in sorted(faces)]
+    path.write_text("{\n" + ",\n".join(lines) + "\n}\n")
+
+
 def out_files(folder: Path) -> dict[str, str]:
     """{"out/...": MD5} of the folder's out/ files. Skips hidden files, half-written *.tmp files and out/thumbs/ (the
     local backend's ?w= copies; on Supabase the small copies live in the photos bucket)."""
@@ -94,12 +110,13 @@ def pull(day_id: str, folder: Path) -> dict[str, str]:
     with store.repo() as r:
         if r.day(day_id) is None:
             raise LookupError(f"No day with id {day_id!r}.")
-        people, photos = r.people(day_id), r.photos(day_id)
+        people, photos, faces = r.people(day_id), r.photos(day_id), r.photo_faces(day_id)
     (folder / "photos").mkdir(parents=True)
     (folder / "selfies").mkdir()
     for p in people:   # every person has a photo folder, as in the local backend (people_of reads the folder names)
         (folder / "photos" / p["id"]).mkdir()
     (folder / "people.json").write_text(people_json_text(people))
+    write_faces_json(folder, faces)
 
     fs = storage.SupabaseFiles()
     rels = [p["file"] for p in photos] + [p["selfie"] for p in people if p["selfie"]]
@@ -150,6 +167,8 @@ class Workdir:
         self.day_id, self.tmp, self.pulled = day_id, None, {}
         if not store.supabase():
             self.path = store.day_dir(day_id)
+            with store.repo() as r:   # as the rows have them now (a removed person's photos are gone)
+                write_faces_json(self.path, r.photo_faces(day_id))
             return
         base = store.data_dir() / "work"
         base.mkdir(exist_ok=True)
