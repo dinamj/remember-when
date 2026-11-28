@@ -1,5 +1,22 @@
-// "Who am I" per day, remembered in this browser (no accounts). localStorage can be missing or throw (private mode,
-// blocked storage), so every access is wrapped; without it the app still works, it just forgets on reload.
+// "Who am I" per day. Local backend (no accounts): remembered in this browser. localStorage can be missing or throw
+// (private mode, blocked storage), so every access is wrapped; without it the app still works, it just forgets on
+// reload. Supabase backend: the API knows the caller from the login and says so in the day (`me`, `is_host`);
+// myPerson() and amHost() pick the right source, the rest of this file is for the local backend only.
+
+import type { Day } from './api.ts'
+import { supabaseMode } from './session.ts'
+
+/** The caller's person id in the day, or null before joining. */
+export function myPerson(day: Day): string | null {
+  return supabaseMode() ? (day.me ?? null) : getMe(day.id)
+}
+
+/** The caller may change and build the day. Local: whoever joined from the browser that created the day; before
+ *  that, that browser. Supabase: the login that created it. */
+export function amHost(day: Day): boolean {
+  if (supabaseMode()) return !!day.is_host
+  return day.host_person ? day.host_person === getMe(day.id) : isHost(day.id)
+}
 
 const hostKey = (dayId: string) => `lore.host.${dayId}`
 const meKey = (dayId: string) => `lore.me.${dayId}`

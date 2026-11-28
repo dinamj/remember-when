@@ -1,4 +1,7 @@
 // Typed client for the FastAPI backend (backend/). In dev, Vite forwards /api to port 8000.
+// Supabase backend: every call carries the login's access token (session.ts); on a 401 the token is refreshed once.
+
+import { accessToken, refreshedToken, supabaseMode } from './session.ts'
 
 const BASE = '/api'
 
@@ -31,8 +34,20 @@ async function errorFrom(res: Response, path: string): Promise<ApiError> {
   return new ApiError(res.status, message, detail)
 }
 
+async function send(path: string, init: RequestInit | undefined, token: string | null): Promise<Response> {
+  const headers: Record<string, string> = { Accept: 'application/json', ...(init?.headers as Record<string, string> | undefined) }
+  if (token) headers.Authorization = `Bearer ${token}`
+  return fetch(BASE + path, { ...init, headers })
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(BASE + path, { ...init, headers: { Accept: 'application/json', ...init?.headers } })
+  let res = await send(path, init, await accessToken())
+  if (res.status === 401 && supabaseMode()) {
+    // the token ran out or was revoked: one refresh, then give up with a clear message
+    const token = await refreshedToken()
+    if (token) res = await send(path, init, token)
+    if (res.status === 401) throw new ApiError(401, "Your session has run out and couldn't be renewed. Reload the page to continue.")
+  }
   if (!res.ok) throw await errorFrom(res, path)
   return (await res.json()) as T
 }
@@ -69,6 +84,8 @@ export type Person = {
   /** people-palette name */
   color: string
   has_selfie: boolean
+  /** the selfie to show (members only; a signed URL on Supabase, valid for an hour), null when there is none */
+  selfie_url: string | null
   consent: boolean
   photo_count: number
 }
@@ -88,6 +105,12 @@ export type Day = {
   has_episode: boolean
   /** only from the Berlin import, when the cached results are missing */
   warning?: string
+  /** Supabase backend: the caller's own person (null before joining); local backend: not sent (me.ts remembers it) */
+  me?: string | null
+  /** Supabase backend: the caller created the day, so they may change and build it */
+  is_host?: boolean
+  /** Supabase backend, host only: the secret in the invite link (/d/<id>/join?t=<token>) */
+  invite_token?: string
 }
 
 export type Photo = {
@@ -96,7 +119,7 @@ export type Photo = {
   person_id: string
   /** path inside the day folder, e.g. photos/ben/IMG_1.jpg */
   file: string
-  /** served by the API, for thumbnails */
+  /** served by the API, for thumbnails: the file route (local) or a signed URL, valid for an hour (Supabase) */
   url: string
   /** ISO time with offset, or null when the photo has none */
   taken_at: string | null
@@ -117,6 +140,8 @@ export type NewPerson = {
   /** this browser created the day */
   host: boolean
   selfie?: File | null
+  /** the invite token from the join link (Supabase backend) */
+  t?: string | null
 }
 
 export type BuildStepKey = 'places' | 'names' | 'route' | 'map' | 'sortout' | 'faces' | 'describe' | 'venue' | 'script' | 'awards' | 'export'
@@ -166,8 +191,9 @@ export function createDay(name: string, date: string): Promise<Day> {
   return sendJSON<Day>('POST', '/days', { name, date })
 }
 
-export function getDay(id: string): Promise<Day> {
-  return getJSON<Day>(day(id))
+/** t: the invite token, so the join screen can show the day before joining (Supabase backend). */
+export function getDay(id: string, t?: string | null): Promise<Day> {
+  return getJSON<Day>(day(id) + (t ? `?t=${encodeURIComponent(t)}` : ''))
 }
 
 export function updateDay(id: string, changes: Partial<Pick<Day, 'name' | 'date' | 'genre'>>): Promise<Day> {
@@ -182,6 +208,7 @@ export function addPerson(dayId: string, p: NewPerson): Promise<Person> {
   form.set('consent', String(p.consent))
   form.set('host', String(p.host))
   if (p.selfie) form.set('selfie', p.selfie)
+  if (p.t) form.set('t', p.t)
   return sendForm<Person>(`${day(dayId)}/people`, form)
 }
 
@@ -194,11 +221,6 @@ export function uploadPhotos(dayId: string, personId: string, files: File[]): Pr
 export function getPhotos(dayId: string, person?: string): Promise<Photo[]> {
   const q = person ? `?person=${encodeURIComponent(person)}` : ''
   return getJSON<Photo[]>(`${day(dayId)}/photos${q}`)
-}
-
-/** URL of a file in the day folder (photos/..., selfies/<id>.jpg). */
-export function fileUrl(dayId: string, path: string): string {
-  return `${BASE}${day(dayId)}/files/${path}`
 }
 
 export function importBerlin(): Promise<Day> {
@@ -220,4 +242,32 @@ export function getBuild(dayId: string): Promise<BuildJob | null> {
 /** The day's episode, in the day's genre. */
 export function getEpisode(dayId: string): Promise<Episode> {
   return getJSON<Episode>(`${day(dayId)}/episode`)
+}
+
+/** The day's map (services/basemap.py), or null when the build made none (404). */
+export async function getDayMap<T>(dayId: string): Promise<T | null> {
+  try {
+    return await getJSON<T>(`${day(dayId)}/map`)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null
+    throw err
+  }
+}
+
+// ------------------------------------------------------------------ signed URLs
+// On Supabase every answer signs its URLs anew (a new token each time), so the same photo comes back under a new URL
+// on every poll. To keep the browser's image cache (and avoid flicker), a URL is kept per file until it is
+// KEEP_MS old; the signed URLs stay valid for an hour (backend/files.py SIGNED_SECONDS).
+const KEEP_MS = 45 * 60 * 1000
+const kept = new Map<string, { url: string; at: number }>()
+
+/** The URL to show for a file: the one handed out earlier while it is fresh enough, else this one. */
+export function steadyUrl(key: string, url: string): string
+export function steadyUrl(key: string, url: string | null): string | null
+export function steadyUrl(key: string, url: string | null): string | null {
+  if (!url || !supabaseMode()) return url
+  const now = Date.now(), had = kept.get(key)
+  if (had && now - had.at < KEEP_MS) return had.url
+  kept.set(key, { url, at: now })
+  return url
 }

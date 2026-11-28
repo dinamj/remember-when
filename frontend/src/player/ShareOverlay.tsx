@@ -1,6 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
+import { getDay } from '../api.ts'
 import { copyText, shareOrigin } from '../links.ts'
+import { supabaseMode } from '../session.ts'
 import type { PlayerController, ShareUi } from './controller.ts'
 import type { EpisodeModel } from './episode.ts'
 
@@ -12,10 +14,20 @@ export default function ShareOverlay({ M, share, ctl }: { M: EpisodeModel; share
   const dayId = useParams().dayId ?? ''
   const first = useRef<HTMLButtonElement>(null)
   useEffect(() => { first.current?.focus() }, [])
+  // Supabase backend: only members can open /play, so the host shares the invite link (with its token) instead:
+  // whoever opens it joins and finds "Watch" in the room. Other members share /play, which works for the group.
+  const [token, setToken] = useState<string | null>(null)
+  useEffect(() => {
+    if (!supabaseMode()) return
+    let alive = true
+    getDay(dayId).then((d) => { if (alive) setToken(d.invite_token ?? null) }).catch(() => {})
+    return () => { alive = false }
+  }, [dayId])
 
   const copy = async () => {
-    const url = shareOrigin() + '/d/' + encodeURIComponent(dayId) + '/play'
-    ctl?.toast(await copyText(url) ? 'Episode link copied' : url)
+    const base = shareOrigin() + '/d/' + encodeURIComponent(dayId)
+    const url = token ? base + '/join?t=' + encodeURIComponent(token) : base + '/play'
+    ctl?.toast(await copyText(url) ? (token ? 'Invite link copied' : 'Episode link copied') : url)
   }
 
   return (

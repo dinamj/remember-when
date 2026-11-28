@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createDay, importBerlin } from '../api.ts'
 import { setHost, setMe } from '../me.ts'
+import { supabaseMode } from '../session.ts'
 
 /** 1 Create (host): name and date of the day. */
 export default function Create() {
@@ -18,7 +19,7 @@ export default function Create() {
     setError(null)
     try {
       const day = await createDay(name.trim(), date)
-      setHost(day.id)
+      if (!supabaseMode()) setHost(day.id)   // Supabase: the login that created it is the host
       navigate(`/d/${day.id}/join`)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -32,8 +33,10 @@ export default function Create() {
     setError(null)
     try {
       const day = await importBerlin()
-      setHost(day.id)
-      setMe(day.id, day.host_person ?? 'mia')
+      if (!supabaseMode()) {
+        setHost(day.id)
+        setMe(day.id, day.host_person ?? 'mia')
+      }
       navigate(`/d/${day.id}`, { state: day.warning ? { warning: day.warning } : undefined })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

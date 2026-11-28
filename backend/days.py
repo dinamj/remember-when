@@ -109,21 +109,27 @@ def only_host(acc: Access, what: str) -> None:
         raise HTTPException(403, f"Only the host can {what}.")
 
 
-def person_out(p: dict, photo_count: int) -> dict:
+def person_out(p: dict, photo_count: int, selfie_url: str | None = None) -> dict:
     return {
         "id": p["id"],
         "name": p["name"],
         "pronouns": p["pronouns"] or None,
         "color": p["color"],
         "has_selfie": bool(p["selfie"]),
+        "selfie_url": selfie_url,
         "consent": bool(p["consent"]),
         "photo_count": photo_count,
     }
 
 
-def people_of(r, day_id: str) -> list[dict]:
+def people_of(r, day_id: str, selfies: bool) -> list[dict]:
+    """The day's people. selfies: with a URL of each selfie (the file route locally, a signed URL on Supabase, since an
+    <img> can't send the login token), made in one go; only for members, not for someone on the join screen."""
     counts = r.photo_counts(day_id)
-    return [person_out(p, counts.get(p["id"], 0)) for p in r.people(day_id)]
+    people = r.people(day_id)
+    rels = [p["selfie"] for p in people if p["selfie"]]
+    urls = storage.files().urls(day_id, rels) if selfies and rels else {}
+    return [person_out(p, counts.get(p["id"], 0), urls.get(p["selfie"]) if p["selfie"] else None) for p in people]
 
 
 def built_genre(r, day_id: str) -> str | None:
@@ -157,12 +163,16 @@ def day_out(r, day_id: str, acc: Access) -> dict:
         "date": d["date"],
         "genre": d["genre"],
         "host_person": d["host_person"],
-        "people": people_of(r, day_id),
+        "people": people_of(r, day_id, selfies=not store.supabase() or acc.host or acc.me is not None),
         "built": episode or built_genre(r, day_id) is not None,   # the genre is fixed from the first build on (is_built)
         "has_episode": episode,
     }
-    if store.supabase() and acc.host:
-        out["invite_token"] = d["invite_token"]   # for the Room's invite link (/d/<id>/join?t=...); the host only
+    if store.supabase():
+        # who the caller is, from the login (local mode: the browser remembers it, frontend/src/me.ts)
+        out["me"] = acc.me["id"] if acc.me else None   # the caller's person; None before joining
+        out["is_host"] = acc.host                      # the caller created the day (may change and build it)
+        if acc.host:
+            out["invite_token"] = d["invite_token"]    # for the Room's invite link (/d/<id>/join?t=...); the host only
     return out
 
 

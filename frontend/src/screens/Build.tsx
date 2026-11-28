@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, getBuild, getGenres, startBuild, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
 import { plural } from '../format.ts'
-import { getMe, isHost } from '../me.ts'
+import { amHost as callerIsHost } from '../me.ts'
 import { useDay } from '../useDay.ts'
 import DayMissing from './DayMissing.tsx'
 
@@ -68,8 +68,7 @@ export default function Build() {
   if (notFound) return <DayMissing />
   if (!day || job === undefined) return <div className="wrap muted">{dayError ?? 'Loading…'}</div>
 
-  const meId = getMe(dayId)
-  const amHost = day.host_person ? day.host_person === meId : isHost(dayId)
+  const amHost = callerIsHost(day)
   const photoCount = day.people.reduce((n, p) => n + p.photo_count, 0)
   const genre = genres.find((g) => g.id === day.genre)
 

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type DragEvent } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { getGenres, getPhotos, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
+import { getGenres, getPhotos, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
 import InviteCard from '../components/InviteCard.tsx'
 import { clock, formatDate, initials, plural } from '../format.ts'
-import { clearMe, getMe, isHost } from '../me.ts'
+import { amHost as callerIsHost, clearMe, getMe, myPerson } from '../me.ts'
+import { supabaseMode } from '../session.ts'
 import { useDay, usePalette } from '../useDay.ts'
 import DayMissing from './DayMissing.tsx'
 
@@ -36,7 +37,7 @@ export default function Room() {
   const navigate = useNavigate()
   const location = useLocation()
   const importWarning = (location.state as { warning?: string } | null)?.warning
-  const meId = getMe(dayId)
+  const supa = supabaseMode()
   const { day, error, notFound, reload, setDay } = useDay(dayId, POLL_MS)
   const palette = usePalette()
   const [genres, setGenres] = useState<Genre[]>([])
@@ -45,14 +46,15 @@ export default function Room() {
     getGenres().then(setGenres).catch(() => {})
   }, [])
 
-  if (!meId) return <Navigate to={`/d/${dayId}/join`} replace />
+  // local: this browser hasn't joined the day; Supabase: the API says who we are, once the day has loaded
+  if (!supa && !getMe(dayId)) return <Navigate to={`/d/${dayId}/join`} replace />
   if (notFound) return <DayMissing />
   if (!day) return <div className="wrap muted">{error ?? 'Loading…'}</div>
-  const me = day.people.find((p) => p.id === meId)
+  const meId = myPerson(day)
+  const me = meId ? day.people.find((p) => p.id === meId) : undefined
   if (!me) return <Navigate to={`/d/${dayId}/join`} replace />
 
-  // The host is whoever joined from the browser that created the day; before that, that browser.
-  const amHost = day.host_person ? day.host_person === me.id : isHost(dayId)
+  const amHost = callerIsHost(day)
   const hostPerson = day.people.find((p) => p.id === day.host_person)
   const total = day.people.reduce((n, p) => n + p.photo_count, 0)
   const colorOf = (name: string) => palette.find((c) => c.name === name)
@@ -86,10 +88,15 @@ export default function Room() {
             {formatDate(day.date)} · {plural(day.people.length, 'person', 'people')} · {plural(total, 'photo')}
           </div>
           <div className="whoami muted">
-            You are <b style={{ color: 'var(--ink)' }}>{me.name}</b> ·
-            <button className="linkbtn" type="button" onClick={notMe}>
-              Not you?
-            </button>
+            You are <b style={{ color: 'var(--ink)' }}>{me.name}</b>
+            {!supa && (
+              <>
+                {' ·'}
+                <button className="linkbtn" type="button" onClick={notMe}>
+                  Not you?
+                </button>
+              </>
+            )}
           </div>
         </div>
         <div className="muted" style={{ fontSize: 13, maxWidth: 380, lineHeight: 1.5 }}>
@@ -105,7 +112,8 @@ export default function Room() {
       )}
       <div className="room-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          <InviteCard dayId={dayId} />
+          {/* Supabase: only the host has the invite token, so only the host can invite */}
+          {(!supa || day.invite_token) && <InviteCard dayId={dayId} token={day.invite_token} />}
           <div className="card panel">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
               <h2>Who's in</h2>
@@ -116,10 +124,20 @@ export default function Room() {
             <div className="people">
               {day.people.map((p) => {
                 const c = colorOf(p.color)
+                const selfie = steadyUrl(`${dayId}/selfie/${p.id}`, p.selfie_url)
                 return (
                   <div className="person" key={p.id}>
-                    <span className="avatar" style={{ background: c?.hex ?? 'var(--line-2)', color: c?.ink ?? 'var(--ink)' }}>
-                      {initials(p.name)}
+                    <span
+                      className="avatar"
+                      style={{
+                        background: selfie ? `center / cover no-repeat url("${selfie}"), ${c?.hex ?? 'var(--line-2)'}` : (c?.hex ?? 'var(--line-2)'),
+                        color: c?.ink ?? 'var(--ink)',
+                        boxShadow: selfie ? `0 0 0 2px ${c?.hex ?? 'var(--line-2)'}` : undefined,
+                      }}
+                      aria-label={selfie ? `${p.name}'s selfie` : undefined}
+                      role={selfie ? 'img' : undefined}
+                    >
+                      {selfie ? null : initials(p.name)}
                     </span>
                     <div>
                       <div className="name">
@@ -345,7 +363,7 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
           {list.map((p) => {
             const lacks = !p.has_time ? 'No time' : !p.has_place ? 'No place' : null
             return (
-              <div className="thumb" key={p.id} style={{ backgroundImage: `url("${p.url}")` }} title={lacks ? `${p.file.split('/').pop()}: ${lacks.toLowerCase()}` : p.file.split('/').pop()}>
+              <div className="thumb" key={p.id} style={{ backgroundImage: `url("${steadyUrl(`${dayId}/${p.file}`, p.url)}")` }} title={lacks ? `${p.file.split('/').pop()}: ${lacks.toLowerCase()}` : p.file.split('/').pop()}>
                 {p.has_time && <span className="t">{clock(p.taken_at)}</span>}
                 {lacks && (
                   <span className="warn" aria-label={lacks}>

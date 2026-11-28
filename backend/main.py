@@ -5,6 +5,7 @@
 RELIVE_BACKEND=local (the default) keeps everything in SQLite and day folders; RELIVE_BACKEND=supabase uses Postgres,
 Storage and logins (store.py).
 """
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
@@ -36,6 +37,16 @@ def health():
     except Exception as exc:  # report, don't crash: the badge shows it
         db = f"error: {exc}"
     return {"ok": True, "version": VERSION, "db": db}
+
+
+@api.get("/config")
+def config():
+    """What the web app needs before its first call (public, no login): which backend runs and, for Supabase, where
+    to sign in. Only the project URL and the publishable key, which are meant for browsers; never the secret key."""
+    if not store.supabase():
+        return {"backend": "local"}
+    return {"backend": "supabase", "supabaseUrl": os.environ.get("SUPABASE_URL", "").rstrip("/") or None,
+            "publishableKey": os.environ.get("SUPABASE_PUBLISHABLE_KEY") or None}
 
 
 api.include_router(days.router)

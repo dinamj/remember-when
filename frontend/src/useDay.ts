@@ -10,22 +10,23 @@ type DayState = {
   setDay: (day: Day) => void
 }
 
-/** The day, loaded once and then every pollMs (0 = no polling). Keeps the last good copy if a poll fails. */
-export function useDay(dayId: string, pollMs = 0): DayState {
+/** The day, loaded once and then every pollMs (0 = no polling). Keeps the last good copy if a poll fails.
+ *  t: the invite token from the join link (Supabase backend), so the join screen can show the day before joining. */
+export function useDay(dayId: string, pollMs = 0, t: string | null = null): DayState {
   const [day, setDay] = useState<Day | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notFound, setNotFound] = useState(false)
 
   const reload = useCallback(async () => {
     try {
-      const d = await getDay(dayId)
+      const d = await getDay(dayId, t)
       setDay(d)
       setError(null)
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) setNotFound(true)
       setError(err instanceof Error ? err.message : String(err))
     }
-  }, [dayId])
+  }, [dayId, t])
 
   useEffect(() => {
     void reload()

@@ -2,9 +2,10 @@ import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { copyText, linksOnlyWorkHere, shareOrigin } from '../links.ts'
 
-/** "Invite friends": the join link as a QR code, plus a copy button. */
-export default function InviteCard({ dayId }: { dayId: string }) {
-  const link = `${shareOrigin()}/d/${dayId}/join`
+/** "Invite friends": the join link as a QR code, plus a copy button. token: the day's invite token (Supabase
+ *  backend, the host only), which the link must carry: /d/<id>/join?t=<token>. */
+export default function InviteCard({ dayId, token }: { dayId: string; token?: string }) {
+  const link = `${shareOrigin()}/d/${dayId}/join` + (token ? `?t=${encodeURIComponent(token)}` : '')
   const localOnly = linksOnlyWorkHere()
   const canvas = useRef<HTMLCanvasElement>(null)
   const linkText = useRef<HTMLSpanElement>(null)

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { addPerson } from '../api.ts'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { addPerson, ApiError } from '../api.ts'
 import { formatDate, joinNames } from '../format.ts'
 import { clearMe, getMe, isHost, setMe } from '../me.ts'
+import { supabaseMode } from '../session.ts'
 import { useDay, usePalette } from '../useDay.ts'
 import DayMissing from './DayMissing.tsx'
 
@@ -15,10 +16,12 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 export default function Join() {
   const dayId = useParams().dayId ?? ''
   const navigate = useNavigate()
-  const { day, error: loadError, notFound } = useDay(dayId, 5000)
+  // the invite token from the link (/d/<id>/join?t=...): the Supabase backend shows and joins the day only with it
+  const t = useSearchParams()[0].get('t')
+  const { day, error: loadError, notFound } = useDay(dayId, 5000, t)
   const palette = usePalette()
-  const host = isHost(dayId)
-  const [meId, setMeId] = useState(() => getMe(dayId))
+  const supa = supabaseMode()
+  const [localMeId, setMeId] = useState(() => (supa ? null : getMe(dayId)))
 
   const [name, setName] = useState('')
   const [pronounChoice, setPronounChoice] = useState<PronounChoice>('')
@@ -39,6 +42,9 @@ export default function Join() {
   if (notFound) return <DayMissing />
   if (!day) return <div className="wrap muted">{loadError ?? 'Loading…'}</div>
 
+  // Supabase: the API knows who we are from the login; local: this browser remembers it (me.ts)
+  const host = supa ? !!day.is_host : isHost(dayId)
+  const meId = supa ? day.me : localMeId
   const hostPerson = day.people.find((p) => p.id === day.host_person)
   const me = meId ? day.people.find((p) => p.id === meId) : undefined
   const eyebrow = hostPerson ? `${hostPerson.name} invited you` : host ? 'Your day' : "You're invited"
@@ -52,11 +58,13 @@ export default function Join() {
     setBusy(true)
     setError(null)
     try {
-      const person = await addPerson(dayId, { name: name.trim(), pronouns, color: chosen, consent, host, selfie })
-      setMe(dayId, person.id)
+      const person = await addPerson(dayId, { name: name.trim(), pronouns, color: chosen, consent, host, selfie, t })
+      if (!supa) setMe(dayId, person.id)
       navigate(`/d/${dayId}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      // Supabase: a 404 here means the invite token stopped working since the page loaded
+      if (supa && err instanceof ApiError && err.status === 404) setError("This invite link isn't valid any more. Ask the host for a new one.")
+      else setError(err instanceof Error ? err.message : String(err))
       setBusy(false)
     }
   }
@@ -95,9 +103,11 @@ export default function Join() {
               <Link className="btn primary big" to={`/d/${dayId}`}>
                 Go to the room
               </Link>
-              <button className="linkbtn" type="button" onClick={notMe}>
-                Not you?
-              </button>
+              {!supa && (
+                <button className="linkbtn" type="button" onClick={notMe}>
+                  Not you?
+                </button>
+              )}
             </div>
           </div>
           {art}

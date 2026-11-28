@@ -216,6 +216,49 @@ def test_join_needs_the_invite_token(api, users, supa):
     assert got["host_person"] == "mia" and [p["id"] for p in got["people"]] == ["ben", "mia"]
 
 
+def test_who_am_i_and_selfie_urls(api, users):
+    """The day tells each caller which person is theirs and whether they're the host (the frontend's "who am I" in
+    Supabase mode). Selfies come as signed URLs for members only, not for someone who just holds the invite link."""
+    import httpx
+
+    host, guest = users["host"], users["guest"]
+    day = make_day(api, host)
+    assert (day["me"], day["is_host"]) == (None, True)
+    base = f"/api/days/{day['id']}"
+    selfie = (BERLIN / "selfies" / "mia.jpg").read_bytes()
+    r = api.post(f"{base}/people", data={"name": "Mia", "color": "fuchsia", "host": "true"}, headers=h(host),
+                 files={"selfie": ("mia.jpg", selfie, "image/jpeg")})
+    assert r.status_code == 201, r.text
+
+    invited = api.get(f"{base}?t={day['invite_token']}", headers=h(guest)).json()
+    assert (invited["me"], invited["is_host"]) == (None, False)
+    assert [p["selfie_url"] for p in invited["people"]] == [None]    # not a member yet: no selfies
+    assert join(api, day, guest, "Ben", "tangerine", t=day["invite_token"]).status_code == 201
+    got = api.get(base, headers=h(guest)).json()
+    assert (got["me"], got["is_host"]) == ("ben", False)
+    mia = next(p for p in got["people"] if p["id"] == "mia")
+    assert httpx.get(mia["selfie_url"]).status_code == 200
+    mine = api.get(base, headers=h(host)).json()
+    assert (mine["me"], mine["is_host"]) == ("mia", True)
+
+
+def test_config_never_gives_the_secret_key(monkeypatch):
+    """/api/config is public: in Supabase mode it gives the browser the project URL and the publishable key only."""
+    from fastapi.testclient import TestClient
+
+    import main
+
+    monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+    monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:54321/")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_secret_must_not_leak")
+    r = TestClient(main.app).get("/api/config")   # no lifespan: no database needed
+    assert r.json() == {"backend": "supabase", "supabaseUrl": "http://127.0.0.1:54321", "publishableKey": "sb_publishable_test"}
+    assert "sb_secret" not in r.text
+    monkeypatch.setenv("RELIVE_BACKEND", "local")
+    assert TestClient(main.app).get("/api/config").json() == {"backend": "local"}
+
+
 # ------------------------------------------------------------------ who may change a day
 def test_only_the_host_changes_or_builds(api, users, supa):
     host, guest = users["host"], users["guest"]

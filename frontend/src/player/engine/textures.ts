@@ -56,7 +56,9 @@ function drawCover(g: CanvasRenderingContext2D, img: HTMLImageElement, x: number
 
 const loadImage = (src: string, done: (img: HTMLImageElement) => void) => {
   if (!src) return;
-  const img = new Image(); img.decoding = 'async'; img.onload = () => done(img); img.src = src;
+  // crossOrigin: signed URLs on Supabase come from another origin; without CORS the canvas would be tainted and WebGL
+  // would refuse it as a texture (Storage answers with Access-Control-Allow-Origin: *)
+  const img = new Image(); img.crossOrigin = 'anonymous'; img.decoding = 'async'; img.onload = () => done(img); img.src = src;
 };
 
 /** A photo taken on the way, on the map: a small framed thumbnail in the photographer's colour on a short pin, the same

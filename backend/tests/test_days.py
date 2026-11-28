@@ -44,7 +44,7 @@ def test_add_person_and_people_json(client):
     day = make_day(client)
     r = add_person(client, day["id"], host="true")
     assert r.status_code == 201, r.text
-    assert r.json() == {"id": "mia", "name": "Mia", "pronouns": "she/her", "color": "fuchsia", "has_selfie": False,
+    assert r.json() == {"id": "mia", "name": "Mia", "pronouns": "she/her", "color": "fuchsia", "has_selfie": False, "selfie_url": None,
                         "consent": True, "photo_count": 0}
     r = add_person(client, day["id"], name="Mia", color="cobalt", pronouns="", host="true")
     assert r.json()["id"] == "mia-2" and r.json()["pronouns"] is None

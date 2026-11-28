@@ -8,7 +8,7 @@
 // Dev: with ?fixture=1 in the page URL the player reads public/dev-fixtures/episodes.json instead (all genres of the
 // Berlin test day, with data-URL thumbnails; &genre= picks one, nature by default). Photos may come either way: a URL
 // (`url`, or `file` as an absolute path or relative to the day's files) or a data URL (`thumb`).
-import { getDay } from '../api.ts';
+import { ApiError, getDay, getDayMap, getEpisode } from '../api.ts';
 import type { SceneLayout, Vec2, Venue } from '../three/sceneKit.ts';
 import { MASTER_PALETTE } from '../three/palette.ts';
 import { clamp, fmt, T } from './util.ts';
@@ -179,8 +179,8 @@ export interface DayMap {
 /** The day's map; null when the day has none (built before the map step, or OpenStreetMap was down): the player then
  *  shows plain ground (blankMap). */
 export async function loadDayMap(dayId: string, fixture: boolean): Promise<DayMap | null> {
-  const r = await fetch(fixture ? '/berlin-map.json' : '/api/days/' + encodeURIComponent(dayId) + '/map');
-  if (r.status === 404 && !fixture) return null;
+  if (!fixture) return getDayMap<DayMap>(dayId);
+  const r = await fetch('/berlin-map.json');
   if (!r.ok) throw new Error('Could not load the map (' + r.status + ')');
   return (await r.json()) as DayMap;
 }
@@ -216,15 +216,35 @@ export async function loadEpisode(dayId: string, fixture: boolean, fixtureGenre:
     ep.photos.forEach((p) => { p.thumb = p.thumb || (thumbs || {})[p.id]; });
     return { ep, dayName: null, fileBase: null };
   }
-  const day = await getDay(dayId);
-  const res = await fetch('/api/days/' + encodeURIComponent(dayId) + '/episode');
-  if (!res.ok) {
-    let msg = 'Could not load the episode (' + res.status + ')';
-    try { const b = await res.json(); if (typeof b?.detail === 'string') msg = b.detail; } catch { /* not JSON */ }
-    throw new Error(msg);
+  const day = await getDay(dayId);   // an ApiError 404 here: no such day, or not one of the caller's (Supabase)
+  return { ep: await episodeFile(dayId), dayName: day.name, fileBase: '/api/days/' + encodeURIComponent(dayId) + '/files/' };
+}
+
+/** The episode from the API; its errors as plain Errors, so a 404 (not built yet) isn't taken for a missing day. */
+async function episodeFile(dayId: string): Promise<EpisodeFile> {
+  try {
+    return (await getEpisode(dayId)) as unknown as EpisodeFile;
+  } catch (err) {
+    throw new Error(err instanceof ApiError ? err.message : 'Could not load the episode.');
   }
-  const ep = (await res.json()) as EpisodeFile;
-  return { ep, dayName: day.name, fileBase: '/api/days/' + encodeURIComponent(dayId) + '/files/' };
+}
+
+/** Supabase backend: the photos' signed URLs run out after an hour. Fetches the episode again and puts the new URLs
+ *  into the model in place (the photos on the poles, on the way and in the ceremony), so whatever loads from now on
+ *  gets a fresh one; what has loaded already stays as it is. */
+export async function refreshPhotoUrls(M: EpisodeModel, dayId: string): Promise<void> {
+  const fresh = Object.fromEntries((await episodeFile(dayId)).photos.map((p) => [p.id, p]));
+  const swapped = new Map<string, string>();
+  for (const ph of [...M.allPhotos, ...M.wayPhotos]) {
+    const p = fresh[ph.id];
+    if (!p) continue;
+    const url = photoUrlOf(p, null), thumb = thumbOf(p, url);
+    if (!url) continue;
+    swapped.set(ph.url, url);
+    ph.url = url;
+    ph.thumb = thumb;
+  }
+  M.ceremony.forEach((c) => { c.photo = swapped.get(c.photo) ?? c.photo; });
 }
 
 /* ================================================================ the adapter */
@@ -408,11 +428,14 @@ export function shortName(name: string | null | undefined, label: string | null 
   return s;
 }
 
+const photoUrlOf = (p: EpisodePhoto, fileBase: string | null) => p.url || (p.file && isUrl(p.file) ? p.file : p.file && fileBase ? fileBase + p.file : '') || p.thumb || '';
+// the poles, the photo pins and the panel's strip take a small copy: the API makes one of a day's file (?w=), or gives
+// a signed `thumb` (Supabase)
+const thumbOf = (p: EpisodePhoto, url: string) => p.thumb || (/^\/api\/days\/[^/]+\/files\//.test(url) && !url.includes('?') ? url + '?w=' + THUMB_W : url);
+
 export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   const { ep, fileBase } = loaded;
-  const photoUrl = (p: EpisodePhoto) => p.url || (p.file && isUrl(p.file) ? p.file : p.file && fileBase ? fileBase + p.file : '') || p.thumb || '';
-  // the poles, the photo pins and the panel's strip take a small copy: the API makes one of a day's file (?w=)
-  const thumbOf = (p: EpisodePhoto, url: string) => p.thumb || (/^\/api\/days\/[^/]+\/files\//.test(url) && !url.includes('?') ? url + '?w=' + THUMB_W : url);
+  const photoUrl = (p: EpisodePhoto) => photoUrlOf(p, fileBase);
 
   // people: colour from the people palette (picked in the profile), clothes from the photos
   const shirtOf: Record<string, string | undefined> = {}, legsOf: Record<string, string | undefined> = {};
