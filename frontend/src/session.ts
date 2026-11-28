@@ -141,8 +141,8 @@ export const signedIn = (a: Account | null): boolean => !!a && !a.anonymous
 
 // ------------------------------------------------------------------ Google sign-in
 
-const PENDING = 'lore.google'          // sessionStorage: 'link' or 'signin', set just before leaving for Google
-const FROM_TOKEN = 'lore.google.from'  // sessionStorage: the anonymous login's access token, for the merge
+const PENDING = 'remember-when.google'        // sessionStorage: 'link' or 'signin', set just before leaving for Google
+const FROM_TOKEN = 'remember-when.google.from'  // sessionStorage: the anonymous login's access token, for the merge
 const RETURN_PARAMS = ['code', 'error', 'error_code', 'error_description']
 
 function session(key: string, value?: string | null): string | null {

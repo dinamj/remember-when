@@ -11,19 +11,19 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # Tests never reach a hosted Supabase project (`lore`, real data). Its settings live in the repo's .env, so:
-# - store.load_env_file must not read .env in tests (it checks RELIVE_DOTENV before store is first imported);
+# - store.load_env_file must not read .env in tests (it checks REMEMBER_WHEN_DOTENV before store is first imported);
 # - settings a shell exported (e.g. after `set -a; . ./.env`) are dropped unless they point at this machine.
 # The Supabase tests take the local stack's settings from .env.supabase-local or `supabase status` only, and refuse
 # anything not on this machine too (test_supabase.refuse_hosted).
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
-BACKEND_SETTINGS = ("RELIVE_BACKEND", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "DATABASE_URL")
+BACKEND_SETTINGS = ("REMEMBER_WHEN_BACKEND", "RELIVE_BACKEND", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "DATABASE_URL")
 
 
 def on_this_machine(url: str | None) -> bool:
     return bool(url) and urlparse(url).hostname in LOCAL_HOSTS
 
 
-os.environ["RELIVE_DOTENV"] = "0"
+os.environ["REMEMBER_WHEN_DOTENV"] = "0"
 if any(os.environ.get(k) and not on_this_machine(os.environ[k]) for k in ("SUPABASE_URL", "DATABASE_URL")):
     for k in BACKEND_SETTINGS:
         os.environ.pop(k, None)
@@ -31,8 +31,8 @@ if any(os.environ.get(k) and not on_this_machine(os.environ[k]) for k in ("SUPAB
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("RELIVE_BACKEND", "local")   # these tests are about the local backend, whatever the shell says
-    monkeypatch.setenv("RELIVE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "local")   # these tests are about the local backend, whatever the shell says
+    monkeypatch.setenv("REMEMBER_WHEN_DATA_DIR", str(tmp_path / "data"))
     from fastapi.testclient import TestClient
 
     import main
@@ -42,7 +42,7 @@ def client(tmp_path, monkeypatch):
 
 
 def berlin_day() -> str:
-    """testdata/berlin-day as a day of the local backend (SQLite and its folder in RELIVE_DATA_DIR), written directly:
+    """testdata/berlin-day as a day of the local backend (SQLite and its folder in REMEMBER_WHEN_DATA_DIR), written directly:
     photos, selfies, people.json and the whole out/ cache as in testdata (so building it is free), Mia the host, the
     ceremony cached (ceremony_or_stand_in). Never raw/ or refs/. Returns the day id. The Supabase tests move it into
     the local stack with tools/move_day.py."""

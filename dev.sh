@@ -28,7 +28,7 @@ for arg in "$@"; do
 done
 
 if [ "$MODE" = --local ]; then
-  export RELIVE_BACKEND=local
+  export REMEMBER_WHEN_BACKEND=local
 elif [ "$MODE" = --supabase-local ]; then
   SUPABASE_CLI=(npx --yes supabase@3.1.0)
   if [ ! -f .env.supabase-local ]; then
@@ -47,7 +47,7 @@ EOF
   # shellcheck disable=SC1091
   . ./.env.supabase-local
   set +a
-  export RELIVE_BACKEND=supabase
+  export REMEMBER_WHEN_BACKEND=supabase
   case "$SUPABASE_URL" in *127.0.0.1*|*localhost*) ;; *) echo ".env.supabase-local's SUPABASE_URL isn't on this machine" >&2; exit 1 ;; esac
   case "$DATABASE_URL" in *127.0.0.1*|*localhost*) ;; *) echo ".env.supabase-local's DATABASE_URL isn't on this machine" >&2; exit 1 ;; esac
 fi

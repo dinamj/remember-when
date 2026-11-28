@@ -9,7 +9,7 @@ import DayMissing from './DayMissing.tsx'
 /** Supabase backend: signed photo URLs last an hour, so an open player fetches fresh ones after this long. */
 const REFRESH_URLS_MS = 45 * 60 * 1000
 
-/** 4 Relive: the episode player at /d/:dayId/play. It plays the day's episode in the day's one genre; a ?genre= from an
+/** 4 Watch: the episode player at /d/:dayId/play. It plays the day's episode in the day's one genre; a ?genre= from an
  *  old link is ignored.
  *  Dev: ?fixture=1 plays public/dev-fixtures/episodes.json (the Berlin test day) on public/berlin-map.json, without the
  *  API; there &genre= picks one of the fixture's genres. */

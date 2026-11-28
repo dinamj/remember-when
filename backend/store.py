@@ -1,13 +1,13 @@
 """Storage for the app: days, people, photos and build jobs, behind a switch.
 
-RELIVE_BACKEND picks where they live (read on every call, so tests can flip it):
+REMEMBER_WHEN_BACKEND picks where they live (read on every call, so tests can flip it):
 - "local": SQLite at <data>/app.db, and each day's files at <data>/days/<day id>/ (the pipeline's day-folder layout).
-  <data> is $RELIVE_DATA_DIR, or <repo>/backend/data. No logins.
+  <data> is $REMEMBER_WHEN_DATA_DIR, or <repo>/backend/data. No logins.
 - "supabase": Postgres (DATABASE_URL, store_pg.py) and Supabase Storage (files.py), with Supabase Auth logins
   (auth.py).
 - not set: "supabase" when SUPABASE_URL and DATABASE_URL are set, else "local" (step 5).
 
-The settings (RELIVE_BACKEND, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, DATABASE_URL, and the
+The settings (REMEMBER_WHEN_BACKEND, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, DATABASE_URL, and the
 switch TEST_LOGIN) come from the environment, and from the repo's .env for those the environment doesn't set
 (load_env_file, at import). So with `lore`'s settings in .env the app runs on `lore` by default.
 
@@ -28,7 +28,13 @@ MODES = ("local", "supabase")
 ENV_FILE = BACKEND.parent / ".env"
 SUPABASE_SETTINGS = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "DATABASE_URL")
 # TEST_LOGIN=1: the team's one-click test login (testlogin.py); a switch, not a key, so outside the Supabase group
-SETTINGS = ("RELIVE_BACKEND", *SUPABASE_SETTINGS, "TEST_LOGIN")
+SETTINGS = ("REMEMBER_WHEN_BACKEND", "RELIVE_BACKEND", *SUPABASE_SETTINGS, "TEST_LOGIN")
+
+
+def setting(name: str, environ=os.environ) -> str | None:
+    """REMEMBER_WHEN_<name> (BACKEND, DATA_DIR, DOTENV), or its old name RELIVE_<name> (before the rename), so
+    an older .env or shell keeps working."""
+    return environ.get(f"REMEMBER_WHEN_{name}") or environ.get(f"RELIVE_{name}")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS days (
@@ -79,9 +85,9 @@ def load_env_file(path: Path = ENV_FILE, environ=os.environ) -> list[str]:
     """The backend's settings (SETTINGS) from the repo's .env, for those the environment doesn't set: the environment
     always wins. The Supabase ones only come as a group: if the environment has any of them (e.g. the local stack's,
     from .env.supabase-local), none come from the file, so a local stack's settings never mix with a hosted project's
-    keys. Off with RELIVE_DOTENV=0 (the tests set it: they must never reach a hosted project). Same parsing as
+    keys. Off with REMEMBER_WHEN_DOTENV=0 (the tests set it: they must never reach a hosted project). Same parsing as
     services/gemini.py. Returns the names it set."""
-    if environ.get("RELIVE_DOTENV", "1").strip() == "0" or not Path(path).is_file():
+    if (setting("DOTENV", environ) or "1").strip() == "0" or not Path(path).is_file():
         return []
     found = {}
     for line in Path(path).read_text().splitlines():
@@ -99,13 +105,13 @@ load_env_file()
 
 
 def mode() -> str:
-    """"local" or "supabase": RELIVE_BACKEND if set; otherwise "supabase" when SUPABASE_URL and DATABASE_URL are set,
+    """"local" or "supabase": REMEMBER_WHEN_BACKEND if set; otherwise "supabase" when SUPABASE_URL and DATABASE_URL are set,
     else "local"."""
-    m = (os.environ.get("RELIVE_BACKEND") or "").strip().lower()
+    m = (setting("BACKEND") or "").strip().lower()
     if not m:
         m = "supabase" if os.environ.get("SUPABASE_URL") and os.environ.get("DATABASE_URL") else "local"
     if m not in MODES:
-        raise RuntimeError(f"RELIVE_BACKEND must be one of {', '.join(MODES)}, not {m!r}.")
+        raise RuntimeError(f"REMEMBER_WHEN_BACKEND must be one of {', '.join(MODES)}, not {m!r}.")
     return m
 
 
@@ -125,7 +131,7 @@ def describe() -> str:
 
 def data_dir() -> Path:
     """The data folder, created if missing. Read on every call so tests can point it elsewhere."""
-    path = Path(os.environ.get("RELIVE_DATA_DIR") or BACKEND / "data")
+    path = Path(setting("DATA_DIR") or BACKEND / "data")
     path.mkdir(parents=True, exist_ok=True)
     return path
 

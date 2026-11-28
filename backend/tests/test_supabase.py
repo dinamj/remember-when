@@ -1,4 +1,4 @@
-"""The Supabase backend (RELIVE_BACKEND=supabase): who may see and change a day, and that photos round-trip through
+"""The Supabase backend (REMEMBER_WHEN_BACKEND=supabase): who may see and change a day, and that photos round-trip through
 Postgres and Storage exactly as in the local backend.
 
 Runs only against the LOCAL Supabase stack (`npx --yes supabase@3.1.0 start`), never a hosted project: the settings
@@ -129,14 +129,14 @@ def supa_env(supa, users, tmp_path, monkeypatch):
     deleted, with its files."""
     import psycopg
 
-    monkeypatch.setenv("RELIVE_BACKEND", "supabase")
-    monkeypatch.setenv("RELIVE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "supabase")
+    monkeypatch.setenv("REMEMBER_WHEN_DATA_DIR", str(tmp_path / "data"))
     for k, v in supa.items():
         monkeypatch.setenv(k, v)
     yield
     import files
 
-    monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+    monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "supabase")
     with psycopg.connect(supa["DATABASE_URL"], autocommit=True) as conn:
         ids = [u["id"] for u in users.values()]
         days = [r[0] for r in conn.execute("DELETE FROM days WHERE host_user = ANY(%s::uuid[]) RETURNING id", (ids,))]
@@ -290,7 +290,7 @@ def test_config_never_gives_the_secret_key(monkeypatch):
 
     import main
 
-    monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+    monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "supabase")
     monkeypatch.delenv("TEST_LOGIN", raising=False)
     monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:54321/")
     monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
@@ -298,7 +298,7 @@ def test_config_never_gives_the_secret_key(monkeypatch):
     r = TestClient(main.app).get("/api/config")   # no lifespan: no database needed
     assert r.json() == {"backend": "supabase", "supabaseUrl": "http://127.0.0.1:54321", "publishableKey": "sb_publishable_test"}
     assert "sb_secret" not in r.text
-    monkeypatch.setenv("RELIVE_BACKEND", "local")
+    monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "local")
     assert TestClient(main.app).get("/api/config").json() == {"backend": "local"}
 
 
@@ -491,7 +491,7 @@ def test_faces_from_upload_same_from_both_backends(supa_env, supa, users, monkey
     group = ("group.jpg", (BERLIN / "photos" / "mia" / "IMG_4115.JPG").read_bytes())   # four faces
     texts = {}
     for backend in ("local", "supabase"):
-        monkeypatch.setenv("RELIVE_BACKEND", backend)
+        monkeypatch.setenv("REMEMBER_WHEN_BACKEND", backend)
         with TestClient(main.app) as c:
             if backend == "local":
                 day = c.post("/api/days", json={"name": "Local", "date": "2026-07-18"}).json()
@@ -528,7 +528,7 @@ def test_upload_round_trip_matches_local(supa_env, supa, users, monkeypatch):
     import store
 
     photos = sample_photos()
-    monkeypatch.setenv("RELIVE_BACKEND", "local")
+    monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "local")
     with TestClient(main.app) as c:
         day = c.post("/api/days", json={"name": "Local", "date": "2026-07-18"}).json()
         c.post(f"/api/days/{day['id']}/people", data={"name": "Ben", "color": "tangerine"})
@@ -536,7 +536,7 @@ def test_upload_round_trip_matches_local(supa_env, supa, users, monkeypatch):
         local = c.get(f"/api/days/{day['id']}/photos").json()
         local_bytes = {p["id"]: (store.day_dir(day["id"]) / p["file"]).read_bytes() for p in local}
 
-    monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+    monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "supabase")
     host = users["host"]
     with TestClient(main.app) as c:
         day = make_day(c, host)
@@ -746,10 +746,10 @@ def test_tests_never_reach_a_hosted_project(tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text("GEMINI_API_KEY=x\n" + "".join(f"{k}={v}\n" for k, v in hosted.items()))
 
-    assert os.environ["RELIVE_DOTENV"] == "0"
+    assert os.environ["REMEMBER_WHEN_DOTENV"] == "0"
     assert all(on_this_machine(os.environ[k]) for k in ("SUPABASE_URL", "DATABASE_URL") if os.environ.get(k))
-    environ = {"RELIVE_DOTENV": os.environ["RELIVE_DOTENV"]}
-    assert store.load_env_file(env_file, environ) == [] and environ == {"RELIVE_DOTENV": "0"}
+    environ = {"REMEMBER_WHEN_DOTENV": os.environ["REMEMBER_WHEN_DOTENV"]}
+    assert store.load_env_file(env_file, environ) == [] and environ == {"REMEMBER_WHEN_DOTENV": "0"}
     # without the switch the file would be read (so the switch is what keeps it out of the tests) ...
     environ = {}
     assert store.load_env_file(env_file, environ) == list(hosted) and environ == hosted
@@ -788,7 +788,7 @@ def test_move_a_local_day_keeps_it_free(supa_env, supa, users, monkeypatch, no_n
     person_fields = ("id", "name", "pronouns", "color", "has_selfie", "consent", "photo_count")
 
     # a local Berlin day whose people.json local mode rewrote (as after someone joins), built locally for free
-    monkeypatch.setenv("RELIVE_BACKEND", "local")
+    monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "local")
     with TestClient(main.app) as c:
         day_id = berlin_day()
         folder = store.day_dir(day_id)
@@ -892,10 +892,10 @@ def test_test_login_only_when_switched_on(api, supa, monkeypatch):
         assert again["sub"] == claims["sub"] and two["sub"] != claims["sub"] and two["email"] == emails[1]
         assert db(supa, "SELECT host_user::text FROM days WHERE id = %s", (day["id"],))[0][0] == claims["sub"]
         # local mode never offers it, whatever TEST_LOGIN says
-        monkeypatch.setenv("RELIVE_BACKEND", "local")
+        monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "local")
         assert TestClient(main.app).post("/api/test-login", json={"user": 1}).status_code == 404
     finally:
-        monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+        monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "supabase")
         import files
 
         for user_id, in db(supa, "SELECT id::text FROM auth.users WHERE email = ANY(%s)", (emails,)):

@@ -4,7 +4,7 @@ Every day has a folder in the pipeline's layout (store.day_dir): photos/<person>
 people.json ({id: {name, pronouns, color}}) and later out/. The database mirrors it for quick lookups; people.json is
 rewritten from the database after every change, so the pipeline can run on the folder unchanged.
 
-With RELIVE_BACKEND=supabase (store.py) the rows live in Postgres and the files in Supabase Storage (files.py), every
+With REMEMBER_WHEN_BACKEND=supabase (store.py) the rows live in Postgres and the files in Supabase Storage (files.py), every
 route but palette and genres needs a real login (auth.py: Google; an anonymous one gets 401), and who may do what is decided in open_day() and only_host():
 - create a day: any real login, which becomes the day's host;
 - see a day, its photos, episode, map and files: the host and everyone with a person in the day; the join screen also

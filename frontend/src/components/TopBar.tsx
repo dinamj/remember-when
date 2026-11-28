@@ -5,13 +5,13 @@ const STEPS = [
   { key: 'create', label: 'Create' },
   { key: 'photos', label: 'Photos' },
   { key: 'build', label: 'Build' },
-  { key: 'relive', label: 'Relive' },
+  { key: 'watch', label: 'Watch' },
 ] as const
 
 type StepKey = (typeof STEPS)[number]['key']
 
 /** Where each step lives inside a day. */
-const STEP_PATH: Record<StepKey, string> = { create: '', photos: '', build: '/build', relive: '/play' }
+const STEP_PATH: Record<StepKey, string> = { create: '', photos: '', build: '/build', watch: '/play' }
 
 /** Which step crumb a path belongs to (null for pages outside the flow). */
 function stepFor(pathname: string): StepKey | null {
@@ -21,7 +21,7 @@ function stepFor(pathname: string): StepKey | null {
   const sub = m[1] ?? ''
   if (sub === '' || sub === '/' || sub === '/join') return 'photos'
   if (sub === '/build') return 'build'
-  if (sub === '/play') return 'relive'
+  if (sub === '/play') return 'watch'
   return null
 }
 

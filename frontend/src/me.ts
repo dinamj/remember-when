@@ -18,12 +18,14 @@ export function amHost(day: Day): boolean {
   return day.host_person ? day.host_person === getMe(day.id) : isHost(day.id)
 }
 
-const hostKey = (dayId: string) => `lore.host.${dayId}`
-const meKey = (dayId: string) => `lore.me.${dayId}`
+const hostKey = (dayId: string) => `remember-when.host.${dayId}`
+const meKey = (dayId: string) => `remember-when.me.${dayId}`
+/** The same key under the app's old name, still read so a browser keeps its days. */
+const oldKey = (key: string) => key.replace(/^remember-when\./, 'lore.')
 
 function read(key: string): string | null {
   try {
-    return localStorage.getItem(key)
+    return localStorage.getItem(key) ?? localStorage.getItem(oldKey(key))
   } catch {
     return null
   }
@@ -31,6 +33,7 @@ function read(key: string): string | null {
 
 function write(key: string, value: string | null): void {
   try {
+    localStorage.removeItem(oldKey(key))
     if (value === null) localStorage.removeItem(key)
     else localStorage.setItem(key, value)
   } catch {

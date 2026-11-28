@@ -23,7 +23,7 @@ awards, build) take --allow-paid: the CLI then prints the cost estimate and asks
 (--yes skips the question). With an estimate of $0.00 it runs blocked anyway.
 
 pull and push copy a day between the Supabase backend and a local folder, e.g. for a paid build from the terminal
-(pull, build --allow-paid, push). move copies a day of the local backend (backend/data or $RELIVE_DATA_DIR) into
+(pull, build --allow-paid, push). move copies a day of the local backend (backend/data or $REMEMBER_WHEN_DATA_DIR) into
 Supabase for good (tools/move_day.py). give-day makes another login the host of a Supabase day. They read
 DATABASE_URL, SUPABASE_URL and SUPABASE_SECRET_KEY from the environment, else from the repo's .env
 (store.load_env_file).
@@ -179,7 +179,7 @@ def cmd_estimate(a):
 # ------------------------------------------------------------------ Supabase days
 def supabase_env():
     """Point store.py at the Supabase backend, with the settings from the environment (else .env). Says which."""
-    os.environ["RELIVE_BACKEND"] = "supabase"
+    os.environ["REMEMBER_WHEN_BACKEND"] = "supabase"
     import store
     import store_pg
 

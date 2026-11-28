@@ -27,7 +27,7 @@ REQUIRED = ("DATABASE_URL", "SUPABASE_URL", "SUPABASE_SECRET_KEY")
 def check_config() -> None:
     missing = [k for k in REQUIRED if not os.environ.get(k)]
     if missing:
-        raise RuntimeError(f"RELIVE_BACKEND=supabase needs {', '.join(missing)}.")
+        raise RuntimeError(f"REMEMBER_WHEN_BACKEND=supabase needs {', '.join(missing)}.")
 
 
 def connect() -> psycopg.Connection:
