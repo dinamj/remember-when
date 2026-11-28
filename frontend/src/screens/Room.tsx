@@ -1,11 +1,338 @@
-import { useParams } from 'react-router-dom'
-import Placeholder from './Placeholder.tsx'
+import { useCallback, useEffect, useState, type DragEvent } from 'react'
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { getGenres, getPhotos, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
+import InviteCard from '../components/InviteCard.tsx'
+import { clock, formatDate, initials, plural } from '../format.ts'
+import { clearMe, getMe, isHost } from '../me.ts'
+import { useDay, usePalette } from '../useDay.ts'
+import DayMissing from './DayMissing.tsx'
 
+const POLL_MS = 5000
+const CHUNK = 8   // photos per upload request, so the progress moves
+
+/** 2 Room: invite, who's in, my photos, the narrator style and the build button. */
 export default function Room() {
-  const { dayId } = useParams()
+  const dayId = useParams().dayId ?? ''
+  const navigate = useNavigate()
+  const location = useLocation()
+  const importWarning = (location.state as { warning?: string } | null)?.warning
+  const meId = getMe(dayId)
+  const { day, error, notFound, reload, setDay } = useDay(dayId, POLL_MS)
+  const palette = usePalette()
+  const [genres, setGenres] = useState<Genre[]>([])
+
+  useEffect(() => {
+    getGenres().then(setGenres).catch(() => {})
+  }, [])
+
+  if (!meId) return <Navigate to={`/d/${dayId}/join`} replace />
+  if (notFound) return <DayMissing />
+  if (!day) return <div className="wrap muted">{error ?? 'Loading…'}</div>
+  const me = day.people.find((p) => p.id === meId)
+  if (!me) return <Navigate to={`/d/${dayId}/join`} replace />
+
+  // The host is whoever joined from the browser that created the day; before that, that browser.
+  const amHost = day.host_person ? day.host_person === me.id : isHost(dayId)
+  const hostPerson = day.people.find((p) => p.id === day.host_person)
+  const total = day.people.reduce((n, p) => n + p.photo_count, 0)
+  const colorOf = (name: string) => palette.find((c) => c.name === name)
+
+  function notMe() {
+    clearMe(dayId)
+    navigate(`/d/${dayId}/join`)
+  }
+
+  async function pickGenre(id: GenreId) {
+    if (!amHost || !day || id === day.genre) return
+    setDay({ ...day, genre: id })
+    try {
+      setDay(await updateDay(dayId, { genre: id }))
+    } catch {
+      void reload()
+    }
+  }
+
   return (
-    <Placeholder eyebrow="2 Photos" title="The room">
-      Who's in and their photos for day <code>{dayId}</code> — step 2.
-    </Placeholder>
+    <div className="wrap" style={{ paddingBottom: 0 }}>
+      <div className="room-head">
+        <div>
+          <div className="eyebrow">Gathering photos</div>
+          <h1>{day.name}</h1>
+          <div className="muted">
+            {formatDate(day.date)} · {plural(day.people.length, 'person', 'people')} · {plural(total, 'photo')}
+          </div>
+          <div className="whoami muted">
+            You are <b style={{ color: 'var(--ink)' }}>{me.name}</b> ·
+            <button className="linkbtn" type="button" onClick={notMe}>
+              Not you?
+            </button>
+          </div>
+        </div>
+        <div className="muted" style={{ fontSize: 13, maxWidth: 380, lineHeight: 1.5 }}>
+          {amHost
+            ? 'You are the host. Only you can build the day, when you think everyone is done.'
+            : `${hostPerson?.name ?? 'The host'} is the host and builds the day when everyone is done. You can keep adding photos until then.`}
+        </div>
+      </div>
+      {importWarning && (
+        <div className="warnbox" style={{ marginBottom: 20 }}>
+          {importWarning}
+        </div>
+      )}
+      <div className="room-grid">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <InviteCard dayId={dayId} />
+          <div className="card panel">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <h2>Who's in</h2>
+              <span className="muted" style={{ fontSize: 13 }}>
+                {plural(total, 'photo')}
+              </span>
+            </div>
+            <div className="people">
+              {day.people.map((p) => {
+                const c = colorOf(p.color)
+                return (
+                  <div className="person" key={p.id}>
+                    <span className="avatar" style={{ background: c?.hex ?? 'var(--line-2)', color: c?.ink ?? 'var(--ink)' }}>
+                      {initials(p.name)}
+                    </span>
+                    <div>
+                      <div className="name">
+                        {p.name}
+                        {p.id === day.host_person && <span className="tag"> host</span>}
+                        {p.id === me.id && <span className="tag"> (you)</span>}
+                      </div>
+                      <div className="status">{[p.pronouns, p.has_selfie ? 'selfie added' : 'no selfie'].filter(Boolean).join(' · ')}</div>
+                    </div>
+                    <span className="count" title={plural(p.photo_count, 'photo')}>
+                      {p.photo_count}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+          <Teaser day={day} />
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <MyPhotos dayId={dayId} me={me} onUploaded={reload} />
+          <div className="card panel">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+              <h2>Narrator</h2>
+              <span className="muted" style={{ fontSize: 13 }}>
+                {amHost ? 'Pick how the day is told' : 'The host picks the narrator'}
+              </span>
+            </div>
+            <div className="genres" role="radiogroup" aria-label="How the narrator tells the day">
+              {genres.map((g) => (
+                <button key={g.id} type="button" className="genre" role="radio" aria-checked={g.id === day.genre} disabled={!amHost} onClick={() => pickGenre(g.id)}>
+                  <b>{g.title}</b>
+                  <span>{g.blurb}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="buildbar">
+        {amHost ? (
+          <>
+            <span className="muted" style={{ fontSize: 13 }}>
+              {waitingNote(day)}
+            </span>
+            <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/build`)} disabled={total === 0}>
+              Build our day
+            </button>
+          </>
+        ) : (
+          <span className="muted" style={{ fontSize: 13, minHeight: 56, display: 'flex', alignItems: 'center' }}>
+            The host starts the build when everyone's in.
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function waitingNote(day: Day): string {
+  const none = day.people.filter((p) => p.photo_count === 0).map((p) => p.name)
+  if (day.people.length === 0 || none.length === day.people.length) return 'Nobody has added photos yet.'
+  if (none.length === 0) return 'Everyone has added photos.'
+  return `${none.join(', ')} ${none.length === 1 ? "hasn't" : "haven't"} added photos yet.`
+}
+
+/** The narrator warming up, with a line from the real counts. */
+function Teaser({ day }: { day: Day }) {
+  const top = [...day.people].sort((a, b) => b.photo_count - a.photo_count)[0]
+  const everyone = day.people.length > 1 && day.people.every((p) => p.photo_count > 0)
+  let line: string
+  if (!top || top.photo_count === 0) line = 'Nobody has added photos yet. The narrator waits, notebook open.'
+  else if (everyone) line = `Everyone has added photos. ${top.name} added the most: ${top.photo_count}. Noted.`
+  else line = `${top.name} added ${plural(top.photo_count, 'photo')}. The narrator is taking notes.`
+  return (
+    <div className="teaser">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#c9bcf7" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+        <rect x="9" y="3" width="6" height="11" rx="3" />
+        <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+      </svg>
+      <div>
+        <div className="who">Narrator, warming up</div>
+        <div style={{ lineHeight: 1.5 }}>“{line}”</div>
+      </div>
+    </div>
+  )
+}
+
+/** Your photos: the drop zone, upload progress, thumbnails and the "no time or place" warning. */
+function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUploaded: () => Promise<void> }) {
+  const [photos, setPhotos] = useState<Photo[] | null>(null)
+  const [over, setOver] = useState(false)
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const [skipped, setSkipped] = useState<Upload['skipped']>([])
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      setPhotos(await getPhotos(dayId, me.id))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [dayId, me.id])
+
+  // reload when the count from the poll changes (e.g. an upload from another tab)
+  useEffect(() => {
+    void load()
+  }, [load, me.photo_count])
+
+  async function upload(files: File[]) {
+    if (!files.length || progress) return
+    setError(null)
+    setSkipped([])
+    setProgress({ done: 0, total: files.length })
+    const skippedAll: Upload['skipped'] = []
+    try {
+      for (let i = 0; i < files.length; i += CHUNK) {
+        const res = await uploadPhotos(dayId, me.id, files.slice(i, i + CHUNK))
+        skippedAll.push(...res.skipped)
+        setProgress({ done: Math.min(i + CHUNK, files.length), total: files.length })
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSkipped(skippedAll)
+      setProgress(null)
+      await Promise.all([load(), onUploaded()])
+    }
+  }
+
+  function onDrop(e: DragEvent) {
+    e.preventDefault()
+    setOver(false)
+    void upload([...e.dataTransfer.files])
+  }
+
+  const list = photos ?? []
+  const missing = list.filter((p) => !p.has_time || !p.has_place).length
+  const timed = list.filter((p) => p.taken_at)
+  const span = timed.length ? ` · ${clock(timed[0].taken_at)} to ${clock(timed[timed.length - 1].taken_at)}` : ''
+
+  return (
+    <div className="card panel">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+        <h2>Your photos, {me.name}</h2>
+        <span className="muted" style={{ fontSize: 13 }}>
+          {photos ? plural(list.length, 'photo') + span : ''}
+        </span>
+      </div>
+      <label
+        className={over ? 'drop over' : 'drop'}
+        htmlFor="files"
+        onDragOver={(e) => {
+          e.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={onDrop}
+        aria-busy={!!progress}
+      >
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#4f37b8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <circle cx="9" cy="10" r="2" />
+          <path d="M21 16l-5-5-8 8" />
+        </svg>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontWeight: 700, fontSize: 16 }}>
+            {progress ? `Uploading ${progress.done} of ${progress.total}…` : 'Drop photos here or click to choose'}
+          </div>
+          {progress ? (
+            <div className="bar">
+              <i style={{ width: `${(progress.done / progress.total) * 100}%` }} />
+            </div>
+          ) : (
+            <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
+              Straight from your camera roll, so time and place are kept. Blurry photos are welcome.
+            </div>
+          )}
+        </div>
+        <span className="btn primary" aria-hidden="true">
+          Choose photos
+        </span>
+      </label>
+      <input
+        type="file"
+        id="files"
+        accept="image/*"
+        multiple
+        hidden
+        disabled={!!progress}
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])]
+          e.target.value = ''
+          void upload(files)
+        }}
+      />
+      {error && <div className="error" role="alert">{error}</div>}
+      {list.length > 0 && (
+        <div className="thumbs">
+          {list.map((p) => {
+            const lacks = !p.has_time ? 'No time' : !p.has_place ? 'No place' : null
+            return (
+              <div className="thumb" key={p.id} style={{ backgroundImage: `url("${p.url}")` }} title={lacks ? `${p.file.split('/').pop()}: ${lacks.toLowerCase()}` : p.file.split('/').pop()}>
+                {p.has_time && <span className="t">{clock(p.taken_at)}</span>}
+                {lacks && (
+                  <span className="warn" aria-label={lacks}>
+                    !
+                  </span>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {missing > 0 && (
+        <div className="warnbox">
+          <b>
+            {missing === 1 ? '1 photo has' : `${missing} photos have`} no time or place.
+          </b>{' '}
+          They look like screenshots or photos from a messenger. We still use them, but they won't appear on the map.
+        </div>
+      )}
+      {skipped.length > 0 && (
+        <div>
+          <div className="muted" style={{ fontSize: 13, fontWeight: 600 }}>
+            Skipped {plural(skipped.length, 'file')}
+          </div>
+          <ul className="skipped">
+            {skipped.slice(0, 8).map((s, i) => (
+              <li key={i}>
+                {s.file}: {s.reason}
+              </li>
+            ))}
+            {skipped.length > 8 && <li>and {skipped.length - 8} more</li>}
+          </ul>
+        </div>
+      )}
+    </div>
   )
 }
