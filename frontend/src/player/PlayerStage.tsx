@@ -75,14 +75,13 @@ export default function PlayerStage({ M }: { M: EpisodeModel }) {
         {/* the engine puts its canvas here, first */}
         <div className={'fade' + (ui.fade ? ' on' : '')} />
         <Hud M={M} ui={ui} ctl={ctl} />
-        <div className="hint" hidden={isCer}>{isMap ? 'Drag to turn · scroll to zoom · click a place to go in' : 'Drag to turn · zoom out to see the walls · click a violet pole'}</div>
         {ui.hover && <div className="tip" style={{ left: ui.hover.x, top: ui.hover.y }}>{ui.hover.text}</div>}
         {ui.card && <AwardCard card={ui.card} ctl={ctl} />}
         <div className="maponly" hidden={!isMap}>Map data © OpenStreetMap contributors</div>
         <Subtitle {...ui.subtitle} />
       </div>
       {panel && <PhotoPanel M={M} photo={panel} open={shown} ctl={ctl} />}
-      <Timeline M={M} t={ui.t} playing={ui.playing || (ui.ceremony && ui.cerPlaying)} voice={ui.voice} ctl={ctl} ceremony={isCer && ui.t >= M.DAY.end - 1} />
+      <Timeline M={M} t={ui.t} playing={ui.playing || (ui.ceremony && ui.cerPlaying)} voice={ui.voice} ctl={ctl} ceremony={isCer && ui.t >= M.DAY.end - 1} keys={!ui.share} />
       {ui.share && <ShareOverlay M={M} share={ui.share} ctl={ctl} />}
       {ui.toast && <Toast key={ui.toast.seq} text={ui.toast.text} />}
     </section>

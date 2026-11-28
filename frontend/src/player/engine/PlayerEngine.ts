@@ -89,8 +89,6 @@ export class PlayerEngine {
   active = 'map';
   /** the award ceremony's stage, once it has been opened */
   ceremony: CeremonyScene | null = null;
-  /** called after each frame is drawn, with the canvas (the render spike in frontend/spike/render/ draws it into its own canvas) */
-  onFrame: ((canvas: HTMLCanvasElement) => void) | null = null;
   /** set by the walkthrough: the camera follows the group along the route */
   follow = false;
   /** set by the walkthrough: the camera orbits slowly */
@@ -598,7 +596,6 @@ export class PlayerEngine {
       // paused: no frame, so everything on the stage holds; its clock skips the time (a long frame counts as one)
       if (!this.cerHeld) { this.cerClock += gap > STALL_MS ? 1000 / 60 : gap; this.ceremony.frame(this.cerClock, dt, this.camera, (b) => this.fitK(b)); }
       this.renderer.render(this.ceremony.scene, this.camera);
-      this.onFrame?.(this.canvas);
       return;
     }
     const S = this.active === 'map' ? this.map : this.places[this.active];
@@ -645,7 +642,6 @@ export class PlayerEngine {
     }
     this.renderer.render(S.scene, camera);
     if (this.layer) this.drawLayer(now);
-    this.onFrame?.(this.canvas);
   };
 
   // On a dive into a place or the rise out of it, everything drawn over the map (place pins, rings and labels, avatars,
@@ -685,7 +681,6 @@ export class PlayerEngine {
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     const textures = new Set<THREE.Texture>();
-    this.onFrame = null;
     const scenes = [this.map.scene, ...Object.values(this.places).map((S) => S.scene), ...(this.ceremony ? [this.ceremony.scene] : [])];
     for (const scene of scenes) {
       scene.traverse((o) => {

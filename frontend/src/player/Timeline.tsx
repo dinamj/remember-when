@@ -25,7 +25,13 @@ type Props = {
   ctl: PlayerController | null
   /** the stage is on the award ceremony: the playhead sits on the ceremony's block */
   ceremony: boolean
+  /** the keyboard shortcuts work (not while the share screen is open) */
+  keys: boolean
 }
+
+/** Keyboard shortcuts: the key "clicks" its button, so it does exactly what the button does, and the
+ *  button gets the same press-in as a click. */
+const KEYS: Record<string, number> = { ' ': 1, ArrowLeft: 0, ArrowRight: 2, m: 3, M: 3 }
 
 const TROPHY = (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -38,7 +44,29 @@ const TROPHY = (
  *  place's block is wide enough for its name, with its arrival and departure times on its edges (timelineScale.ts). The photos taken on the way sit on their trip as dots in
  *  the photographer's colour, where the group passes them; clicking one opens it. After the day's end, set apart by a
  *  gap, the award ceremony's block: clicking it goes to the ceremony, and the playhead sits on it while it's on. */
-export default function Timeline({ M, t, playing, voice, ctl, ceremony }: Props) {
+export default function Timeline({ M, t, playing, voice, ctl, ceremony, keys }: Props) {
+  const controlsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!keys) return
+    const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
+    const skip = (e: KeyboardEvent) => !(e.key in KEYS) || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)
+    const down = (e: KeyboardEvent) => {
+      if (skip(e)) return
+      e.preventDefault()   // no page scroll on Space or the arrows, no native click of a focused button
+      if (e.repeat && (e.key === ' ' || e.key.toLowerCase() === 'm')) return
+      const b = controlsRef.current?.children[KEYS[e.key]] as HTMLButtonElement | undefined
+      if (!b) return
+      b.click()
+      b.classList.remove('pressed'); void b.offsetWidth; b.classList.add('pressed')
+      window.setTimeout(() => b.classList.remove('pressed'), 160)
+    }
+    // a focused button would also click itself on Space's key-up
+    const up = (e: KeyboardEvent) => { if (e.key === ' ' && !skip(e)) e.preventDefault() }
+    document.addEventListener('keydown', down)
+    document.addEventListener('keyup', up)
+    return () => { document.removeEventListener('keydown', down); document.removeEventListener('keyup', up) }
+  }, [keys])
+
   const dayRef = useRef<HTMLDivElement>(null)
   const chaptersRef = useRef<HTMLDivElement>(null)
   const drag = useRef(false)
@@ -98,18 +126,21 @@ export default function Timeline({ M, t, playing, voice, ctl, ceremony }: Props)
 
   return (
     <div className="card timeline">
-      <div className="controls">
-        <button className="ctl" type="button" aria-label={ceremony ? 'Previous award' : 'Previous place'} onClick={() => ctl?.prevChapter()}>{icon('M6 5v14M19 5l-9 7 9 7z')}</button>
-        <button className="play" type="button" aria-label={(playing ? 'Pause ' : 'Play ') + (ceremony ? 'ceremony' : 'walkthrough')} onClick={() => ctl?.togglePlay()}>
+      <div className="controls" ref={controlsRef}>
+        <button className="ctl" type="button" aria-label={ceremony ? 'Previous award' : 'Previous place'} title={(ceremony ? 'Previous award' : 'Previous') + ' (←)'} aria-keyshortcuts="ArrowLeft" onClick={() => ctl?.prevChapter()}>{icon('M6 5v14M19 5l-9 7 9 7z')}</button>
+        <button className="play" type="button" aria-label={(playing ? 'Pause ' : 'Play ') + (ceremony ? 'ceremony' : 'walkthrough')} title={(playing ? 'Pause' : 'Play') + ' (Space)'} aria-keyshortcuts="Space" onClick={() => ctl?.togglePlay()}>
           <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
             {playing
               ? <><rect x="6" y="5" width="4" height="14" rx="1" fill="#fff" /><rect x="14" y="5" width="4" height="14" rx="1" fill="#fff" /></>
               : <path d="M8 5l12 7-12 7z" fill="#fff" />}
           </svg>
         </button>
-        <button className="ctl" type="button" aria-label={ceremony ? 'Next award' : 'Next place'} onClick={() => ctl?.nextChapter()}>{icon('M18 5v14M5 5l9 7-9 7z')}</button>
-        <button className="ctl sound" type="button" aria-pressed={voice} aria-label="Sound: narrator voice and effects" onClick={() => ctl?.toggleVoice()}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12" /></svg>
+        <button className="ctl" type="button" aria-label={ceremony ? 'Next award' : 'Next place'} title={(ceremony ? 'Next award' : 'Next') + ' (→)'} aria-keyshortcuts="ArrowRight" onClick={() => ctl?.nextChapter()}>{icon('M18 5v14M5 5l9 7-9 7z')}</button>
+        <button className="ctl sound" type="button" aria-pressed={!voice} aria-label="Mute sound" title={(voice ? 'Mute' : 'Unmute') + ' (M)'} aria-keyshortcuts="M" onClick={() => ctl?.toggleVoice()}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9z" />
+            {voice ? <path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12" /> : <path d="M3 3l18 18" />}
+          </svg>
         </button>
       </div>
       <div className="track">
