@@ -1,9 +1,11 @@
 // "Save as video": records the stage while the episode plays, with canvas.captureStream and MediaRecorder. Each frame
 // the engine has drawn is copied into a canvas of our own with the narrator's line on top (the subtitle is HTML, so it
-// would be missing from the 3D canvas alone). Sound isn't recorded.
+// would be missing from the 3D canvas alone). With a sound stream (the player's audio output, sfx.recordTap), the
+// narrator's voice and the ceremony's sounds are recorded too.
 import type { PlayerEngine } from './engine/PlayerEngine.ts';
 
 const MIMES = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+const SOUND_MIMES = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/mp4;codecs=avc1,mp4a.40.2'];
 
 /** Whether this browser can record a canvas. */
 export function canRecord(): boolean {
@@ -17,6 +19,8 @@ export const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(
 export class EpisodeRecorder {
   readonly mime: string;
   readonly ext: string;
+  /** the video has a sound track */
+  readonly hasSound: boolean;
   private readonly comp: HTMLCanvasElement;
   private readonly g: CanvasRenderingContext2D;
   private readonly rec: MediaRecorder;
@@ -25,16 +29,20 @@ export class EpisodeRecorder {
   private readonly line: () => { who: string; text: string };
   private t0 = 0;
 
-  constructor(engine: PlayerEngine, line: () => { who: string; text: string }) {
+  constructor(engine: PlayerEngine, line: () => { who: string; text: string }, sound: MediaStream | null = null) {
     this.engine = engine; this.line = line;
     const src = engine.canvasEl, k = Math.min(1, 1280 / (src.width || 1280));
     this.comp = document.createElement('canvas');
     // even sizes: some encoders refuse odd ones
     this.comp.width = Math.max(2, Math.round(src.width * k / 2) * 2); this.comp.height = Math.max(2, Math.round(src.height * k / 2) * 2);
     this.g = this.comp.getContext('2d')!;
-    this.mime = MIMES.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+    const withSound = !!sound?.getAudioTracks().length && SOUND_MIMES.some((m) => MediaRecorder.isTypeSupported(m));
+    this.mime = (withSound ? SOUND_MIMES : MIMES).find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
     this.ext = this.mime.startsWith('video/mp4') ? 'mp4' : 'webm';
-    this.rec = new MediaRecorder(this.comp.captureStream(30), { mimeType: this.mime, videoBitsPerSecond: 6_000_000 });
+    this.hasSound = withSound;
+    const stream = this.comp.captureStream(30);
+    if (withSound) sound!.getAudioTracks().forEach((t) => stream.addTrack(t));
+    this.rec = new MediaRecorder(stream, { mimeType: this.mime, videoBitsPerSecond: 6_000_000 });
     this.rec.ondataavailable = (e) => { if (e.data.size) this.chunks.push(e.data); };
   }
 

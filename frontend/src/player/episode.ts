@@ -12,10 +12,12 @@ import { ApiError, getDay, getDayMap, getEpisode } from '../api.ts';
 import type { SceneLayout, Vec2, Venue } from '../three/sceneKit.ts';
 import { MASTER_PALETTE } from '../three/palette.ts';
 import { clamp, fmt, T } from './util.ts';
+import type { Clip } from './voice.ts';
 
 /* ================================================================ the episode file */
-/** A narrator line and how long the player stays on it. */
-export interface Line { text: string; seconds: number }
+/** A narrator line and how long the player stays on it: the length of its voice clip when it has one (audio: the
+ *  clip's day-relative path; audio_url: where the API serves it), else an estimate from its word count. */
+export interface Line { text: string; seconds: number; audio?: string; audio_url?: string }
 
 export interface EpisodeDay {
   title: string;
@@ -138,7 +140,8 @@ export interface EpisodeAwards {
 export interface EpisodeFile {
   version: number;
   day: EpisodeDay;
-  timing?: { source: string; words_per_second: number; pad: number; min_seconds: number };
+  /** source: "voice" (every line has a clip), "mixed" or "estimate" */
+  timing?: { source: string; words_per_second: number; pad: number; min_seconds: number; voice?: string };
   people: EpisodePerson[];
   places: EpisodePlace[];
   travels: EpisodeTravel[];
@@ -394,6 +397,8 @@ export interface EpisodeModel {
   cerOutro: string;
   /** the episode's narration, seconds (the share poster) */
   seconds: number;
+  /** the narrator's voice clips, by line text (lines with an audio_url) */
+  clips: Record<string, Clip>;
 }
 
 /** metres per scene unit on the map */
@@ -528,8 +533,15 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   const cities = ep.places.map((pl) => (pl.area || '').split(',').pop()!.trim()).filter(Boolean);
   const city = cities.sort((a, b) => cities.filter((c) => c === b).length - cities.filter((c) => c === a).length)[0] ?? null;
 
+  // the narrator's clips (the build's voice step), by line text
+  const lines: (Line | undefined)[] = [ep.cold_open, ep.closing, ...ep.places.flatMap((pl) => [pl.chapter.intro, ...pl.chapter.stops]),
+    aw?.intro, aw?.outro, ...(aw ? aw.items.flatMap((a) => [a.tease, a.line]) : [])];
+  const clips: Record<string, Clip> = {};
+  lines.forEach((x) => { if (x?.audio_url && x.text) clips[x.text] = { url: x.audio_url, seconds: x.seconds }; });
+
   return { ep, dayName: loaded.dayName || ep.day.title, city, map, people, P, DAY, places, routes, legT, legLines, travels, allPhotos,
-    wayPhotos, photoCount: ep.photos.length, ceremony, star, cerIntro: aw?.intro?.text ?? '', cerOutro: aw?.outro?.text ?? '', seconds: ep.day.narration_seconds ?? 0 };
+    wayPhotos, photoCount: ep.photos.length, ceremony, star, cerIntro: aw?.intro?.text ?? '', cerOutro: aw?.outro?.text ?? '', seconds: ep.day.narration_seconds ?? 0,
+    clips };
 }
 
 /** The star of the day in an older episode file (a podium, no star): its first place, else whoever

@@ -15,7 +15,7 @@ const noSubscribe = () => () => {}
 
 function initialUi(M: EpisodeModel): PlayerUi {
   return { t: M.DAY.start, playing: false, view: 'map', active: 'map', photo: null, subtitle: { who: 'Narrator', text: '', seq: 0 },
-    fade: false, voice: false, hover: null, toast: null, ceremony: false, card: null, share: null }
+    fade: false, voice: Object.keys(M.clips).length > 0, hover: null, toast: null, ceremony: false, card: null, share: null }
 }
 
 /** The player of one episode: the 3D stage with its HUD, the photo panel and the timeline, and at the end the award

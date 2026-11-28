@@ -8,7 +8,8 @@ import { placeAt } from './episode.ts';
 import type { PlayerEngine } from './engine/PlayerEngine.ts';
 import { canRecord, EpisodeRecorder, slugify } from './recorder.ts';
 import { RULES, tripMs } from './rules.ts';
-import { sfxDrumroll, sfxFanfare } from './sfx.ts';
+import { recordTap, sfxDrumroll, sfxFanfare } from './sfx.ts';
+import { NarratorVoice } from './voice.ts';
 import { clamp, ease, lerp, reduceMotion, sleep } from './util.ts';
 
 /** The card on the stage during the ceremony: one award, or the star of the day. */
@@ -77,11 +78,17 @@ export class PlayerController {
   private cerStep = 0;
   private recorder: EpisodeRecorder | null = null;
   private recTimer = 0;
+  /** the narrator's Gradium clips; with none, the voice button reads the lines with the browser's speech instead */
+  private readonly voice: NarratorVoice;
+  /** when the current narrator line's clip ends (performance.now() ms; its length counts with the sound off too) */
+  private lineEnd = 0;
 
   constructor(model: EpisodeModel) {
     this.M = model;
+    this.voice = new NarratorVoice(model.clips);
+    if (this.voice.has) this.voice.preload();
     this.ui = { t: model.DAY.start, playing: false, view: 'map', active: 'map', photo: null, subtitle: { who: 'Narrator', text: '', seq: 0 },
-      fade: false, voice: false, hover: null, toast: null, ceremony: false, card: null, share: null };
+      fade: false, voice: this.voice.has, hover: null, toast: null, ceremony: false, card: null, share: null };
   }
 
   /* ------------------------------------------------------------ store */
@@ -108,6 +115,7 @@ export class PlayerController {
     this.recorder?.cancel(); this.recorder = null;
     clearTimeout(this.syncTimer);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
+    this.voice.stop();
     this.disposed = true;
     this.engine = null;
     this.listeners.clear();
@@ -128,10 +136,14 @@ export class PlayerController {
   private setFollow(on: boolean) { if (this.engine) this.engine.follow = on; }
   private setPlaying(on: boolean) { if (this.engine) this.engine.playing = on; this.set({ playing: on }); }
 
-  /** The narrator line under the stage; read out when the voice is on. */
+  /** The narrator line under the stage; read out when the voice is on: its Gradium clip, or (an episode without clips)
+   *  the browser's speech. A narrator line's clip sets how long the walkthrough stays on it (lineMs). */
   setSubtitle(who: string, text: string): void {
     this.set({ subtitle: { who, text, seq: this.ui.subtitle.seq + 1 } });
-    if (this.ui.voice && 'speechSynthesis' in window && who === 'Narrator') {
+    if (who === 'Narrator') this.lineEnd = performance.now() + (this.voice.clip(text)?.seconds ?? 0) * 1000;
+    if (this.voice.has) {
+      if (this.ui.voice && who === 'Narrator') void this.voice.play(text); else this.voice.stop();
+    } else if (this.ui.voice && 'speechSynthesis' in window && who === 'Narrator') {
       try {
         speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/[“”]/g, '')); u.rate = 0.95; u.pitch = 0.85;
         const v = speechSynthesis.getVoices().find((x) => /en-GB/.test(x.lang)) || speechSynthesis.getVoices().find((x) => /^en/.test(x.lang)); if (v) u.voice = v;
@@ -146,7 +158,11 @@ export class PlayerController {
     const voice = !this.ui.voice; this.set({ voice });
     this.toast(voice ? 'Narrator voice on' : 'Narrator voice off');
     if (!voice && 'speechSynthesis' in window) speechSynthesis.cancel();
+    if (!voice) this.voice.stop();
   }
+
+  /** What is left of the current narrator line's clip, ms (0 without one). */
+  private lineMs(): number { return Math.max(0, this.lineEnd - performance.now()); }
 
   setHover(h: PlayerUi['hover']): void { if (h || this.ui.hover) this.set({ hover: h }); }
 
@@ -318,19 +334,22 @@ export class PlayerController {
       if (this.ui.t < PLACES[0].from) {
         if (this.ui.view !== 'map') await this.showMap();
         this.setSubtitle('Narrator', ep.cold_open.text);
-        if (!await this.animateTime(PLACES[0].from, RULES.coldOpenMs, tok)) return;
+        if (!await this.animateTime(PLACES[0].from, Math.max(RULES.coldOpenMs, this.lineMs()), tok)) return;
       }
       for (let pi = 0; pi < PLACES.length; pi++) {
         const pl = PLACES[pi];
         if (this.ui.t <= pl.to && this.ui.t >= pl.from - 10) {
-          if (this.ui.view !== pl.id) { this.setSubtitle('Narrator', pl.intro.text); await this.enterPlace(pl.id); if (tok !== this.token) return; }
+          if (this.ui.view !== pl.id) {
+            this.setSubtitle('Narrator', pl.intro.text); await this.enterPlace(pl.id); if (tok !== this.token) return;
+            if (!await this.wait(this.lineMs(), tok)) return;   // the intro's clip plays to its end
+          }
           for (const po of pl.poles) {
             for (let k = 0; k < po.photos.length; k++) {
               const ph = po.photos[k]; if (ph.time < this.ui.t - 1) continue;
               const fly = this.E.flyToPhoto(ph); const tm = this.animateTime(ph.time, RULES.photoClockMs, tok);
               await Promise.all([fly, tm]); if (tok !== this.token) return;
               this.openPhoto(po, k); this.setSubtitle('Narrator', ph.line);
-              if (!await this.wait(Math.max(RULES.photoMinMs, ph.seconds * 1000), tok)) return;   // the line's estimated length
+              if (!await this.wait(Math.max(RULES.photoMinMs, ph.seconds * 1000), tok)) return;   // the line's length: its clip's, else estimated
             }
           }
           this.closePhoto();
@@ -341,7 +360,7 @@ export class PlayerController {
       }
       await this.showMap(); if (tok !== this.token) return;
       this.setSubtitle('Narrator', ep.closing.text);
-      if (!await this.animateTime(DAY.end, RULES.closingMs, tok)) return;
+      if (!await this.animateTime(DAY.end, Math.max(RULES.closingMs, this.lineMs()), tok)) return;
       this.setPlaying(false);
       void this.openCeremony(true);
     } finally {
@@ -375,6 +394,7 @@ export class PlayerController {
     this.engine?.setControlsEnabled(true, true);
     this.setSubtitle('Paused', EXPLORE_LINE);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
+    this.voice.stop();
   }
 
   /* ------------------------------------------------------------ award ceremony */
@@ -410,12 +430,15 @@ export class PlayerController {
     this.set({ ceremony: true }); this.setCard(null);
     const sound = () => this.ui.voice;
     this.setSubtitle('Narrator', M.cerIntro || 'Everybody on stage, please. It is time for the awards.');
-    if (!await this.cwait(RULES.cerOpenMs, tok)) return;
+    if (!await this.cwait(Math.max(RULES.cerOpenMs, this.lineMs()), tok)) return;
     for (let i = 0; i < M.ceremony.length; i++) {
       const a = M.ceremony[i], p = M.P[a.who];
       this.setCard(null); C.tease();
-      this.setSubtitle('Narrator', a.tease); sfxDrumroll(sound(), 2.6);
-      if (!await this.cwait(reduceMotion() ? 600 : RULES.cerTeaseMs, tok)) return;
+      this.setSubtitle('Narrator', a.tease);
+      // with a clip: the tease is read first, then a short drumroll (over the voice it would drown it out)
+      const read = this.lineMs(); if (read && !await this.cwait(read, tok)) return;
+      sfxDrumroll(sound(), read ? 1.6 : 2.6);
+      if (!await this.cwait(reduceMotion() ? 600 : read ? 1600 : RULES.cerTeaseMs, tok)) return;
       C.reveal(a.who);
       if (!await this.cwait(RULES.cerRevealMs, tok)) return;
       this.setSubtitle('Narrator', (p?.name ?? a.who) + '!'); sfxFanfare(sound(), false);
@@ -426,7 +449,7 @@ export class PlayerController {
         photo: a.photo, alt: 'Proof photo: ' + (p?.name ?? a.who) });
       this.setSubtitle('Narrator', a.line);
       this.cerStep = i + 1;
-      if (!await this.waitNext(auto ? RULES.cerAwardMs : 0, tok)) return;
+      if (!await this.waitNext(auto ? Math.max(RULES.cerAwardMs, this.lineMs() + 800) : 0, tok)) return;
     }
     // the star of the day: steps out of the line, rises on the pedestal, cheers; the others stay in line and clap
     const S = M.star;
@@ -439,7 +462,7 @@ export class PlayerController {
       if (!await this.cwait(RULES.cerJumpMs, tok)) return;
       C.crown(S.who); sfxFanfare(sound(), true);
       this.setSubtitle('Narrator', M.cerOutro || name + ', star of the day!');
-      if (!await this.cwait(RULES.cerWinnerMs, tok)) return;
+      if (!await this.cwait(Math.max(RULES.cerWinnerMs, this.lineMs()), tok)) return;
       const n = S.awards.length;
       const rows = M.people.map((q) => ({ who: q.id, name: q.name, color: q.color, star: q.id === S.who,
         awards: M.ceremony.filter((a) => a.who === q.id).map((a) => a.kind) })).filter((r) => r.awards.length);
@@ -449,7 +472,7 @@ export class PlayerController {
       if (!await this.waitNext(auto ? RULES.cerFinalMs : 0, tok)) return;
     } else if (M.cerOutro) {
       this.setCard(null); this.setSubtitle('Narrator', M.cerOutro);
-      if (!await this.cwait(RULES.cerWinnerMs, tok)) return;
+      if (!await this.cwait(Math.max(RULES.cerWinnerMs, this.lineMs()), tok)) return;
     }
     this.closeCeremony(true); this.openShare();
   }
@@ -494,7 +517,10 @@ export class PlayerController {
     if (!this.engine || this.recorder || !this.ui.share) return;
     if (!canRecord()) { this.patchShare({ note: "This browser can't record video. Try a recent Chrome, Edge or Firefox." }); return; }
     let rec: EpisodeRecorder;
-    try { rec = new EpisodeRecorder(this.engine, () => this.ui.subtitle); } catch {
+    // with the narrator's clips the video gets the sound: the voice on, and the player's audio output recorded
+    const sound = this.voice.has ? recordTap() : null;
+    if (sound && !this.ui.voice) this.set({ voice: true });
+    try { rec = new EpisodeRecorder(this.engine, () => this.ui.subtitle, sound); } catch {
       this.patchShare({ note: "Couldn't start the recording in this browser." }); return;
     }
     this.recorder = rec;
@@ -527,6 +553,7 @@ export class PlayerController {
     a.href = url; a.download = file; document.body.appendChild(a); a.click(); a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     const len = Math.floor(secs / 60) + ':' + String(Math.round(secs % 60)).padStart(2, '0');
-    this.patchShare({ bar: 100, busy: false, note: 'Done: ' + file + ' · ' + len + ' · ' + (blob.size / 1e6).toFixed(1) + ' MB. The narrator\'s lines are in the picture; sound isn\'t recorded.' });
+    this.patchShare({ bar: 100, busy: false, note: 'Done: ' + file + ' · ' + len + ' · ' + (blob.size / 1e6).toFixed(1) + ' MB.'
+      + (rec.hasSound ? ' With the narrator\'s voice.' : ' The narrator\'s lines are in the picture; sound isn\'t recorded.') });
   }
 }
