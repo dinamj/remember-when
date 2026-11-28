@@ -22,6 +22,7 @@ import store
 from services import REPO
 from services.export import people_palette
 from services.photos import read_exif
+from services.shrink import shrink
 
 router = APIRouter()
 
@@ -256,20 +257,15 @@ def patch_day(day_id: str, body: DayPatch):
 
 # ------------------------------------------------------------------ people
 def selfie_jpeg(upload: UploadFile | None) -> bytes | None:
-    """The uploaded selfie as JPEG bytes (converted with OpenCV if needed), or None when no file was sent."""
+    """The uploaded selfie as an upright JPEG, shrunk like the photos and without EXIF (face matching only needs the
+    face), or None when no file was sent. Any image OpenCV reads (JPEG, PNG, ...) is accepted."""
     data = upload.file.read() if upload is not None else b""
     if not data:
         return None
-    if data[:2] == JPEG_MAGIC:
-        return data
-    import cv2
-    import numpy as np
-
-    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92]) if img is not None else (False, None)
-    if not ok:
+    picture = shrink(data, keep_exif=False)
+    if picture is None:
         raise HTTPException(415, "Couldn't read that selfie. Try a JPEG or PNG photo.")
-    return buf.tobytes()
+    return picture
 
 
 @router.post("/days/{day_id}/people", status_code=201)
@@ -353,19 +349,23 @@ def upload_photos(day_id: str, person_id: str, files: list[UploadFile] = File(..
                 if data[:2] != JPEG_MAGIC:
                     skipped.append({"file": label, "reason": "only JPEG photos for now"})
                     continue
+                small = shrink(data)   # 1024 px on the long side, upright, time and GPS kept; the original isn't kept
+                if small is None:
+                    skipped.append({"file": label, "reason": "couldn't read this photo"})
+                    continue
                 fname = safe_filename(f.filename or "")
                 stem, ext = fname.rsplit(".", 1)
                 path, n = target / fname, 2
                 duplicate = False
                 while path.exists():
-                    if path.read_bytes() == data:
+                    if path.read_bytes() in (small, data):   # data: a photo stored before shrinking
                         duplicate = True
                         break
                     path, n = target / f"{stem}-{n}.{ext}", n + 1
                 if duplicate:
                     skipped.append({"file": label, "reason": "already added"})
                     continue
-                path.write_bytes(data)
+                path.write_bytes(small)
                 with conn:
                     added.append(insert_photo(conn, day_id, person_id, folder, path))
             return {"added": added, "skipped": skipped}

@@ -1,7 +1,7 @@
 """Step 0: read the photos' EXIF (time, GPS, phone) and group them into places.
 
 A day folder holds one subfolder per uploader: <day>/photos/<person>/*.jpg.
-Standard library only.
+Standard library only (shrink.py writes EXIF back with exif_segment / write_exif after shrinking an upload).
 """
 import datetime as dt
 import math
@@ -14,20 +14,49 @@ from .keys import file_key
 # ------------------------------------------------------------------ EXIF
 def read_exif(path):
     """Return {make, model, time (aware datetime or None), gps (lat, lon) or None} from a JPEG's EXIF."""
-    b = pathlib.Path(path).read_bytes()
+    return exif_of(pathlib.Path(path).read_bytes())
+
+
+def exif_of(b):
+    """read_exif for the bytes of a JPEG."""
     out = {"make": None, "model": None, "time": None, "gps": None}
+    t = _tiff(b)
+    if t is not None:
+        _parse_tiff(t, out)
+    return out
+
+
+def _tiff(b):
+    """The TIFF block of a JPEG's EXIF segment (APP1), or None."""
     if b[:2] != b"\xff\xd8":
-        return out
+        return None
     i = 2
     while i + 4 <= len(b) and b[i] == 0xFF:
         marker, size = b[i + 1], struct.unpack(">H", b[i + 2:i + 4])[0]
         if marker == 0xE1 and b[i + 4:i + 10] == b"Exif\0\0":
-            _parse_tiff(b[i + 10:i + 2 + size], out)
-            break
+            return b[i + 10:i + 2 + size]
         if marker == 0xDA:   # start of scan: no more metadata
-            break
+            return None
         i += 2 + size
-    return out
+    return None
+
+
+def orientation_of(b):
+    """The EXIF Orientation of a JPEG (1-8; 1 = upright, also when there is none)."""
+    t = _tiff(b)
+    if t is None or len(t) < 8 or t[:2] not in (b"II", b"MM"):
+        return 1
+    e = "<" if t[:2] == b"II" else ">"
+    try:
+        off = struct.unpack(e + "I", t[4:8])[0]
+        for k in range(struct.unpack(e + "H", t[off:off + 2])[0]):
+            p = off + 2 + 12 * k
+            if struct.unpack(e + "H", t[p:p + 2])[0] == 0x0112:
+                v = struct.unpack(e + "H", t[p + 8:p + 10])[0]
+                return v if 1 <= v <= 8 else 1
+    except struct.error:
+        pass
+    return 1
 
 
 def _parse_tiff(t, out):
@@ -72,6 +101,77 @@ def _parse_tiff(t, out):
             deg = lambda r: sum(n / d / 60 ** k for k, (n, d) in enumerate(r) if d)
             lat, lon = deg(g[2]), deg(g[4])
             out["gps"] = (lat if g.get(1, "N") == "N" else -lat, lon if g.get(3, "E") == "E" else -lon)
+
+
+def _rational(x, den=1):
+    return struct.pack("<II", int(round(x * den)), den)
+
+
+def _dms(v):
+    v = abs(v); d = int(v); m = int((v - d) * 60); s = (v - d - m / 60) * 3600
+    return _rational(d) + _rational(m) + _rational(s, 1000)
+
+
+def exif_segment(make, model, dt, offset, gps, orientation=None):
+    """A minimal little-endian EXIF APP1 segment with what read_exif reads: Make, Model, DateTime, DateTimeOriginal,
+    OffsetTimeOriginal, GPS. dt is "YYYY:MM:DD HH:MM:SS", offset "+02:00". Any of them may be None (left out); with
+    nothing to write it returns b"". Orientation only when given (uploads are stored upright, without one)."""
+    def ifd(entries, base):
+        # entries: list of (tag, type, count, raw bytes); returns ifd bytes + data area, offsets relative to TIFF start
+        entries = sorted(entries)
+        n = len(entries); data_off = base + 2 + n * 12 + 4
+        head, data = struct.pack("<H", n), b""
+        for tag, typ, count, raw in entries:
+            if len(raw) <= 4:
+                head += struct.pack("<HHI", tag, typ, count) + raw.ljust(4, b"\0")
+            else:
+                head += struct.pack("<HHII", tag, typ, count, data_off + len(data)); data += raw
+                if len(data) % 2: data += b"\0"
+        return head + b"\0\0\0\0" + data
+    asc = lambda s: (2, len(s) + 1, s.encode() + b"\0")
+    if not (make or model or dt or gps or orientation):
+        return b""
+    # sizes are computed in two passes: first with placeholder pointers
+    def build(exif_ptr, gps_ptr):
+        e0 = [(0x010F, *asc(make))] if make else []
+        if model: e0.append((0x0110, *asc(model)))
+        if orientation: e0.append((0x0112, 3, 1, struct.pack("<H", orientation)))
+        if dt: e0 += [(0x0132, *asc(dt)), (0x8769, 4, 1, struct.pack("<I", exif_ptr))]
+        if gps: e0.append((0x8825, 4, 1, struct.pack("<I", gps_ptr)))
+        return e0
+    ifd0 = ifd(build(0, 0), 8)
+    exif_off = 8 + len(ifd0)
+    exif = ifd([(0x9003, *asc(dt))] + ([(0x9011, *asc(offset))] if offset else []), exif_off) if dt else b""
+    gps_off = exif_off + len(exif)
+    ifd0 = ifd(build(exif_off, gps_off), 8)
+    body = ifd0 + exif
+    if gps:
+        lat, lon = gps
+        body += ifd([(0x0000, 1, 4, bytes([2, 3, 0, 0])), (0x0001, *asc("N" if lat >= 0 else "S")), (0x0002, 5, 3, _dms(lat)),
+                     (0x0003, *asc("E" if lon >= 0 else "W")), (0x0004, 5, 3, _dms(lon))], gps_off)
+    tiff = b"II*\0" + struct.pack("<I", 8) + body
+    payload = b"Exif\0\0" + tiff
+    return b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+
+
+def write_exif(jpeg, seg, keep=()):
+    """The JPEG with its APPn segments (JFIF, EXIF, ...) replaced by seg, then the given extra segments (raw bytes)."""
+    assert jpeg[:2] == b"\xff\xd8", "not a JPEG"
+    i, out = 2, b"\xff\xd8" + seg + b"".join(keep)
+    while i < len(jpeg) and jpeg[i] == 0xFF and jpeg[i + 1] in range(0xE0, 0xF0):   # drop existing APPn (JFIF, EXIF)
+        i += 2 + struct.unpack(">H", jpeg[i + 2:i + 4])[0]
+    return out + jpeg[i:]
+
+
+def icc_segments(b):
+    """A JPEG's colour profile segments (APP2 "ICC_PROFILE"), as raw bytes, so a re-encoded copy keeps its colours."""
+    segs, i = [], 2
+    while b[:2] == b"\xff\xd8" and i + 4 <= len(b) and b[i] == 0xFF and b[i + 1] != 0xDA:
+        size = struct.unpack(">H", b[i + 2:i + 4])[0]
+        if b[i + 1] == 0xE2 and b[i + 4:i + 16] == b"ICC_PROFILE\0":
+            segs.append(b[i:i + 2 + size])
+        i += 2 + size
+    return segs
 
 
 def load_day(day_dir):

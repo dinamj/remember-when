@@ -69,7 +69,7 @@ def test_selfie(client):
     jpeg = (BERLIN / "selfies" / "mia.jpg").read_bytes()
     r = add_person(client, day["id"], files={"selfie": ("me.jpg", jpeg, "image/jpeg")})
     assert r.json()["has_selfie"] is True
-    assert (store.day_dir(day["id"]) / "selfies" / "mia.jpg").read_bytes() == jpeg
+    assert (store.day_dir(day["id"]) / "selfies" / "mia.jpg").read_bytes()[:2] == b"\xff\xd8"
     # without consent, the selfie isn't kept
     r = add_person(client, day["id"], name="Ben", color="tangerine", consent="false", files={"selfie": ("me.jpg", jpeg, "image/jpeg")})
     assert r.json()["has_selfie"] is False and r.json()["consent"] is False
@@ -105,9 +105,10 @@ def test_upload_photos(client):
     assert p["lat"] == pytest.approx(52.47794, abs=1e-4) and p["lng"] == pytest.approx(13.42613, abs=1e-4)
     assert p["has_time"] and p["has_place"]
 
-    # same name, other bytes: kept as -2; same bytes again: skipped
+    # same name, another photo: kept as -2; the same photo again: skipped
+    other = next(f for f in sorted(BEN_PHOTO.parent.glob("*.jpg")) if f != BEN_PHOTO).read_bytes()
     r = client.post(f"/api/days/{day['id']}/people/ben/photos", files=[
-        ("files", (BEN_PHOTO.name, jpeg + b"\0", "image/jpeg")),
+        ("files", (BEN_PHOTO.name, other, "image/jpeg")),
         ("files", (BEN_PHOTO.name, jpeg, "image/jpeg")),
     ]).json()
     assert [a["id"] for a in r["added"]] == ["ben/20260718_092031-2.jpg"]
@@ -125,7 +126,7 @@ def test_file_route(client):
     jpeg = BEN_PHOTO.read_bytes()
     p = client.post(f"/api/days/{day['id']}/people/ben/photos", files=[("files", ("a.jpg", jpeg, "image/jpeg"))]).json()["added"][0]
     r = client.get(p["url"])
-    assert r.status_code == 200 and r.content == jpeg
+    assert r.status_code == 200 and r.content == (store.day_dir(day["id"]) / p["file"]).read_bytes()
     assert client.get(f"/api/days/{day['id']}/files/photos/ben/missing.jpg").status_code == 404
     # ../ (encoded, so the client doesn't collapse it) must not leave the day folder
     r = client.get(f"/api/days/{day['id']}/files/%2e%2e%2f%2e%2e%2fapp.db")
@@ -140,8 +141,8 @@ def test_file_route_thumbnail(client):
 
     day = make_day(client)
     add_person(client, day["id"], name="Ben", color="tangerine")
-    # a portrait photo, 900 x 1200, bigger than the thumbnail
-    ok, buf = cv2.imencode(".jpg", np.full((1200, 900, 3), 128, np.uint8))
+    # a portrait photo, 750 x 1000, bigger than the thumbnail
+    ok, buf = cv2.imencode(".jpg", np.full((1000, 750, 3), 128, np.uint8))
     p = client.post(f"/api/days/{day['id']}/people/ben/photos", files=[("files", ("tall.jpg", buf.tobytes(), "image/jpeg"))]).json()["added"][0]
     r = client.get(p["url"] + "?w=300")
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
@@ -150,7 +151,7 @@ def test_file_route_thumbnail(client):
     cached = store.day_dir(day["id"]) / "out" / "thumbs" / "300" / p["file"]
     assert cached.is_file() and cached.read_bytes() == r.content
     # narrower than asked: the photo as it is
-    assert client.get(p["url"] + "?w=2000").content == buf.tobytes()
+    assert client.get(p["url"] + "?w=2000").content == (store.day_dir(day["id"]) / p["file"]).read_bytes()
     assert client.get(p["url"] + "?w=5").status_code == 422
     # the same path checks as without w
     assert client.get(f"/api/days/{day['id']}/files/%2e%2e%2f%2e%2e%2fapp.db?w=300").status_code == 403
@@ -196,3 +197,34 @@ def test_photos_sorted_no_time_last(client):
     photos = client.get(f"/api/days/{day['id']}/photos").json()
     assert [p["file"].rsplit("/", 1)[1] for p in photos] == ["a.jpg", "bare.jpg"]
     assert photos[1]["has_time"] is False and photos[1]["has_place"] is False
+
+
+def test_upload_shrinks_upright_and_keeps_time_and_place(client):
+    """A phone photo held upright is stored sideways plus an EXIF Orientation. The stored copy must be at most 1024 px,
+    upright in its pixels (no Orientation left to apply twice) and keep the time and GPS the pipeline reads."""
+    import datetime as dt
+
+    import cv2
+    import numpy as np
+
+    from services.photos import exif_segment, read_exif, write_exif
+
+    day = make_day(client)
+    add_person(client, day["id"], name="Ben", color="tangerine")
+    sideways = np.full((1500, 2000, 3), 90, np.uint8)
+    sideways[:300, :300] = (0, 0, 255)   # red in the stored top-left: the top-right once turned 90° clockwise (6)
+    ok, buf = cv2.imencode(".jpg", sideways, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    upload = write_exif(buf.tobytes(), exif_segment("Apple", "iPhone 15", "2026:07:04 14:03:12", "-04:00",
+                                                    (40.712345, -74.006789), orientation=6))
+    p = client.post(f"/api/days/{day['id']}/people/ben/photos", files=[("files", ("IMG_0001.jpg", upload, "image/jpeg"))]).json()["added"][0]
+    stored = store.day_dir(day["id"]) / p["file"]
+
+    raw = cv2.imread(str(stored), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+    assert raw.shape[:2] == (1024, 768)
+    assert raw[50, 768 - 50, 2] > 200 and raw[50, 50, 2] < 150   # turned clockwise, not mirrored or the other way
+    assert cv2.imread(str(stored)).shape[:2] == (1024, 768)     # as a browser shows it: no Orientation left over
+    ex = read_exif(stored)
+    assert ex["time"] == dt.datetime(2026, 7, 4, 14, 3, 12, tzinfo=dt.timezone(dt.timedelta(hours=-4)))
+    assert ex["gps"] == pytest.approx((40.712345, -74.006789), abs=1e-6)
+    assert (ex["make"], ex["model"]) == ("Apple", "iPhone 15")
+    assert p["taken_at"] == "2026-07-04T14:03:12-04:00"
