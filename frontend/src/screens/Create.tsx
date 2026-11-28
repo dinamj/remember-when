@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { createDay, importBerlin, listMyDays, type MyDay } from '../api.ts'
+import { createDay, listMyDays, type MyDay } from '../api.ts'
 import { formatDate } from '../format.ts'
-import { isHost, setHost, setMe } from '../me.ts'
+import { isHost, setHost } from '../me.ts'
 import { supabaseMode } from '../session.ts'
 import { useAccount } from '../useAccount.ts'
 
@@ -55,13 +55,13 @@ export default function Create() {
   const navigate = useNavigate()
   const [name, setName] = useState('Big Saturday')
   const [date, setDate] = useState('2026-07-18')
-  const [busy, setBusy] = useState<'create' | 'import' | null>(null)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function onCreate(e: FormEvent) {
     e.preventDefault()
     if (!name.trim() || !date || busy) return
-    setBusy('create')
+    setBusy(true)
     setError(null)
     try {
       const day = await createDay(name.trim(), date)
@@ -69,24 +69,7 @@ export default function Create() {
       navigate(`/d/${day.id}/join`)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
-      setBusy(null)
-    }
-  }
-
-  async function onImport() {
-    if (busy) return
-    setBusy('import')
-    setError(null)
-    try {
-      const day = await importBerlin()
-      if (!supabaseMode()) {
-        setHost(day.id)
-        setMe(day.id, day.host_person ?? 'mia')
-      }
-      navigate(`/d/${day.id}`, { state: day.warning ? { warning: day.warning } : undefined })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      setBusy(null)
+      setBusy(false)
     }
   }
 
@@ -126,17 +109,11 @@ export default function Create() {
             </div>
             {error && <div className="error" role="alert">{error}</div>}
             <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 4 }}>
-              <button className="btn primary big" type="submit" disabled={!name.trim() || !date || busy !== null}>
-                {busy === 'create' ? 'Creating…' : 'Create day and invite friends'}
+              <button className="btn primary big" type="submit" disabled={!name.trim() || !date || busy}>
+                {busy ? 'Creating…' : 'Create day and invite friends'}
               </button>
             </div>
           </form>
-          <div className="muted" style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-            Testing?
-            <button className="linkbtn" type="button" onClick={onImport} disabled={busy !== null}>
-              {busy === 'import' ? 'Importing…' : 'Import the Berlin test day'}
-            </button>
-          </div>
         </div>
       </div>
     </div>

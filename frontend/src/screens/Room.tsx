@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type DragEvent } from 'react'
-import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { getGenres, getPhotos, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
+import { Navigate, useNavigate, useParams } from 'react-router-dom'
+import { deleteDay, getGenres, getPhotos, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
 import InviteCard from '../components/InviteCard.tsx'
 import { clock, formatDate, initials, plural } from '../format.ts'
 import { amHost as callerIsHost, clearMe, getMe, myPerson } from '../me.ts'
@@ -35,8 +35,6 @@ function chunks(files: File[]): File[][] {
 export default function Room() {
   const dayId = useParams().dayId ?? ''
   const navigate = useNavigate()
-  const location = useLocation()
-  const importWarning = (location.state as { warning?: string } | null)?.warning
   const supa = supabaseMode()
   const { day, error, notFound, reload, setDay } = useDay(dayId, POLL_MS)
   const palette = usePalette()
@@ -105,11 +103,6 @@ export default function Room() {
             : `${hostPerson?.name ?? 'The host'} is the host and builds the day when everyone is done. You can keep adding photos until then.`}
         </div>
       </div>
-      {importWarning && (
-        <div className="warnbox" style={{ marginBottom: 20 }}>
-          {importWarning}
-        </div>
-      )}
       <div className="room-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {/* Supabase: only the host has the invite token, so only the host can invite */}
@@ -214,6 +207,77 @@ export default function Room() {
           </>
         )}
       </div>
+      {amHost && <DeleteDay day={day} onDeleted={() => navigate('/')} />}
+    </div>
+  )
+}
+
+/** The host's quiet "Delete day" at the bottom of the Room. It deletes everything of the day for everyone, so it asks
+ *  for the day's name typed in first (suggestion, Claude: a second click is too easy on a phone for a step that can't
+ *  be undone and takes other people's photos with it). */
+function DeleteDay({ day, onDeleted }: { day: Day; onDeleted: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const matches = typed.trim() === day.name.trim()
+
+  function close() {
+    setOpen(false)
+    setTyped('')
+    setError(null)
+  }
+
+  async function onDelete() {
+    if (!matches || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteDay(day.id)
+      onDeleted()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setBusy(false)
+    }
+  }
+
+  if (!open)
+    return (
+      <div className="room-delete">
+        <button className="linkbtn danger" type="button" onClick={() => setOpen(true)}>
+          Delete day
+        </button>
+      </div>
+    )
+  return (
+    <div className="room-delete">
+      <form
+        className="card panel delete-card"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void onDelete()
+        }}
+      >
+        <h2>Delete “{day.name}”?</h2>
+        <p>This deletes the day for everyone: everyone's photos and selfies, and the episode. It can't be undone.</p>
+        <label className="label" htmlFor="deleteName">
+          Type the day's name to confirm
+          <input className="input" id="deleteName" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoFocus placeholder={day.name} />
+        </label>
+        {error && (
+          <div className="error" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="delete-actions">
+          <button className="btn" type="button" onClick={close} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn danger" type="submit" disabled={!matches || busy}>
+            {busy ? 'Deleting…' : 'Delete day'}
+          </button>
+        </div>
+      </form>
     </div>
   )
 }

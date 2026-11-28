@@ -8,19 +8,12 @@ from pathlib import Path
 import pytest
 
 import store
-from conftest import ceremony_or_stand_in
+from conftest import berlin_day
 
 REPO = Path(__file__).resolve().parents[2]
 BERLIN = REPO / "testdata" / "berlin-day"
 BEN_PHOTO = BERLIN / "photos" / "ben" / "20260718_092031.jpg"
 needs_berlin_cache = pytest.mark.skipif(not (BERLIN / "out" / "day.json").is_file(), reason="testdata/berlin-day/out missing")
-
-
-def import_berlin(client):
-    r = client.post("/api/days/import/berlin")
-    assert r.status_code == 201, r.text
-    ceremony_or_stand_in(store.day_dir(r.json()["id"]))
-    return r.json()
 
 
 def wait_for(client, day_id, timeout=180):
@@ -57,8 +50,8 @@ def test_guard_blocks_generate_json(no_network):
 # ------------------------------------------------------------------ estimate
 @needs_berlin_cache
 def test_estimate_berlin_is_free(client, no_network):
-    day = import_berlin(client)
-    r = client.post(f"/api/days/{day['id']}/build/estimate")
+    day_id = berlin_day()
+    r = client.post(f"/api/days/{day_id}/build/estimate")
     assert r.status_code == 200, r.text
     est = r.json()
     assert est["total"] == 0 and est["paid"] is False
@@ -94,13 +87,13 @@ def test_estimate_needs_photos(client):
 # ------------------------------------------------------------------ the build
 @needs_berlin_cache
 def test_cached_build_of_berlin(client, no_network):
-    day = import_berlin(client)
-    episode = store.day_dir(day["id"]) / "out" / "episode-nature.json"
+    day_id = berlin_day()
+    episode = store.day_dir(day_id) / "out" / "episode-nature.json"
     before = episode.stat().st_mtime_ns
-    r = client.post(f"/api/days/{day['id']}/build", json={})
+    r = client.post(f"/api/days/{day_id}/build", json={})
     assert r.status_code == 202, r.text
     assert r.json()["status"] in ("queued", "running") and r.json()["paid"] is False
-    job = wait_for(client, day["id"])
+    job = wait_for(client, day_id)
     assert job["status"] == "done", job
     assert [s["status"] for s in job["steps"]] == ["done"] * 11
     assert job["cost_so_far"] == 0 and job["genre"] == "nature"
@@ -108,15 +101,15 @@ def test_cached_build_of_berlin(client, no_network):
     assert episode.stat().st_mtime_ns > before
     assert no_network == []   # placenames and route came from out/, Gemini from the cache
 
-    ep = client.get(f"/api/days/{day['id']}/episode").json()
+    ep = client.get(f"/api/days/{day_id}/episode").json()
     assert ep["day"]["genre"] == "nature" and len(ep["places"]) == 3
     p = ep["photos"][0]
-    assert p["url"] == f"/api/days/{day['id']}/files/{p['file']}"
+    assert p["url"] == f"/api/days/{day_id}/files/{p['file']}"
     assert client.get(p["url"]).status_code == 200
-    after = client.get(f"/api/days/{day['id']}").json()
+    after = client.get(f"/api/days/{day_id}").json()
     assert after["built"] is True and after["has_episode"] is True
     # the genre is fixed now: another one would need a new (paid) script and awards
-    assert client.patch(f"/api/days/{day['id']}", json={"genre": "sports"}).status_code == 409
+    assert client.patch(f"/api/days/{day_id}", json={"genre": "sports"}).status_code == 409
 
 
 @needs_berlin_cache
@@ -125,16 +118,16 @@ def test_blocked_build_stops_on_a_cache_miss(client, no_network):
     import jobs
     from services import awards
 
-    day = import_berlin(client)
-    aw = awards.cache_file(store.day_dir(day["id"]), "nature")
+    day_id = berlin_day()
+    aw = awards.cache_file(store.day_dir(day_id), "nature")
     aw.rename(aw.with_suffix(".json.moved"))   # the awards call is now uncached
     conn = store.connect()
     with conn:
         conn.execute("INSERT INTO jobs (id, day_id, kind, status, progress, error, created_at, updated_at) VALUES "
-                     "('j1', ?, 'build', 'queued', ?, NULL, 'x', 'x')", (day["id"], json.dumps(jobs.new_progress("nature", True))))
+                     "('j1', ?, 'build', 'queued', ?, NULL, 'x', 'x')", (day_id, json.dumps(jobs.new_progress("nature", True))))
     conn.close()
-    jobs.run_job("j1", day["id"], "nature", blocked=True)
-    job = client.get(f"/api/days/{day['id']}/build").json()
+    jobs.run_job("j1", day_id, "nature", blocked=True)
+    job = client.get(f"/api/days/{day_id}/build").json()
     assert job["status"] == "error" and "Stopped before an unexpected model call" in job["error"]
     assert {s["key"]: s["status"] for s in job["steps"]}["awards"] == "error"
     assert no_network == []

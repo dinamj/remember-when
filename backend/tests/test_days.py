@@ -160,28 +160,6 @@ def test_file_route_thumbnail(client):
     assert client.get(f"/api/days/{day['id']}/files/notes.txt?w=300").status_code == 415
 
 
-@pytest.mark.skipif(not (BERLIN / "photos").is_dir(), reason="testdata/berlin-day is missing")
-def test_import_berlin(client):
-    r = client.post("/api/days/import/berlin")
-    assert r.status_code == 201, r.text
-    day = r.json()
-    assert day["id"].startswith("berlin-test-day-")
-    assert day["host_person"] == "mia" and day["genre"] == "nature" and day["date"] == "2026-07-18"
-    people = {p["id"]: p for p in day["people"]}
-    assert set(people) == {"mia", "jonas", "ben", "lea"}
-    assert all(p["has_selfie"] and p["consent"] for p in people.values())
-    assert people["lea"]["pronouns"] == "they/them" and people["mia"]["color"] == "fuchsia"
-    assert sum(p["photo_count"] for p in people.values()) == 34
-    assert len(client.get(f"/api/days/{day['id']}/photos").json()) == 34
-    folder = store.day_dir(day["id"])
-    assert not (folder / "raw").exists() and not (folder / "refs").exists()
-    if (BERLIN / "out").is_dir():
-        assert (folder / "out").is_dir() and "warning" not in day
-        assert sorted(p.name for p in (folder / "out").iterdir()) == sorted(p.name for p in (BERLIN / "out").iterdir())
-    else:
-        assert "warning" in day
-
-
 def test_photos_sorted_no_time_last(client):
     day = make_day(client)
     add_person(client, day["id"], name="Ben", color="tangerine")
@@ -228,3 +206,18 @@ def test_upload_shrinks_upright_and_keeps_time_and_place(client):
     assert ex["gps"] == pytest.approx((40.712345, -74.006789), abs=1e-6)
     assert (ex["make"], ex["model"]) == ("Apple", "iPhone 15")
     assert p["taken_at"] == "2026-07-04T14:03:12-04:00"
+
+
+def test_delete_day_removes_only_that_day(client):
+    """Local backend: Delete day removes the day's rows and its folder, and nothing of another day."""
+    day, other = make_day(client), make_day(client, "Other day")
+    add_person(client, day["id"], host="true")
+    client.post(f"/api/days/{day['id']}/people/mia/photos", files=[("files", ("a.jpg", BEN_PHOTO.read_bytes(), "image/jpeg"))])
+    r = client.delete(f"/api/days/{day['id']}")
+    assert r.status_code == 200 and r.json() == {"id": day["id"], "files_deleted": True}
+    assert not store.day_dir(day["id"]).exists() and store.day_dir(other["id"]).is_dir()
+    assert client.get(f"/api/days/{day['id']}").status_code == 404
+    assert [d["id"] for d in client.get("/api/days").json()] == [other["id"]]
+    with store.SqliteRepo() as r:
+        assert r.people(day["id"]) == [] and r.photos(day["id"]) == []
+    assert client.delete(f"/api/days/{day['id']}").status_code == 404

@@ -14,7 +14,9 @@
 
 import { createClient, type AuthError, type Session, type SupabaseClient } from '@supabase/supabase-js'
 
-export type Config = { backend: 'local' } | { backend: 'supabase'; supabaseUrl: string | null; publishableKey: string | null }
+export type Config =
+  | { backend: 'local' }
+  | { backend: 'supabase'; supabaseUrl: string | null; publishableKey: string | null; testLogin?: boolean }
 
 let config: Config = { backend: 'local' }
 let client: SupabaseClient | null = null
@@ -265,6 +267,35 @@ async function mergeEarlierLogin(c: SupabaseClient): Promise<void> {
   }
   if (!moved) update({ notice: "The days of this browser couldn't be moved to your Google account." })
   else if (moved.days.length) update({ notice: 'The days of this browser are in your Google account now.' })
+}
+
+// ------------------------------------------------------------------ the team's test login
+
+/** The server offers the one-click test login (TEST_LOGIN=1 on `lore`, the team's dev project; never a release). */
+export const testLoginOffered = (): boolean => config.backend === 'supabase' && !!config.testLogin
+
+/** "Continue as test user": the API makes the session (backend/testlogin.py: a magic link it redeems itself, so no
+ *  password exists anywhere) and supabase-js takes it over, refreshing it like any other. A normal login: the API
+ *  applies every rule to it, and Sign out works as for Google. Returns an error sentence, or null when signed in. */
+export async function continueAsTestUser(user: 1 | 2): Promise<string | null> {
+  if (!client) return "The test login isn't available here."
+  let tokens: { access_token: string; refresh_token: string }
+  try {
+    const res = await fetch('/api/test-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ user }),
+    })
+    if (res.status === 404) return "The test login isn't switched on for this server."
+    if (!res.ok) return "The test login didn't work. Try again in a moment."
+    tokens = await res.json()
+  } catch {
+    return "Can't reach the app's server right now."
+  }
+  const { data, error } = await client.auth.setSession(tokens)
+  if (error) return "The test login didn't work. Try again in a moment."
+  setAccount(data.session)
+  return null
 }
 
 /** Sign out on this browser only; the landing page follows. Returns an error sentence, or null. */

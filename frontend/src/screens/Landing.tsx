@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { LoreMark } from '../components/TopBar.tsx'
 import lake from '../dev/examples/berlin-lake.json'
-import { clearNotice, continueWithGoogle } from '../session.ts'
+import { clearNotice, continueAsTestUser, continueWithGoogle, testLoginOffered } from '../session.ts'
 import type { SceneLayout } from '../three/sceneKit.ts'
 import { SceneView } from '../three/sceneView.ts'
 import { useAccount } from '../useAccount.ts'
@@ -76,6 +76,7 @@ export default function Landing() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const reason = reasonFor(pathname)
+  const testLogin = testLoginOffered()
 
   async function onGoogle() {
     setBusy(true)
@@ -86,6 +87,16 @@ export default function Landing() {
       setError(err)
       setBusy(false)
     }
+  }
+
+  // the team's test login (TEST_LOGIN=1 on the server only): signed in, the app replaces this page on the same URL
+  async function onTestUser(user: 1 | 2) {
+    setBusy(true)
+    setError(null)
+    clearNotice()
+    const err = await continueAsTestUser(user)
+    if (err) setError(err)
+    setBusy(false)
   }
 
   return (
@@ -106,6 +117,17 @@ export default function Landing() {
             <GoogleG />
             {busy ? 'Opening Google…' : 'Continue with Google'}
           </button>
+          {testLogin && (
+            <div className="landing-test">
+              <button className="btn big" type="button" onClick={() => onTestUser(1)} disabled={busy}>
+                Continue as Ben (test user)
+              </button>
+              <button className="linkbtn" type="button" onClick={() => onTestUser(2)} disabled={busy}>
+                or as Mia (test user 2)
+              </button>
+              <span className="muted">Shared accounts for the team, on this dev server only.</span>
+            </div>
+          )}
           {notice && (
             <p className="landing-notice" role="status">
               {notice}

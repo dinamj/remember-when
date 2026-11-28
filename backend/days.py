@@ -11,7 +11,7 @@ route but palette and genres needs a real login (auth.py: Google; an anonymous o
   with the invite token (?t=). Anyone else gets the same 404 as for a day that doesn't exist;
 - join (add a person): with the invite token, or as the host; one person per login and day;
 - upload photos: only as your own person (403 otherwise);
-- change the day, build it: only the host (403 otherwise). The invite token is only shown to the host.
+- change the day, build it, delete it: only the host (403 otherwise). The invite token is only shown to the host.
 - list "your days" (GET /days): only the caller's own, as host or person;
 - move an old anonymous login's days to the caller (POST /me/merge): with that login's token (merge_logins).
 No people.json in Storage: the build writes it from the rows (step 3).
@@ -21,7 +21,6 @@ import hashlib
 import json
 import re
 import secrets
-import shutil
 import string
 import threading
 import unicodedata
@@ -37,7 +36,6 @@ import auth
 import files as storage
 import store
 from auth import Caller, caller
-from services import REPO
 from services.export import people_palette
 from services.photos import exif_of
 from services.shrink import shrink
@@ -54,8 +52,6 @@ GENRES = {
 }
 DEFAULT_GENRE = next(iter(GENRES))
 
-BERLIN = REPO / "testdata" / "berlin-day"
-BERLIN_DATE = "2026-07-18"
 JPEG_MAGIC = b"\xff\xd8"
 
 # One writer at a time for people and photos: keeps "colour taken" and "file name taken" checks honest. (In Postgres
@@ -144,14 +140,14 @@ def built_genre(r, day_id: str) -> str | None:
 
 def has_episode(day_id: str, genre: str) -> bool:
     """The day's episode file is in out/ (services/export.py), so the room can offer "Watch". out/ may hold other
-    genres' episodes too (the CLI builds several for comparisons; the Berlin import copies all five): the app only
+    genres' episodes too (the CLI builds several for comparisons; the Berlin test day has all five): the app only
     plays the day's genre."""
     return storage.files().exists(day_id, f"out/episode-{genre}.json")
 
 
 def is_built(r, day_id: str, genre: str) -> bool:
     """The day's genre is fixed: an app build finished, or its episode file exists (a day built with the CLI, such
-    as the New York day, or the imported Berlin day, which comes with its episodes)."""
+    as the New York day, or one moved in with its episodes by tools/move_day.py, such as the Berlin test days)."""
     return built_genre(r, day_id) is not None or has_episode(day_id, genre)
 
 
@@ -311,6 +307,48 @@ def patch_day(day_id: str, body: DayPatch, who: Caller = Depends(caller)):
         return day_out(r, day_id, acc)
 
 
+@router.delete("/days/{day_id}")
+def delete_day(day_id: str, who: Caller = Depends(caller)):
+    """The Room's "Delete day": the day and everything of it, for good. The host only (403 for other
+    members, 404 for anyone else); local backend: anyone, as for every change there. 409 while a build is queued or
+    running: it would write into a day that's gone.
+
+    Order (suggestion, Claude): the rows first, in one transaction, then the files. Once the rows are gone nobody can
+    open the day (every route answers 404) and nothing points at a missing file; if deleting the files then fails, what
+    is left is invisible to everyone (private buckets, no row) and goes to the server log. Files first would instead
+    leave, after a failure, a day people can still open with its photos and episode broken.
+    Answers {"id", "files_deleted"}: files_deleted false when files are left over (see the log)."""
+    import shutil
+
+    import jobs   # here, not at the top: jobs imports this module
+
+    supa = store.supabase()
+    if supa:
+        jobs.recover(day_id)   # a job whose API instance is gone doesn't block the day for good
+    # _lock: no upload or join of this process half-way while the rows go; jobs._start_lock: no build starts here
+    # meanwhile. Other API instances: the row lock (lock_day) and the foreign keys catch them.
+    with _lock, jobs._start_lock, store.repo() as r:
+        acc = open_day(r, day_id, who)
+        only_host(acc, "delete the day")
+        with r.tx():
+            r.lock_day(day_id)
+            last = r.latest_job(day_id)
+            if last is not None and last["status"] in ("queued", "running"):
+                raise HTTPException(409, "This day is being built right now. Delete it when the build is done.")
+            r.delete_day(day_id)
+    try:
+        if supa:
+            storage.SupabaseFiles().delete_day(day_id)   # both buckets: photos/<day>/..., builds/<day>/...
+        elif store.day_dir(day_id).exists():
+            shutil.rmtree(store.day_dir(day_id))
+    except Exception as exc:   # the rows are gone already: nobody sees what's left (see the docstring)
+        print(f"[delete {day_id}] the day's rows are deleted, but deleting its files failed: {exc!r}. "
+              "They are left over in Storage (or the day folder).", flush=True)
+        return {"id": day_id, "files_deleted": False}
+    print(f"[delete {day_id}] deleted the day, its rows and its files", flush=True)
+    return {"id": day_id, "files_deleted": True}
+
+
 # ------------------------------------------------------------------ a login's days
 @router.get("/days")
 def my_days(who: Caller = Depends(caller)):
@@ -468,7 +506,7 @@ def free_local_name(target: Path, fname: str, small: bytes, data: bytes) -> str 
 
 def free_supabase_name(r, day_id: str, person_id: str, fname: str, small: bytes, data: bytes) -> str | None:
     """Supabase backend: the same, by the database. The same photo anywhere in the day (by SHA-256 of the stored file,
-    or of the upload for a photo stored as it came, such as the Berlin import) counts as already added."""
+    or of the upload for a photo stored as it came, such as a moved day's or a CLI push's) counts as already added."""
     if r.has_photo_hash(day_id, {hashlib.sha256(small).hexdigest(), hashlib.sha256(data).hexdigest()}):
         return None
     stem, ext = fname.rsplit(".", 1)
@@ -615,106 +653,3 @@ def day_file(day_id: str, path: str, w: int | None = None, who: Caller = Depends
         return FileResponse(thumbnail(base, target, w))
     return FileResponse(target)
 
-
-# ------------------------------------------------------------------ the Berlin test day
-@router.post("/days/import/berlin", status_code=201)
-def import_berlin(who: Caller = Depends(caller)):
-    """A copy of testdata/berlin-day as a new day: photos, selfies, people.json and the cached results in out/ (so the
-    build costs nothing). Never raw/ or refs/ (internal reference photos). Supabase backend: import_berlin_supabase."""
-    if not (BERLIN / "photos").is_dir() or not (BERLIN / "people.json").is_file():
-        raise HTTPException(500, "testdata/berlin-day is missing its photos or people.json.")
-    profiles = json.loads((BERLIN / "people.json").read_text())
-    if store.supabase():
-        return import_berlin_supabase(who, profiles)
-    with _lock, store.repo() as r:
-        with r.tx():
-            day_id = new_day_id(r, "Berlin test day")
-            folder = store.day_dir(day_id)
-            folder.mkdir(parents=True)
-            shutil.copytree(BERLIN / "photos", folder / "photos")
-            if (BERLIN / "selfies").is_dir():
-                shutil.copytree(BERLIN / "selfies", folder / "selfies")
-            else:
-                (folder / "selfies").mkdir()
-            shutil.copy2(BERLIN / "people.json", folder / "people.json")
-            has_out = (BERLIN / "out").is_dir()
-            if has_out:
-                shutil.copytree(BERLIN / "out", folder / "out")
-
-            for pid, p in profiles.items():
-                (folder / "photos" / pid).mkdir(exist_ok=True)
-                selfie = f"selfies/{pid}.jpg" if (folder / "selfies" / f"{pid}.jpg").is_file() else None
-                r.insert_person(day_id, pid, p.get("name") or pid.capitalize(), p.get("pronouns") or None, p.get("color"),
-                                selfie, True)
-            photos = []
-            for path in sorted((folder / "photos").glob("*/*")):
-                if path.suffix.lower() in (".jpg", ".jpeg") and path.parent.name in profiles:
-                    photos.append(insert_photo(r, day_id, path.parent.name, path.name, path.read_bytes()))
-            times = sorted((dt.datetime.fromisoformat(p["taken_at"]) for p in photos if p["taken_at"]), key=lambda t: t.timestamp())
-            date = times[0].date().isoformat() if times else BERLIN_DATE
-            host = "mia" if "mia" in profiles else next(iter(profiles), None)
-            r.insert_day(day_id, "Berlin test day", date, DEFAULT_GENRE, host_person=host)
-        out = day_out(r, day_id, Access(r.day(day_id), None, True))
-        if not has_out:
-            out["warning"] = "testdata/berlin-day/out is missing, so building this day will make paid calls."
-        return out
-
-
-def import_berlin_supabase(who: Caller, profiles: dict) -> dict:
-    """The Berlin import into Postgres and Storage. Photos and selfies go up as stored (no shrinking: the cached
-    descriptions are keyed by the photos' bytes), with 640 px copies for the player, and out/ goes to the builds bucket
-    as it is. The caller becomes the host as in the local backend, where the import makes Mia the host: the day's
-    host_user, and Mia's person is theirs. The other three have no login. The build writes people.json from the rows in
-    the layout of testdata's file (dayfolder.people_json_text), so building the day costs nothing."""
-    import dayfolder
-
-    if not who.user_id:
-        raise HTTPException(401, "Sign in first: this needs a login.")
-    photos = [path for path in sorted((BERLIN / "photos").glob("*/*"))
-              if path.suffix.lower() in (".jpg", ".jpeg") and path.parent.name in profiles]
-    data = {path: path.read_bytes() for path in photos}
-    times = sorted((t for t in (exif_of(b).get("time") for b in data.values()) if t), key=lambda t: t.timestamp())
-    date = times[0].date().isoformat() if times else BERLIN_DATE
-    host = "mia" if "mia" in profiles else next(iter(profiles), None)
-    selfies = {pid: BERLIN / "selfies" / f"{pid}.jpg" for pid in profiles if (BERLIN / "selfies" / f"{pid}.jpg").is_file()}
-    out_dir = BERLIN / "out"
-    has_out = out_dir.is_dir()
-
-    items = []
-    for path, b in data.items():
-        rel = f"photos/{path.parent.name}/{path.name}"
-        items.append((rel, b, "image/jpeg"))
-    for pid, path in selfies.items():
-        items.append((f"selfies/{pid}.jpg", path, "image/jpeg"))
-    if has_out:
-        for rel in dayfolder.out_files(BERLIN):
-            items.append((rel, BERLIN / rel, dayfolder.content_type(rel)))
-
-    with store.repo() as r:
-        day_id = new_day_id(r, "Berlin test day")
-    fs = storage.SupabaseFiles()
-    try:
-        with ThreadPoolExecutor(dayfolder.WORKERS) as ex:   # the 640 px copies (OpenCV lets go of the GIL)
-            thumbs = list(ex.map(lambda path: small_copy(data[path], storage.THUMB_W), photos))
-        items += [(storage.thumb_rel(f"photos/{path.parent.name}/{path.name}"), t, "image/jpeg")
-                  for path, t in zip(photos, thumbs) if t]
-        dayfolder.put_many(fs, day_id, items)
-        with _lock, store.repo() as r:
-            with r.tx():
-                r.insert_day(day_id, "Berlin test day", date, DEFAULT_GENRE, host_user=who.user_id,
-                             invite_token=secrets.token_urlsafe(24))
-                for pid, p in profiles.items():
-                    r.insert_person(day_id, pid, p.get("name") or pid.capitalize(), p.get("pronouns") or None,
-                                    p.get("color"), f"selfies/{pid}.jpg" if pid in selfies else None, True,
-                                    user_id=who.user_id if pid == host else None)
-                for path in photos:
-                    insert_photo(r, day_id, path.parent.name, path.name, data[path])
-                if host:
-                    r.update_day(day_id, host_person=host)
-            out = day_out(r, day_id, Access(r.day(day_id), r.person_of_user(day_id, who.user_id), True))
-    except BaseException:
-        fs.delete_day(day_id)
-        raise
-    if not has_out:
-        out["warning"] = "testdata/berlin-day/out is missing, so building this day will make paid calls."
-    return out

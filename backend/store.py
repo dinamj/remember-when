@@ -7,9 +7,9 @@ RELIVE_BACKEND picks where they live (read on every call, so tests can flip it):
   (auth.py).
 - not set: "supabase" when SUPABASE_URL and DATABASE_URL are set, else "local" (step 5).
 
-The settings (RELIVE_BACKEND, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, DATABASE_URL) come from the
-environment, and from the repo's .env for those the environment doesn't set (load_env_file, at import). So with
-`lore`'s settings in .env the app runs on `lore` by default.
+The settings (RELIVE_BACKEND, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, DATABASE_URL, and the
+switch TEST_LOGIN) come from the environment, and from the repo's .env for those the environment doesn't set
+(load_env_file, at import). So with `lore`'s settings in .env the app runs on `lore` by default.
 
 The routes talk to the database only through a repository: `with store.repo() as r:` gives a SqliteRepo or a
 store_pg.PgRepo with the same methods and the same plain-dict rows, and `with r.tx():` groups writes into one
@@ -27,7 +27,8 @@ BACKEND = Path(__file__).resolve().parent
 MODES = ("local", "supabase")
 ENV_FILE = BACKEND.parent / ".env"
 SUPABASE_SETTINGS = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "DATABASE_URL")
-SETTINGS = ("RELIVE_BACKEND", *SUPABASE_SETTINGS)
+# TEST_LOGIN=1: the team's one-click test login (testlogin.py); a switch, not a key, so outside the Supabase group
+SETTINGS = ("RELIVE_BACKEND", *SUPABASE_SETTINGS, "TEST_LOGIN")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS days (
@@ -213,6 +214,15 @@ class SqliteRepo:
     def update_day(self, day_id: str, **changes) -> None:
         """name, date, genre, host_person."""
         self.conn.execute(f"UPDATE days SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?", (*changes.values(), day_id))
+
+    def lock_day(self, day_id: str) -> None:
+        """Postgres locks the day's row until the transaction ends; here the API's process locks do that (days.delete_day)."""
+
+    def delete_day(self, day_id: str) -> None:
+        """The day and its people, photos and jobs (SQLite has no foreign keys here, so each table by hand)."""
+        for table in ("photos", "people", "jobs"):
+            self.conn.execute(f"DELETE FROM {table} WHERE day_id = ?", (day_id,))
+        self.conn.execute("DELETE FROM days WHERE id = ?", (day_id,))
 
     def all_days(self) -> list[dict]:
         """Every day, newest date first (days.my_days: no logins here, so everyone may open every day). Same keys as

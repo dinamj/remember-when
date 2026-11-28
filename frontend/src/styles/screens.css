@@ -62,6 +62,14 @@
 .swatch:disabled { opacity: 0.25; cursor: not-allowed; }
 .selfie { width: 96px; height: 96px; border-radius: 50%; border: 2px dashed var(--accent); background: var(--accent-soft); display: flex; align-items: center; justify-content: center; cursor: pointer; overflow: hidden; flex-shrink: 0; }
 .selfie img { width: 100%; height: 100%; object-fit: cover; }
+/* the host's "Delete day" at the end of the Room: quiet until opened; the error red of .error, nothing louder */
+.room-delete { display: flex; justify-content: flex-end; padding: 8px 0 28px; }
+.linkbtn.danger { color: #b42318; font-weight: 500; }
+.delete-card { width: min(460px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.delete-card p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.delete-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.btn.danger { background: #b42318; border-color: transparent; color: #fff; }
+.btn.danger:hover { background: #962012; }
 .error { background: #fdecea; border: 1px solid #f4b8b2; color: #b42318; border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.5; }
 .whoami { font-size: 13px; margin-top: 6px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .whoami .linkbtn { padding: 4px; }

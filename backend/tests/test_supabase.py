@@ -291,6 +291,7 @@ def test_config_never_gives_the_secret_key(monkeypatch):
     import main
 
     monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+    monkeypatch.delenv("TEST_LOGIN", raising=False)
     monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:54321/")
     monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
     monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_secret_must_not_leak")
@@ -553,23 +554,15 @@ def test_duplicate_photo_by_sha256(api, users, supa):
 
 
 # ------------------------------------------------------------------ the build (step 3)
-def import_berlin(c, host) -> dict:
-    """The Berlin import on Supabase, with its ceremony cached (conftest.ceremony_or_stand_in, through a pull and push
-    if testdata lacks it)."""
-    from conftest import ceremony_or_stand_in
-    from dayfolder import Workdir
-    from services import awards, gemini
+def berlin_on_supabase(host) -> str:
+    """The Berlin test day in the local stack, as the Berlin days on lore got there: a local copy (conftest.berlin_day,
+    with its ceremony cached) moved in with tools/move_day.py, host as its host and Mia. Returns the day id."""
+    from conftest import berlin_day
+    from tools import move_day
 
-    r = c.post("/api/days/import/berlin", headers=h(host))
-    assert r.status_code == 201, r.text
-    day = r.json()
-    with gemini.paid_calls_blocked():
-        cached = awards.inputs(BERLIN, "nature")["file"].exists()
-    if not cached:
-        with Workdir(day["id"]) as w:
-            if ceremony_or_stand_in(w.path):
-                w.save()
-    return day
+    day_id = berlin_day()
+    move_day.move(day_id, host["id"], say=lambda *a: None)
+    return day_id
 
 
 def wait_for(c, day, user, timeout=180):
@@ -611,14 +604,16 @@ needs_berlin_cache = pytest.mark.skipif(not (BERLIN / "out" / "day.json").is_fil
 
 @needs_berlin_cache
 def test_cached_build_of_berlin_on_supabase(api, users, supa, no_network):
-    """The imported Berlin day builds for $0.00 with Gemini blocked, from a download of the day, and the build
-    uploads nothing: every out/ file in Storage is the testdata file, untouched (same MD5 and time)."""
+    """The Berlin day builds on Supabase for $0.00 with Gemini blocked, from a download of the day, and the build
+    uploads nothing: every out/ file in Storage is the local copy's file, untouched (same MD5 and time)."""
     import dayfolder
     import files
+    import store
 
     host = users["host"]
-    day = import_berlin(api, host)
-    assert day["host_person"] == "mia" and day["built"] is True and "warning" not in day
+    day_id = berlin_on_supabase(host)
+    day = api.get(f"/api/days/{day_id}", headers=h(host)).json()
+    assert day["host_person"] == "mia" and day["built"] is True and (day["me"], day["is_host"]) == ("mia", True)
     people = db(supa, "SELECT id, user_id::text, name, pronouns, color FROM people WHERE day_id = %s ORDER BY seq", (day["id"],))
     profiles = json.loads((BERLIN / "people.json").read_text())
     assert [(i, n, p, c) for i, _, n, p, c in people] == [(k, v["name"], v["pronouns"], v["color"]) for k, v in profiles.items()]
@@ -630,7 +625,7 @@ def test_cached_build_of_berlin_on_supabase(api, users, supa, no_network):
     assert len(fs.list(day["id"], "thumbs")) == len(stored)
 
     before = fs.list(day["id"], "out")
-    assert {rel: dayfolder.etag_md5(m) for rel, m in before.items()} == dayfolder.out_files(BERLIN)
+    assert {rel: dayfolder.etag_md5(m) for rel, m in before.items()} == dayfolder.out_files(store.day_dir(day_id))
 
     est = api.post(f"/api/days/{day['id']}/build/estimate", headers=h(host)).json()
     assert est["total"] == 0 and all(s["cached"] for s in est["steps"]) and (est["photos"], est["places"]) == (34, 3)
@@ -660,14 +655,14 @@ def test_blocked_build_stops_on_a_cache_miss_on_supabase(api, users, supa, no_ne
     import jobs
 
     host = users["host"]
-    day = import_berlin(api, host)
+    day_id = berlin_on_supabase(host)
     fs = files.SupabaseFiles()
-    ceremony = [rel for rel in fs.list(day["id"], "out/awards/cache") if rel.split("/")[-1].startswith("nature.")]
+    ceremony = [rel for rel in fs.list(day_id, "out/awards/cache") if rel.split("/")[-1].startswith("nature.")]
     assert ceremony
-    fs.delete(day["id"], ceremony)   # the awards call is now uncached
-    job_id = add_job(supa, day["id"], "queued")
-    jobs.run_job(job_id, day["id"], "nature", blocked=True)   # downloads the day itself
-    job = api.get(f"/api/days/{day['id']}/build", headers=h(host)).json()
+    fs.delete(day_id, ceremony)   # the awards call is now uncached
+    job_id = add_job(supa, day_id, "queued")
+    jobs.run_job(job_id, day_id, "nature", blocked=True)   # downloads the day itself
+    job = api.get(f"/api/days/{day_id}/build", headers=h(host)).json()
     assert job["status"] == "error" and "Stopped before an unexpected model call" in job["error"]
     assert {s["key"]: s["status"] for s in job["steps"]}["awards"] == "error"
     assert no_network == [] and no_work_left()
@@ -749,7 +744,7 @@ def test_move_a_local_day_keeps_it_free(supa_env, supa, users, monkeypatch, no_n
     import files
     import main
     import store
-    from conftest import ceremony_or_stand_in
+    from conftest import berlin_day
     from tools import move_day
 
     host = users["host"]
@@ -759,9 +754,8 @@ def test_move_a_local_day_keeps_it_free(supa_env, supa, users, monkeypatch, no_n
     # a local Berlin day whose people.json local mode rewrote (as after someone joins), built locally for free
     monkeypatch.setenv("RELIVE_BACKEND", "local")
     with TestClient(main.app) as c:
-        day_id = c.post("/api/days/import/berlin").json()["id"]
+        day_id = berlin_day()
         folder = store.day_dir(day_id)
-        ceremony_or_stand_in(folder)
         with store.SqliteRepo() as r:
             days.write_people_json(r, day_id)
             people, rows = r.people(day_id), r.photos(day_id)
@@ -825,3 +819,135 @@ def test_move_a_local_day_keeps_it_free(supa_env, supa, users, monkeypatch, no_n
 
     assert cli.main(["move", day_id, "--host-user", host["id"]]) == 1   # already there
     assert "already has a day" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ test login, delete day, give-day
+def test_test_login_only_when_switched_on(api, supa, monkeypatch):
+    """Without TEST_LOGIN=1 the route doesn't exist (404) and the landing page offers nothing; with it, one call gives
+    a normal, non-anonymous session that the API accepts, always for the same user, and never a password."""
+    import jwt
+    from fastapi.testclient import TestClient
+
+    import main
+    import testlogin
+
+    monkeypatch.delenv("TEST_LOGIN", raising=False)
+    assert api.post("/api/test-login", json={"user": 1}).status_code == 404
+    assert "testLogin" not in api.get("/api/config").json()
+    monkeypatch.setenv("TEST_LOGIN", "yes")   # only exactly 1 switches it on
+    assert api.post("/api/test-login", json={"user": 1}).status_code == 404
+
+    monkeypatch.setenv("TEST_LOGIN", "1")
+    emails = [e for e, _ in testlogin.TEST_USERS.values()]
+    try:
+        assert api.get("/api/config").json()["testLogin"] is True
+        assert api.post("/api/test-login", json={"user": 3}).status_code == 422
+        r = api.post("/api/test-login", json={"user": 1})
+        assert r.status_code == 200, r.text
+        s = r.json()
+        assert set(s) == {"access_token", "refresh_token", "expires_in", "expires_at", "token_type"}
+        claims = jwt.decode(s["access_token"], options={"verify_signature": False})
+        assert claims["is_anonymous"] is False and claims["email"] == emails[0]
+        me = {"Authorization": f"Bearer {s['access_token']}"}
+        assert api.get("/api/days", headers=me).status_code == 200   # a login every route accepts
+        day = make_day(api, {"token": s["access_token"]}, "Test user's day")
+        again = jwt.decode(api.post("/api/test-login", json={"user": 1}).json()["access_token"], options={"verify_signature": False})
+        two = jwt.decode(api.post("/api/test-login", json={"user": 2}).json()["access_token"], options={"verify_signature": False})
+        assert again["sub"] == claims["sub"] and two["sub"] != claims["sub"] and two["email"] == emails[1]
+        assert db(supa, "SELECT host_user::text FROM days WHERE id = %s", (day["id"],))[0][0] == claims["sub"]
+        # local mode never offers it, whatever TEST_LOGIN says
+        monkeypatch.setenv("RELIVE_BACKEND", "local")
+        assert TestClient(main.app).post("/api/test-login", json={"user": 1}).status_code == 404
+    finally:
+        monkeypatch.setenv("RELIVE_BACKEND", "supabase")
+        import files
+
+        for user_id, in db(supa, "SELECT id::text FROM auth.users WHERE email = ANY(%s)", (emails,)):
+            for day_id, in db(supa, "DELETE FROM days WHERE host_user = %s RETURNING id", (user_id,)):
+                files.SupabaseFiles().delete_day(day_id)
+            delete_user(supa, user_id)
+
+
+def objects_under(day_id: str) -> dict[str, list[str]]:
+    """Every Storage object under the day's prefix, per bucket."""
+    import files
+
+    fs = files.SupabaseFiles()
+    with fs._http() as http:
+        return {bucket: sorted(fs._keys(http, bucket, day_id)) for bucket in ("photos", "builds")}
+
+
+def test_delete_day_host_only_and_complete(api, users, supa):
+    """Only the host deletes a day (403 for a member, 404 for anyone else), never while a build runs (409); then no
+    row of it is left in any table and no object under it in either bucket."""
+    import files
+
+    host, guest, outsider = users["host"], users["guest"], users["outsider"]
+    day = make_day(api, host)
+    keep = make_day(api, host, "Another day")
+    assert join(api, day, host, "Mia", "fuchsia", host="true").status_code == 201
+    assert join(api, day, guest, "Ben", "tangerine", t=day["invite_token"],
+                consent="true").status_code == 201
+    assert upload(api, day, guest, "ben", ("a.jpg", BEN_PHOTO.read_bytes())).status_code == 201
+    fs = files.SupabaseFiles()
+    fs.put(day["id"], "selfies/ben.jpg", BEN_PHOTO.read_bytes())
+    fs.put(day["id"], "out/map.json", b"{}", "application/json")
+    fs.put(keep["id"], "out/map.json", b"{}", "application/json")
+    before = objects_under(day["id"])
+    assert len(before["photos"]) == 3 and before["builds"] == [f"{day['id']}/out/map.json"]
+
+    url = f"/api/days/{day['id']}"
+    assert api.delete(url, headers=h(guest)).status_code == 403
+    assert api.delete(url, headers=h(outsider)).status_code == 404
+    assert api.delete(url).status_code == 401
+    job = add_job(supa, day["id"], "running", running_step=0)
+    assert api.delete(url, headers=h(host)).status_code == 409
+    db(supa, "UPDATE jobs SET status = 'done' WHERE id = %s RETURNING id", (job,))
+    assert objects_under(day["id"]) == before   # nothing was deleted by the refused calls
+
+    r = api.delete(url, headers=h(host))
+    assert r.status_code == 200 and r.json() == {"id": day["id"], "files_deleted": True}, r.text
+    for table, col in (("days", "id"), ("people", "day_id"), ("photos", "day_id"), ("jobs", "day_id")):
+        assert db(supa, f"SELECT count(*) FROM {table} WHERE {col} = %s", (day["id"],))[0][0] == 0, table
+    assert objects_under(day["id"]) == {"photos": [], "builds": []}
+    assert api.get(url, headers=h(host)).status_code == 404 and api.get(url, headers=h(guest)).status_code == 404
+    assert [d["id"] for d in api.get("/api/days", headers=h(host)).json()] == [keep["id"]]
+    assert objects_under(keep["id"])["builds"] == [f"{keep['id']}/out/map.json"]   # the other day is untouched
+
+
+@needs_berlin_cache
+def test_give_day_keeps_berlin_free(supa_env, supa, users, capsys, no_network):
+    """give-day hands the Berlin day to another login (host and host person) without changing people.json, so its
+    build stays at $0.00; a login that already is someone else in the day is refused, with nothing changed."""
+    import re
+
+    from fastapi.testclient import TestClient
+
+    import cli
+    import dayfolder
+    import main
+    import store_pg
+
+    host, guest, outsider = users["host"], users["guest"], users["outsider"]
+    day_id = berlin_on_supabase(host)
+    with store_pg.PgRepo() as r:
+        people_json = dayfolder.people_json_text(r.people(day_id))
+    capsys.readouterr()
+
+    assert cli.main(["give-day", day_id, "--to-user", guest["id"]]) == 0
+    out = capsys.readouterr().out
+    assert "'mia' is theirs" in out and re.search(r"Total\s+\$0\.00", out), out
+    with store_pg.PgRepo() as r:
+        assert dayfolder.people_json_text(r.people(day_id)) == people_json   # names, pronouns, colours, order
+    assert db(supa, "SELECT host_user::text FROM days WHERE id = %s", (day_id,))[0][0] == guest["id"]
+    assert dict(db(supa, "SELECT id, user_id::text FROM people WHERE day_id = %s", (day_id,))) == {
+        "mia": guest["id"], "jonas": None, "ben": None, "lea": None}
+    with TestClient(main.app) as c:
+        got = c.get(f"/api/days/{day_id}", headers=h(guest)).json()
+        assert (got["me"], got["is_host"]) == ("mia", True)
+        assert c.get(f"/api/days/{day_id}", headers=h(host)).status_code == 404   # the earlier host has no person left
+        db(supa, "UPDATE people SET user_id = %s WHERE day_id = %s AND id = 'ben' RETURNING id", (outsider["id"], day_id))
+    assert cli.main(["give-day", day_id, "--to-user", outsider["id"]]) == 1
+    assert "already 'ben'" in capsys.readouterr().err
+    assert db(supa, "SELECT host_user::text FROM days WHERE id = %s", (day_id,))[0][0] == guest["id"]
+    assert no_network == []

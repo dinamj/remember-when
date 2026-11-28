@@ -49,8 +49,8 @@ def content_type(rel: str) -> str:
 
 def people_json_text(people: list[dict]) -> str:
     """people.json for the pipeline ({id: {name, pronouns, color}}, in joining order), one line per person: the layout
-    of testdata/berlin-day/people.json. The pipeline's day-inputs key hashes this file's text, so the imported Berlin
-    day keeps its cached results only with exactly this text."""
+    of testdata/berlin-day/people.json. The pipeline's day-inputs key hashes this file's text, so a Berlin test day
+    moved in (tools/move_day.py) keeps its cached results only with exactly this text."""
     lines = []
     for p in people:
         entry = {"name": p["name"]}

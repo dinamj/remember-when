@@ -108,6 +108,11 @@ class PgRepo:
         self.conn.execute("INSERT INTO days (id, name, date, genre, host_person, host_user, invite_token) "
                           "VALUES (%s, %s, %s, %s, %s, %s, %s)", (day_id, name, date, genre, host_person, host_user, invite_token))
 
+    def lock_day(self, day_id: str) -> None:
+        """Lock the day's row until the transaction ends (days.delete_day). A build's new jobs row needs a key-share lock
+        on it (the foreign key), so no build can be queued between the "is it building?" check and the delete."""
+        self._one("SELECT 1 FROM days WHERE id = %s FOR UPDATE", (day_id,))
+
     def update_day(self, day_id: str, **changes) -> None:
         allowed = {"name", "date", "genre", "host_person"}
         assert set(changes) <= allowed, changes
@@ -264,6 +269,28 @@ class PgRepo:
         """A Supabase Auth user with this id (tools/move_day.py checks --host-user)."""
         return self._one("SELECT 1 FROM auth.users WHERE id = %s", (user_id,)) is not None
 
+    def give_day(self, day_id: str, user_id: str) -> dict:
+        """cli.py give-day (call inside tx()): user_id becomes the day's host (days.host_user), and the host person
+        (days.host_person) gets user_id as its login. Only the two login columns change: names, pronouns, colours and
+        order stay, so people.json (and the cached build keyed by it) stays the same. Raises LookupError for an unknown
+        day, ValueError when user_id already has another person in the day (one person per login and day). Returns
+        what it was before: {host_user, host_person, person_user}."""
+        d = self._one("SELECT host_user, host_person FROM days WHERE id = %s FOR UPDATE", (day_id,))
+        if d is None:
+            raise LookupError(day_id)
+        other = self._one("SELECT id FROM people WHERE day_id = %s AND user_id = %s", (day_id, user_id))
+        if other is not None and other["id"] != d["host_person"]:
+            raise ValueError(f"That login is already {other['id']!r} in {day_id}, not the host person "
+                             f"{d['host_person']!r}. Nothing was changed.")
+        person_user = None
+        if d["host_person"]:
+            row = self._one("SELECT user_id FROM people WHERE day_id = %s AND id = %s FOR UPDATE", (day_id, d["host_person"]))
+            person_user = str(row["user_id"]) if row and row["user_id"] else None
+            self.conn.execute("UPDATE people SET user_id = %s WHERE day_id = %s AND id = %s", (user_id, day_id, d["host_person"]))
+        self.conn.execute("UPDATE days SET host_user = %s WHERE id = %s", (user_id, day_id))
+        return {"host_user": str(d["host_user"]), "host_person": d["host_person"], "person_user": person_user}
+
     def delete_day(self, day_id: str) -> None:
-        """The day and (by cascade) its people, photos and jobs. Its files in Storage stay: files.delete_day."""
+        """The day and (by the migration's "on delete cascade") its people, photos and jobs. Its files in Storage stay:
+        files.SupabaseFiles.delete_day. Used by days.delete_day (the Room's "Delete day") and to undo a failed move."""
         self.conn.execute("DELETE FROM days WHERE id = %s", (day_id,))

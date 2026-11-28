@@ -13,6 +13,7 @@
     .venv/bin/python backend/cli.py pull <day id> /tmp/day                      # a Supabase day into a local folder
     .venv/bin/python backend/cli.py push /tmp/day <day id>                      # its new or changed out/ files back
     .venv/bin/python backend/cli.py move <day id> --host-user <auth user id>    # a local day into Supabase, same id
+    .venv/bin/python backend/cli.py give-day <day id> --to-user <auth user id>  # a Supabase day to another host login
 
 Every command calls the same service functions as the app's build job (services/), with the same cache in <day>/out/.
 
@@ -23,8 +24,9 @@ awards, build) take --allow-paid: the CLI then prints the cost estimate and asks
 
 pull and push copy a day between the Supabase backend and a local folder, e.g. for a paid build from the terminal
 (pull, build --allow-paid, push). move copies a day of the local backend (backend/data or $RELIVE_DATA_DIR) into
-Supabase for good (tools/move_day.py). They read DATABASE_URL, SUPABASE_URL and SUPABASE_SECRET_KEY from the
-environment, else from the repo's .env (store.load_env_file).
+Supabase for good (tools/move_day.py). give-day makes another login the host of a Supabase day. They read
+DATABASE_URL, SUPABASE_URL and SUPABASE_SECRET_KEY from the environment, else from the repo's .env
+(store.load_env_file).
 """
 import argparse
 import json
@@ -288,6 +290,53 @@ def cmd_move(a):
     return 0
 
 
+def cmd_give_day(a):
+    """A Supabase day to another login: it becomes the host, and the host person becomes theirs (e.g. the Berlin and
+    New York days on lore for the test user). Ends with the day's estimate, as move does: only logins change, so
+    people.json and the cache stay as they were and it should still say $0.00."""
+    import uuid
+
+    import dayfolder
+    import store_pg
+    from tools import move_day
+
+    supabase_env()
+    try:
+        user = str(uuid.UUID(a.to_user))
+    except ValueError:
+        print(f"--to-user must be a Supabase auth user id (a UUID), not {a.to_user!r}.", file=sys.stderr)
+        return 1
+    with store_pg.PgRepo() as r:
+        day = r.day(a.day_id)
+        if day is None:
+            print(f"No day with id {a.day_id!r}.", file=sys.stderr)
+            return 1
+        if not r.user_exists(user):
+            print(f"No Supabase auth user {user}.", file=sys.stderr)
+            return 1
+        try:
+            with r.tx():
+                before = r.give_day(a.day_id, user)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        old_host_left = before["host_user"] != user and r.person_of_user(a.day_id, before["host_user"]) is None
+    person = before["host_person"]
+    print(f"{a.day_id}: {user} is the host now" + (f", and the host person {person!r} is theirs." if person else
+                                                   " (the day has no host person yet)."))
+    if before["host_user"] != user:
+        print(f"  The earlier host login {before['host_user']} no longer hosts it"
+              + (" and has no person in it, so it can't open the day any more." if old_host_left else "."))
+    with dayfolder.Workdir(a.day_id) as work:   # downloaded as a build sees it
+        est = move_day.estimate(work.path, day["genre"])
+    if est:
+        print("A build there would cost:")
+        print_estimate(est)
+    else:
+        print("No photos yet.")
+    return 0
+
+
 # ------------------------------------------------------------------ arguments
 def parser():
     ap = argparse.ArgumentParser(prog="cli.py", description="The photo pipeline on a day folder. Paid Gemini calls are blocked unless --allow-paid.")
@@ -337,6 +386,10 @@ def parser():
     p.add_argument("day_id", help="the local day's id (backend/data/days/<id>)")
     p.add_argument("--host-user", required=True, help="the Supabase auth user id (UUID) who becomes the host")
     p.set_defaults(fn=cmd_move)
+    p = sub.add_parser("give-day", help="a Supabase day to another login: its host, and the host person's login")
+    p.add_argument("day_id", help="the day's id")
+    p.add_argument("--to-user", required=True, help="the Supabase auth user id (UUID) who becomes the host")
+    p.set_defaults(fn=cmd_give_day)
     return ap
 
 

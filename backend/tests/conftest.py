@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import urllib.request
@@ -40,6 +41,39 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
+def berlin_day() -> str:
+    """testdata/berlin-day as a day of the local backend (SQLite and its folder in RELIVE_DATA_DIR), written directly:
+    photos, selfies, people.json and the whole out/ cache as in testdata (so building it is free), Mia the host, the
+    ceremony cached (ceremony_or_stand_in). Never raw/ or refs/. Returns the day id. The Supabase tests move it into
+    the local stack with tools/move_day.py."""
+    import shutil
+
+    import days
+    import store
+
+    src = Path(__file__).resolve().parents[2] / "testdata" / "berlin-day"
+    profiles = json.loads((src / "people.json").read_text())
+    with store.connect() as conn:   # the tables, also when the API runs on the Supabase backend
+        conn.executescript(store.SCHEMA)
+    conn.close()
+    with store.SqliteRepo() as r, r.tx():
+        day_id = days.new_day_id(r, "Berlin test day")
+        folder = store.day_dir(day_id)
+        folder.mkdir(parents=True)
+        for part in ("photos", "selfies", "out"):
+            shutil.copytree(src / part, folder / part)
+        shutil.copy2(src / "people.json", folder / "people.json")
+        for pid, p in profiles.items():
+            selfie = f"selfies/{pid}.jpg" if (folder / "selfies" / f"{pid}.jpg").is_file() else None
+            r.insert_person(day_id, pid, p["name"], p.get("pronouns"), p["color"], selfie, True)
+        for path in sorted((folder / "photos").glob("*/*")):
+            if path.suffix.lower() in (".jpg", ".jpeg") and path.parent.name in profiles:
+                days.insert_photo(r, day_id, path.parent.name, path.name, path.read_bytes())
+        r.insert_day(day_id, "Berlin test day", "2026-07-18", days.DEFAULT_GENRE, host_person="mia")
+    ceremony_or_stand_in(folder)
+    return day_id
+
+
 @pytest.fixture
 def no_network(monkeypatch):
     """Any read of the Gemini key or any HTTP request fails the test. Returns the list of attempted URLs."""
@@ -65,8 +99,6 @@ def ceremony_or_stand_in(day, genre="nature"):
     awards call: `cli.py build testdata/berlin-day --genre nature --allow-paid`, about $0.04), this writes a stand-in
     made by code from the chosen awards' facts, and the episode from it, so the cached-build tests still prove what they
     are about: a fully cached build makes no call and rewrites nothing. With the real ceremony cached it does nothing."""
-    import json
-
     from services import awards, export, gemini
 
     with gemini.paid_calls_blocked():

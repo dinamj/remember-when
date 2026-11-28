@@ -108,8 +108,6 @@ export type Day = {
   built: boolean
   /** the day's episode (out/episode-<genre>.json) is there, so the room can offer "Watch" */
   has_episode: boolean
-  /** only from the Berlin import, when the cached results are missing */
-  warning?: string
   /** Supabase backend: the caller's own person (null before joining); local backend: not sent (me.ts remembers it) */
   me?: string | null
   /** Supabase backend: the caller created the day, so they may change and build it */
@@ -222,6 +220,12 @@ export function updateDay(id: string, changes: Partial<Pick<Day, 'name' | 'date'
   return sendJSON<Day>('PATCH', day(id), changes)
 }
 
+/** The host deletes the day for good: everyone's photos, selfies and the episode (both Storage buckets) and all its
+ *  rows. 409 while a build runs. files_deleted false: the day is gone, but files were left over (the server log says). */
+export function deleteDay(id: string): Promise<{ id: string; files_deleted: boolean }> {
+  return request<{ id: string; files_deleted: boolean }>(day(id), { method: 'DELETE' })
+}
+
 export function addPerson(dayId: string, p: NewPerson): Promise<Person> {
   const form = new FormData()
   form.set('name', p.name)
@@ -243,10 +247,6 @@ export function uploadPhotos(dayId: string, personId: string, files: File[]): Pr
 export function getPhotos(dayId: string, person?: string): Promise<Photo[]> {
   const q = person ? `?person=${encodeURIComponent(person)}` : ''
   return getJSON<Photo[]>(`${day(dayId)}/photos${q}`)
-}
-
-export function importBerlin(): Promise<Day> {
-  return request<Day>('/days/import/berlin', { method: 'POST' })
 }
 
 /** Start the build of the day's genre. The host's Build button is the confirmation the API asks for before Gemini
