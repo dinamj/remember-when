@@ -61,7 +61,7 @@ export interface PropParams {
   at: Vec2;
   /** degrees, counter-clockwise seen from above; 0 = front faces +z */
   rot?: number;
-  /** id of a block, table, blanket or jetty this stands on */
+  /** id of a block, deck, table, blanket or jetty this stands on */
   on?: string;
   /** base height when not `on` anything */
   y?: number;
@@ -78,9 +78,11 @@ export interface PropParams {
   chairs?: number;
   // screen
   slide?: Slide;
-  // table
+  // table; railing (its height)
   shape?: 'round' | 'rect';
   height?: number;
+  // deck: the sides with a railing, in its own frame (front = the side `rot` faces)
+  rails?: ('front' | 'back' | 'left' | 'right')[];
   // plant
   potColor?: string;
   leafColor?: string;
@@ -543,8 +545,12 @@ function buildGround(layout: SceneLayout) {
     if (e.kind === 'street' || e.kind === 'building front') {
       const d = Math.min(e.depth_m || (e.kind === 'street' ? 2.4 : 1.4), half);
       const mat = e.kind === 'street' ? MAT.street : MAT.pavement;
-      slab(clampPts(land, bandClamp(e.side, d, true)), 0.02, FLOOR_TOP + 0.012, mat);
-      if (e.kind === 'street') slab(clampPts(clampPts(land, bandClamp(e.side, d + 0.18, true)), bandClamp(e.side, d, false)), 0.07, FLOOR_TOP + 0.06, MAT.curb);
+      // No two faces of different colours in one plane, or they z-fight (flicker) as the camera moves: strips start
+      // 1 mm above the ground (their sides at the plinth's edge would share the ground's side), and a building
+      // front's pavement lies 4 mm above a street that crosses it at a corner.
+      const top = FLOOR_TOP + (e.kind === 'street' ? 0.012 : 0.016);
+      slab(clampPts(land, bandClamp(e.side, d, true)), top - FLOOR_TOP - 0.001, top, mat);
+      if (e.kind === 'street') slab(clampPts(clampPts(land, bandClamp(e.side, d + 0.18, true)), bandClamp(e.side, d, false)), 0.059, FLOOR_TOP + 0.06, MAT.curb);
     } else if (e.kind === 'tree line' || e.kind === 'fence or hedge') {
       const step = e.kind === 'tree line' ? 1.5 : 0.75;
       for (let t = -half + 1.2; t <= half - 1.2; t += step + rng() * 0.5) {
@@ -979,7 +985,7 @@ const PROPS: Record<string, PropBuilder> = {
     for (let x = -w / 2; x <= w / 2 + 1e-6; x += w / Math.max(2, Math.round(w / 1.2))) {
       mesh(new THREE.BoxGeometry(0.06, h, 0.08), m, x, h / 2, 0, g);
     }
-    mesh(new THREE.BoxGeometry(w - 1.1, h - 0.4, 0.02), MAT.glass, 0.55, 0.4 + (h - 0.4) / 2, 0, g);
+    mesh(new THREE.BoxGeometry(w - 1.1, h - 0.42, 0.02), MAT.glass, 0.55, 0.4 + (h - 0.42) / 2, 0, g);   // top under the frames' tops (no shared plane)
     mesh(new THREE.BoxGeometry(0.9, 0.02, 0.6), MAT.pavement, door, 0.01, 0.3, g);
     return g;
   },
@@ -1180,8 +1186,52 @@ const PROPS: Record<string, PropBuilder> = {
     const [w, l] = arr(p) || [1.6, 6];
     const m = colorOr('surface', p.color, MAT.wood);
     for (let z = -l / 2 + 0.08; z < l / 2; z += 0.16) mesh(new THREE.BoxGeometry(w, 0.04, 0.14), m, 0, 0.1, z, g);
-    for (let z = -l / 2 + 0.2; z <= l / 2; z += 1.4) for (const sx of [-1, 1]) mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.6, 8), MAT.woodDark, sx * (w / 2 - 0.06), -0.18, z, g);
+    // posts end 1 cm under the boards' top: a post top in the same plane as the boards would z-fight (flicker)
+    for (let z = -l / 2 + 0.2; z <= l / 2; z += 1.4) for (const sx of [-1, 1]) mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.6, 8), MAT.woodDark, sx * (w / 2 - 0.06), -0.19, z, g);
     if (p.id) ANCHORS[p.id] = { top: g.position.y + 0.12 };
+    return g;
+  },
+
+  // See-through metal railing or fence: posts and two rails.  size: [length], along local x; height (default 1 m);
+  // color: the metal
+  railing(p) {
+    const g = place(p);
+    const L = (p.size && (typeof p.size === 'number' ? p.size : arr(p)[0])) || 2, h = p.height || 1.0;
+    const m = colorOr('surface', p.color, MAT.metalDark);
+    const n = Math.max(1, Math.round(L / 1.2));
+    const geos: THREE.BufferGeometry[] = [];
+    for (let i = 0; i <= n; i++) geos.push(at(new THREE.BoxGeometry(0.045, h, 0.045), -L / 2 + L * i / n, h / 2, 0));
+    geos.push(at(new THREE.BoxGeometry(L + 0.06, 0.05, 0.06), 0, h - 0.025, 0));   // handrail
+    geos.push(at(new THREE.BoxGeometry(L, 0.025, 0.025), 0, h * 0.45, 0));                      // middle rail
+    mesh(mergeGeometries(geos), m, 0, 0, 0, g);
+    return g;
+  },
+
+  // Raised platform people stand on: terrace, viewing deck, boardwalk.  size: [w, h, d]; color: the boards (wood by
+  // default); rails: sides with a railing; a deck higher than 0.3 m gets steps on its front (the side `rot` faces).
+  deck(p) {
+    const g = place(p);
+    const [w, h, d] = arr(p) || [3, 0.4, 2];
+    const top = colorOr('surface', p.color, MAT.wood);
+    const body = Math.max(0.02, h - 0.05);
+    mesh(new THREE.BoxGeometry(w - 0.08, body, d - 0.08), MAT.woodDark, 0, body / 2, 0, g);   // the frame under the boards
+    const boards: THREE.BufferGeometry[] = [], n = Math.max(2, Math.round(d / 0.2)), bd = d / n;
+    for (let i = 0; i < n; i++) boards.push(at(new THREE.BoxGeometry(w, 0.05, bd - 0.025), 0, h - 0.025, -d / 2 + bd * (i + 0.5)));
+    mesh(mergeGeometries(boards), top, 0, 0, 0, g);
+    if (h > 0.3) {
+      const k = Math.ceil(h / 0.2), sw = Math.min(1.2, w * 0.4), steps: THREE.BufferGeometry[] = [];
+      for (let i = 1; i < k; i++) steps.push(at(new THREE.BoxGeometry(sw, h * i / k, 0.26), 0, h * i / k / 2, d / 2 + 0.26 * (k - i) - 0.13));
+      mesh(mergeGeometries(steps), top, 0, 0, 0, g);
+    }
+    const sides: Record<string, [number, number, number, number]> = {   // centre x, z, length, yaw
+      front: [0, d / 2 - 0.05, w, 0], back: [0, -d / 2 + 0.05, w, 0], left: [-w / 2 + 0.05, 0, d, 90], right: [w / 2 - 0.05, 0, d, 90],
+    };
+    for (const side of p.rails || []) {
+      const s = sides[side]; if (!s) continue;
+      const r = PROPS.railing({ at: [0, 0], size: [s[2] - 0.1] }) as THREE.Group;
+      root.remove(r); r.position.set(s[0], h, s[1]); r.rotation.y = deg(s[3]); g.add(r);
+    }
+    if (p.id) ANCHORS[p.id] = { top: g.position.y + h };
     return g;
   },
 
@@ -1360,7 +1410,7 @@ function photoMarker(x: number, z: number, h: number, y0 = 0, yawOffset = 0) {
 // chair, the bench or the table's chair they name.
 const SEAT_H: Record<string, number> = { campingChair: 0.42, chair: 0.46, loungeChair: 0.46, barStool: 0.78, bench: 0.46, sofa: 0.42 };
 const TABLES = new Set(['bistroTable', 'picnicTable', 'table', 'highTable', 'sideTable']);
-const STAND_ON = new Set(['block', 'jetty', 'blanket']);
+const STAND_ON = new Set(['block', 'deck', 'jetty', 'blanket']);
 const facingTo = (from: Vec2, to: Vec2) => Math.atan2(to[0] - from[0], to[1] - from[1]) * 180 / Math.PI;
 const rotate = ([x, z]: Vec2, rot: number | undefined): Vec2 => { const a = deg(rot); return [x * Math.cos(a) + z * Math.sin(a), -x * Math.sin(a) + z * Math.cos(a)]; };
 
@@ -1448,6 +1498,7 @@ function buildPeople(plans: FigurePlan[]) {
 const BUILT_ON: Record<string, (p: PropSpec) => number[]> = {
   block: (p) => [((p.size as number[]) || [1, 1, 1])[0], ((p.size as number[]) || [1, 1, 1])[2]],
   jetty: (p) => (p.size as number[]) || [1.6, 6],
+  deck: (p) => [((p.size as number[]) || [3, 0.4, 2])[0], ((p.size as number[]) || [3, 0.4, 2])[2]],
 };
 
 /**

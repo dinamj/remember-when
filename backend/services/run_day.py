@@ -15,6 +15,7 @@ import concurrent.futures
 import re
 import datetime as dt
 import json
+import math
 import pathlib
 
 from . import basemap, markers
@@ -136,8 +137,47 @@ def layout_people(v, place, ctx):
     return people, notes
 
 
+RAILING_WORDS = re.compile(r"rail|fence|barrier|balustrade", re.I)
+NOT_A_DECK = re.compile(r"stage|podium|tier|step", re.I)
+DARK_DECK = {"graphite", "charcoal"}   # a deck in one of these colours reads as a building: boards instead
+
+
+def _on_footprint(at, q):
+    """Whether the point at = [x, z] lies on a block's footprint (its rot turns the footprint)."""
+    a = math.radians(q.get("rot") or 0)
+    dx, dz = at[0] - q["at"][0], at[1] - q["at"][1]
+    lx, lz = dx * math.cos(a) - dz * math.sin(a), dx * math.sin(a) + dz * math.cos(a)
+    return abs(lx) <= q["size"][0] / 2 and abs(lz) <= q["size"][2] / 2
+
+
+def blocks_to_types(props, people):
+    """Older venue results (before the deck and railing types) built terraces and railings from the generic
+    block, which reads as a dark building or a solid wall. In place, without a new venue call:
+    - a thin block (one horizontal side <= 0.3 m) whose id says rail, fence, barrier or balustrade -> railing
+      (size = [the long side], height = the block's, turned 90 degrees when it runs along its depth);
+    - a block someone of the group stands or sits on (their prop is its id, or their spot lies on its footprint) ->
+      deck with the same footprint and height; graphite or charcoal become wood. Stages, podiums and steps stay blocks."""
+    out = []
+    for q in props:
+        size = q.get("size")
+        if q["type"] != "block" or not isinstance(size, list) or len(size) != 3:
+            out.append(q)
+            continue
+        w, h, d = size
+        if RAILING_WORDS.search(q.get("id", "")) and min(w, d) <= 0.3:
+            r = {**q, "type": "railing", "size": [max(w, d)], "height": h}
+            if d > w:
+                r["rot"] = (q.get("rot") or 0) + 90
+            out.append(r)
+        elif not NOT_A_DECK.search(q.get("id", "")) and any(f.get("prop") == q.get("id") or _on_footprint(f["at"], q) for f in people):
+            out.append({**q, "type": "deck", **({"color": "wood"} if q.get("color") in DARK_DECK else {})})
+        else:
+            out.append(q)
+    return out
+
+
 def to_layout(v, place, ctx=None):
-    """Venue JSON -> layout for the scene kit (unbuildable types are skipped there)."""
+    """Venue JSON -> layout for the app's scene kit (frontend/src/three/sceneKit.ts; unbuildable types are skipped there)."""
     props = []
     ids = {p.get("id") for p in v["props"] if p.get("id")}
     for p in v["props"]:
@@ -153,6 +193,7 @@ def to_layout(v, place, ctx=None):
     depth = lambda q, s=(): 0 if not q.get("on") or q["on"] in s or q["on"] not in by_id else 1 + depth(by_id[q["on"]], s + (q["on"],))
     props.sort(key=depth)
     people, notes = layout_people(v, place, ctx) if ctx else ([], [])
+    props = blocks_to_types(props, people)
     pn = v.get("place_name") or {}
     return {"name": pn.get("label"), "venue": v["venue"], "plinth": v["plinth"], "edges": v.get("edges", []), "zones": v.get("zones", []), "props": props,
             "photos": [{"at": at, "h": 2.2} for at in markers.nudge([ph["camera_at"] for ph in v["photos"] if ph.get("camera_at")],

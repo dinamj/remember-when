@@ -1,6 +1,6 @@
 """The prop catalog: every prop type a scene may use, with a description for the prompts.
 
-Every type has a builder in the scene kit (PROPS).
+Every type has a builder in the app's scene kit (frontend/src/three/sceneKit.ts, PROPS).
 Also the master palette's colour names (load_palette), which the prompts offer for props and clothes.
 """
 import re
@@ -9,7 +9,14 @@ from . import REPO
 
 CATALOG = {
     # generic
-    "block": "A box: stage tiers, podiums, platforms, crates, counters, any solid block. size = [width, height, depth] in m.",
+    "block": "A solid box: stage tiers, podiums, crates, plinths, sculptures, any solid block. size = [width, height, depth] in m. "
+             "Not for terraces people stand on (deck) or railings and fences (railing).",
+    "deck": "A raised platform people stand or sit on: terrace, viewing deck, boardwalk, pier platform. Wooden boards "
+            "(color wood, bark) or paving (stone, silver). size = [width, height, depth] in m, height usually 0.2-1.2. "
+            "rails = the sides with a railing ('front', 'back', 'left', 'right'; front is the side rot faces); a deck "
+            "higher than 0.3 m gets steps on its front.",
+    "railing": "A see-through metal railing, balustrade or fence: posts and rails, about 1 m high. size = [length] in m; "
+               "it runs left-right as seen from its front (rot 0: east-west). height in m. color = the metal.",
     # indoor
     "seatBlock": "Rows of identical chairs (audience seating). cols = chairs per row, rows = number of rows, "
                  "pitch = [chair spacing, row spacing] in m, rot = direction the seated people face. seated = 'all' if mostly occupied.",
@@ -59,7 +66,7 @@ CATALOG = {
     "stringLights": "A string of light bulbs between two poles. size = [length].",
 }
 
-BUILT = set(CATALOG)   # the scene kit builds every type
+BUILT = set(CATALOG)   # the app's scene kit builds every type
 
 GROUND = ["floor", "carpet", "grass", "sand", "pavement", "gravel", "forest floor"]
 EDGE_KINDS = ["water", "tree line", "street", "building front", "fence or hedge", "open"]

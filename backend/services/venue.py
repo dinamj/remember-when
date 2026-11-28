@@ -87,6 +87,7 @@ def schema(photo_ids, names, osm_names=()):
         "cols": {"type": "integer"}, "rows": {"type": "integer"},
         "pitch": {"type": "array", "items": num, "minItems": 2, "maxItems": 2},
         "seated": {"type": "string", "enum": ["all", "none"]},
+        "rails": {"type": "array", "items": {"type": "string", "enum": ["front", "back", "left", "right"]}},
         "slide": {"type": "object", "properties": {"title": {"type": "string"}, "subtitle": {"type": "string"}}},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
     }, "required": ["type", "id", "seen_in", "at", "rot"]}
@@ -157,6 +158,7 @@ THE GROUP IN THE SCENE
   gets prop = that chair's id and its position. Someone on a picnic blanket: pose 'on the ground', prop = the blanket.
   Someone in an audience: pose 'seated', prop = the seatBlock id, at = the seat.
 - Standing people keep about 0.6 m apart. Someone speaking on a stage stands on it (prop = the stage block).
+  Someone on a terrace or viewing deck stands on it (prop = the deck).
 
 PLACE NAME
 - A map lookup at the photos' GPS lists named places nearby, nearest first, plus the street and the area.

@@ -31,6 +31,10 @@ export interface PlaceScene {
   texReady?: boolean;
 }
 
+// a pole's frame: width, height, border (m); the photo fills the inside, cropped to its aspect (coverFrame)
+const POLE_FRAME = [1.12, 0.86, 0.07] as const;
+const POLE_PHOTO_ASPECT = (POLE_FRAME[0] - POLE_FRAME[2]) / (POLE_FRAME[1] - POLE_FRAME[2]);
+
 export function buildPlaceScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel, pl: PPlace): PlaceScene {
   const scene = new THREE.Scene();
   const d = kitScene(kit, M, pl.layout, { tag: (name, color) => nameTag(name, color, 0.32) });
@@ -42,10 +46,10 @@ export function buildPlaceScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel, pl:
     const pc = (M.P[po.by] || {}).color || '#7a5ce6', violet = mk.mat(pc), violetBasic = mk.mat(pc, 'basic');
     const [x, z] = po.at, y0 = d.floorAt(x, z);
     const g = new THREE.Group(); g.position.set(x, y0, z); scene.add(g);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.36, 32), violetBasic); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; g.add(ring);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.36, 32), violetBasic); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; g.add(ring);
     const stick = mk.cyl(0.025, 0.025, 1.95, violet, 0, 0.975, 0, g, 6);
     const frame = new THREE.Group(); frame.position.y = 2.4; g.add(frame);
-    const fw = 1.12, fh = 0.86, t = 0.07;
+    const fw = POLE_FRAME[0], fh = POLE_FRAME[1], t = POLE_FRAME[2];
     const fm = new THREE.MeshStandardMaterial({ color: pc, roughness: 0.5, emissive: pc, emissiveIntensity: 0.15 });
     mk.box(fw, t, t, fm, 0, fh / 2, 0, frame); mk.box(fw, t, t, fm, 0, -fh / 2, 0, frame); mk.box(t, fh, t, fm, -fw / 2, 0, 0, frame); mk.box(t, fh, t, fm, fw / 2, 0, 0, frame);
     const back = new THREE.Mesh(new THREE.PlaneGeometry(fw, fh), new THREE.MeshBasicMaterial({ color: pc })); back.rotation.y = Math.PI; back.position.z = -0.01; frame.add(back);
@@ -62,12 +66,23 @@ export function buildPlaceScene(kit: SceneKit, mk: MeshKit, M: EpisodeModel, pl:
   return { scene, rig, d, poles, pl, home, big: d.big };
 }
 
+/** Crops a loaded photo to fill a frame of the given aspect (width / height) without stretching it, like CSS
+ *  object-fit: cover: centred across, a bit above centre up and down (faces), as on the map's photo pins. */
+export function coverFrame(t: THREE.Texture, aspect: number): void {
+  const img = t.image as { naturalWidth?: number; naturalHeight?: number; width: number; height: number } | undefined;
+  const iw = img?.naturalWidth || img?.width, ih = img?.naturalHeight || img?.height; if (!iw || !ih) return;
+  const a = iw / ih;
+  if (a > aspect) { t.repeat.set(aspect / a, 1); t.offset.set((1 - aspect / a) / 2, 0); }
+  else { t.repeat.set(1, a / aspect); t.offset.set(0, (1 - a / aspect) * 0.6); }
+}
+
 /** Loads the poles' photos the first time a place opens: small thumbnails, and a photo only shows once it has loaded. */
 export function ensurePoleTextures(S: PlaceScene, loader: THREE.TextureLoader): void {
   if (S.texReady) return; S.texReady = true;
   S.poles.forEach((p) => {
     p.tex = p.po.photos.map((ph, k) => {
       const t = loader.load(ph.thumb || ph.url, () => {
+        coverFrame(t, POLE_PHOTO_ASPECT);
         if (k === 0) { p.matA.map = t; p.matA.color.set('#ffffff'); p.matA.needsUpdate = true; }
         if (k === 1) { p.matB.map = t; p.matB.needsUpdate = true; }
       });

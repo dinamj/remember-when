@@ -140,3 +140,27 @@ def test_cli_allow_paid_asks_first(tmp_path, no_network, capsys, monkeypatch):
     assert "1 call" in out and "Stopped. Nothing was spent." in out
     assert list((day / "out" / "describe").glob("*.json")) == []
     assert no_network == []
+
+
+def test_blocks_become_railings_and_decks():
+    """Older venue results built railings and terraces from blocks (a solid black wall, people on a dark building).
+    to_layout turns them into railing and deck in place; other blocks stay as they are (the Berlin stage too)."""
+    block = lambda i, at, size, **kw: {"type": "block", "id": i, "at": at, "rot": 0, "size": size, **kw}
+    props = [
+        block("railing_left", [-1.8, 0.4], [2.4, 1, 0.15], color="charcoal"),
+        block("side_fence", [4, 0], [0.1, 0.9, 3], rot=10),                    # runs along its depth
+        block("barrier_wall", [0, 3], [3, 1, 1.2]),                             # not thin: stays a block
+        block("viewing_deck", [-3, 2.5], [5, 1.2, 4], color="graphite"),        # someone's prop
+        block("terrace", [5, 5], [2, 0.3, 4], rot=90, color="stone"),           # someone stands on it, turned
+        block("stage_main", [0, -4], [11, 0.5, 3], color="magenta"),            # the speaker's prop, but a stage
+        block("heart_sculpture", [3, 2.5], [2.2, 2.2, 0.6], color="red"),
+    ]
+    people = [{"at": [-3, 2.5], "prop": "viewing_deck"}, {"at": [6.8, 5.5]}, {"at": [0, -4], "prop": "stage_main"}]
+    out = {q["id"]: q for q in run_day.blocks_to_types(props, people)}
+    assert out["railing_left"] == {"type": "railing", "id": "railing_left", "at": [-1.8, 0.4], "rot": 0, "size": [2.4],
+                                   "color": "charcoal", "height": 1}
+    assert (out["side_fence"]["type"], out["side_fence"]["size"], out["side_fence"]["rot"]) == ("railing", [3], 100)
+    assert out["viewing_deck"] == {**props[3], "type": "deck", "color": "wood"}
+    assert out["terrace"] == {**props[4], "type": "deck"}      # x 6.8 is on it only because it's turned 90 degrees
+    for i in ("barrier_wall", "stage_main", "heart_sculpture"):
+        assert out[i]["type"] == "block"
