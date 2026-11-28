@@ -111,8 +111,10 @@ def test_cached_build_of_berlin(client, no_network):
     p = ep["photos"][0]
     assert p["url"] == f"/api/days/{day['id']}/files/{p['file']}"
     assert client.get(p["url"]).status_code == 200
-    assert "nature" in client.get(f"/api/days/{day['id']}").json()["built_genres"]
-    assert client.get(f"/api/days/{day['id']}/episode?genre=opera").status_code == 422
+    after = client.get(f"/api/days/{day['id']}").json()
+    assert after["built"] is True and after["has_episode"] is True
+    # the genre is fixed now: another one would need a new (paid) script and awards
+    assert client.patch(f"/api/days/{day['id']}", json={"genre": "sports"}).status_code == 409
 
 
 @needs_berlin_cache
@@ -131,11 +133,38 @@ def test_blocked_build_stops_on_a_cache_miss(client, no_network):
     conn.close()
     jobs.run_job("j1", day["id"], "nature", blocked=True)
     job = client.get(f"/api/days/{day['id']}/build").json()
-    assert job["status"] == "error" and "Stopped before a paid call" in job["error"]
+    assert job["status"] == "error" and "Stopped before an unexpected model call" in job["error"]
     assert {s["key"]: s["status"] for s in job["steps"]}["awards"] == "error"
     assert no_network == []
 
 
+
+
+def add_job(day_id, job_id, status, genre="nature"):
+    import jobs
+
+    conn = store.connect()
+    with conn:
+        conn.execute("INSERT INTO jobs (id, day_id, kind, status, progress, error, created_at, updated_at) VALUES "
+                     "(?, ?, 'build', ?, ?, NULL, ?, 'x')", (job_id, day_id, status, json.dumps(jobs.new_progress(genre, True)), job_id))
+    conn.close()
+
+
+def test_built_day_keeps_its_genre(client):
+    """The host picks the narrator until the first successful build; after it, changing it is refused (regenerating
+    the script and awards in another genre costs money, and isn't offered in this version)."""
+    day = client.post("/api/days", json={"name": "Picnic", "date": "2026-07-18"}).json()
+    url = f"/api/days/{day['id']}"
+    assert client.patch(url, json={"genre": "sports"}).json()["genre"] == "sports"
+    add_job(day["id"], "j3", "error", "sports")   # a failed build doesn't fix the genre
+    assert client.patch(url, json={"genre": "reality"}).json()["genre"] == "reality"
+    add_job(day["id"], "j4", "done", "reality")
+    r = client.patch(url, json={"genre": "nature"})
+    assert r.status_code == 409 and "can't be changed" in r.json()["detail"]
+    got = client.get(url).json()
+    assert got["genre"] == "reality" and got["built"] is True
+    # the name can still change, and sending the same genre along is fine
+    assert client.patch(url, json={"name": "Picnic 2", "genre": "reality"}).json()["name"] == "Picnic 2"
 
 
 def test_interrupted_job(client):

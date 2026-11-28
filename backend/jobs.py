@@ -4,9 +4,13 @@ The job runs services.build.build on the day folder, the same sequence as `cli.p
 script.run (the day's genre, Neon), awards.ceremony and export.export. The estimate is services.build.estimate. Progress
 lives in the jobs row as JSON, so any browser can poll it.
 
+A day has one genre: the build and the episode are always the day's genre.
+
 Money: building is free when every Gemini result is cached in out/. The estimate counts what isn't, from the cache files
 alone (no model call). A build whose estimate is $0.00 runs inside gemini.paid_calls_blocked(), so if the estimate is
-ever wrong the build stops with an error instead of spending money. Only a build the host confirmed runs unblocked.
+ever wrong the build stops with an error instead of spending money. A paid build needs confirm_paid (the app's Build
+button sends it; the UI never shows prices), so no other caller spends by accident. Every build start prints its
+estimate to the server log, the only place the app's costs show.
 """
 import contextlib
 import json
@@ -40,6 +44,16 @@ def estimate(day_id: str, genre: str) -> dict:
     except build.NoPhotos as exc:
         raise HTTPException(422, str(exc))
     return {"genre": genre, **est}
+
+
+def log_estimate(day_id: str, job_id: str, est: dict) -> None:
+    """The estimate in the server log (the terminal running uvicorn), as the CLI prints it."""
+    lines = [f"[build {day_id}] job {job_id}, {est['genre']}: {est['photos']} photos, {est['places']} places, "
+             f"{'about $' + format(est['total'], '.2f') + ' (paid calls allowed)' if est['total'] else '$0.00, all cached (paid calls blocked)'}"]
+    for s in est["steps"]:
+        if not s["cached"]:
+            lines.append(f"  {s['label']:<40} {s['calls']:>3} {'calls' if s['paid'] else 'requests'}  ${s['cost']:.4f}")
+    print("\n".join(lines), flush=True)
 
 
 # ------------------------------------------------------------------ jobs in the database
@@ -131,8 +145,9 @@ def run_job(job_id: str, day_id: str, genre: str, blocked: bool) -> None:
                     s["status"] = "error"
             progress["seconds"] = round(time.time() - t0, 1)
             msg = str(exc) or type(exc).__name__
-            if isinstance(exc, gemini.PaidCallBlocked):
-                msg = f"Stopped before a paid call: {msg}. Nothing was spent; get a new estimate and confirm a paid build."
+            if isinstance(exc, gemini.PaidCallBlocked):   # the estimate said all cached, but a step wanted a model call
+                print(f"[build {day_id}] stopped before a paid call: {msg}. Nothing was spent.", flush=True)
+                msg = f"Stopped before an unexpected model call: {msg}. Try again."
             save(job_id, progress, status="error", error=msg)
 
 
@@ -141,13 +156,13 @@ class BuildIn(BaseModel):
     confirm_paid: bool = False
 
 
-def day_genre(day_id: str, genre: str | None = None) -> str:
+def day_genre(day_id: str) -> str:
+    """The day's genre: the only one the app builds and plays."""
     conn = store.connect()
     try:
-        d = day_row(conn, day_id)
+        g = day_row(conn, day_id)["genre"]
     finally:
         conn.close()
-    g = genre or d["genre"]
     if g not in GENRES:
         raise HTTPException(422, f"Unknown narrator style {g!r}. Pick one of: {', '.join(GENRES)}.")
     return g
@@ -174,6 +189,7 @@ def start_build(day_id: str, body: BuildIn | None = None):
                                                      "Confirm to build.", "estimate": est})
             job_id = secrets.token_hex(6)
             blocked = est["total"] == 0
+            log_estimate(day_id, job_id, est)
             progress = new_progress(genre, blocked)
             with conn:
                 conn.execute("INSERT INTO jobs (id, day_id, kind, status, progress, error, created_at, updated_at) "
@@ -197,11 +213,11 @@ def build_progress(day_id: str):
 
 
 @router.get("/days/{day_id}/episode")
-def episode(day_id: str, genre: str | None = None):
-    """The episode file (services/export.py) with a url on every photo, served from the
-    day folder. The file has no thumbnails (export.add_thumbs only feeds the --app-js file), so the url is the
-    full photo."""
-    g = day_genre(day_id, genre)
+def episode(day_id: str):
+    """The day's episode (out/episode-<the day's genre>.json, services/export.py) with
+    a url on every photo, served from the day folder. Other genres' files in out/ (CLI comparisons) aren't served. The
+    file has no thumbnails (export.add_thumbs only feeds the --app-js file), so the url is the full photo."""
+    g = day_genre(day_id)
     f = store.day_dir(day_id) / "out" / f"episode-{g}.json"
     if not f.is_file():
         raise HTTPException(404, f"No {GENRES[g][0].lower()} episode yet. Build the day first.")
@@ -224,4 +240,6 @@ def day_map(day_id: str):
     f = store.day_dir(day_id) / "out" / "map.json"
     if not f.is_file():
         raise HTTPException(404, "No map yet. Build the day first.")
-    return FileResponse(f, media_type="application/json")
+    # no-cache: the browser asks again each time (cheap with the ETag), so a rebuilt map shows at once; without it the
+    # browser may reuse an old map for a while (heuristic caching from Last-Modified)
+    return FileResponse(f, media_type="application/json", headers={"Cache-Control": "no-cache"})

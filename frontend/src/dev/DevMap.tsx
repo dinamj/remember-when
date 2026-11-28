@@ -43,12 +43,12 @@ export default function DevMap() {
     let alive = true;
     fetch(src)
       .then((r) => { if (!r.ok) throw new Error('Could not load ' + src + ' (' + r.status + ')'); return r.json() as Promise<DayMap>; })
-      .then((map) => { if (alive) setState({ src, model: adaptEpisode({ ep: stubEpisode(map), genre: 'nature', genres: ['nature'], dayName: 'Map check', fileBase: null }, map) }); })
+      .then((map) => { if (alive) setState({ src, model: adaptEpisode({ ep: stubEpisode(map), dayName: 'Map check', fileBase: null }, map) }); })
       .catch((err) => { if (alive) setState({ src, error: err instanceof Error ? err.message : String(err) }); });
     return () => { alive = false; };
   }, [src]);
 
   if (!state || state.src !== src) return <div className="player-msg muted">Loading the map…</div>;
   if (state.error || !state.model) return <div className="player-msg"><div className="error">{state.error}</div></div>;
-  return <PlayerStage M={state.model} onGenre={() => {}} />;
+  return <PlayerStage M={state.model} />;
 }

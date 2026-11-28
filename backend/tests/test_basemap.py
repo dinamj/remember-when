@@ -60,3 +60,25 @@ def test_sea_lies_right_of_the_coastline():
     # an island with no mainland in the box: the box is sea, the island a hole in it
     [rings] = basemap.sea([[(0, 0), (0, 50), (50, 50), (50, 0), (0, 0)]], box, lv)
     assert len(rings) == 2
+
+
+def test_outer_ring_leaves_out_only_what_the_core_map_covers():
+    """The outer ring keeps the file small by leaving out shapes the core map draws, but not those in the core's fading
+    edge or crossing out of it (else they'd fade away there)."""
+    core = (52.48, 13.37, 52.52, 13.44)        # about 4.5 km across
+    outer = (52.45, 13.33, 52.55, 13.48)
+    P = basemap.Proj(core)
+    lat0, lng0 = P.lat0, P.lng0
+
+    def ring(x0, z0, x1, z1):   # map metres -> a closed way's geometry
+        pts = [(x0, z0), (x1, z0), (x1, z1), (x0, z1), (x0, z0)]
+        return [{"lat": lat0 - z / 111320, "lon": lng0 + x / P.kx} for x, z in pts]
+
+    lake = {"type": "way", "tags": {"natural": "water"}, "geometry": ring(-400, -400, 400, 400)}        # in the middle
+    edge = {"type": "way", "tags": {"natural": "water"}, "geometry": ring(-400, -2100, 400, -1700)}    # in the fade band
+    wood = {"type": "way", "tags": {"landuse": "forest"}, "geometry": ring(-500, 400, 500, 3000)}      # crosses out
+    road_in = {"type": "way", "tags": {"highway": "primary"}, "geometry": ring(-300, -300, 300, 300)[:2]}
+    road_out = {"type": "way", "tags": {"highway": "primary"}, "geometry": ring(-3000, -2000, 3000, 2000)[:2]}
+    o = basemap.make_outer(core, outer, {"elements": [lake, edge, wood, road_in, road_out]})
+    assert len(o["areas"]["water"]) == 1 and len(o["areas"]["wood"]) == 1
+    assert len(o["lines"]["primary"]) == 1

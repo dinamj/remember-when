@@ -1,12 +1,12 @@
 // The episode file and the player's data adapter.
 //
 // The episode is what pipeline/export.py writes as <day>/out/episode-<genre>.json.
-// The API serves it as GET /api/days/:dayId/episode?genre=<g>, with photos as URLs instead of
-// embedded data. adaptEpisode()
+// The API serves the day's episode (one genre per day) as GET /api/days/:dayId/episode, with photos
+// as URLs instead of embedded data. adaptEpisode()
 // turns the episode into the player's own data (people, places with scenes and poles, the trips, the day's span).
 //
 // Dev: with ?fixture=1 in the page URL the player reads public/dev-fixtures/episodes.json instead (all genres of the
-// Berlin test day, with data-URL thumbnails). Photos may come either way: a URL
+// Berlin test day, with data-URL thumbnails; &genre= picks one, nature by default). Photos may come either way: a URL
 // (`url`, or `file` as an absolute path or relative to the day's files) or a data URL (`thumb`).
 import { getDay } from '../api.ts';
 import type { SceneLayout, Vec2, Venue } from '../three/sceneKit.ts';
@@ -157,6 +157,10 @@ export interface DayMap {
   places: Record<string, [number, number]>;
   /** flat [x, z, ...] */
   trees: number[];
+  /** the outer ring: a larger, coarser map around the area (water, forests, parks, major roads) covering all the
+   *  camera sees; fade: its edge's fade band (m), core_fade: the area's own edge fades into it over this band (m).
+   *  Missing in older maps, the fixture and plain ground. */
+  outer?: { bb: [number, number, number, number]; fade: number; core_fade: number; areas: Record<string, number[][][]>; lines: Record<string, number[][]> };
 }
 
 /** The day's map; null when the day has none (built before the map step, or OpenStreetMap was down): the player then
@@ -180,49 +184,34 @@ export function blankMap(ep: EpisodeFile): DayMap {
 }
 
 /* ================================================================ loading */
-/** The narrator styles: [title, short title, blurb]. */
-export const GENRE_INFO: Record<string, [string, string, string]> = {
-  nature: ['Nature documentary', 'Nature', 'A hushed wildlife film. Your group is the species.'],
-  'true-crime': ['True crime', 'True crime', 'Timestamps are evidence, photos are exhibits.'],
-  reality: ['Reality TV', 'Reality TV', 'Confessionals, alliances and tiny dramas.'],
-  sports: ['Sports commentary', 'Sports', 'Play-by-play of every snack and selfie.'],
-  'fairy-tale': ['Fairy tale', 'Fairy tale', 'Once upon a time, in a land called Berlin.'],
-};
-
 export interface LoadedEpisode {
   ep: EpisodeFile;
-  genre: string;
-  /** the genres that can be played (built) for this day, in order */
-  genres: string[];
   /** the day's name from the API (the episode's title otherwise) */
   dayName: string | null;
   /** prefix for photo files given relative to the day folder */
   fileBase: string | null;
 }
 
-/** The episode of a day and genre (null: the day's own pick, else the first built one). */
-export async function loadEpisode(dayId: string, genre: string | null, fixture: boolean): Promise<LoadedEpisode> {
+/** The day's episode, in the day's genre. fixtureGenre: with the dev fixture only, which of its genres to play (the
+ *  first when null or unknown); the app itself never picks a genre here. */
+export async function loadEpisode(dayId: string, fixture: boolean, fixtureGenre: string | null = null): Promise<LoadedEpisode> {
   if (fixture) {
     const r = await fetch('/dev-fixtures/episodes.json');
     if (!r.ok) throw new Error('No dev fixture (' + r.status + '). Generate frontend/public/dev-fixtures/episodes.json first.');
     const { episodes, thumbs } = (await r.json()) as { episodes: Record<string, EpisodeFile>; thumbs?: Record<string, string> };
-    const genres = Object.keys(episodes);
-    const g = genre && episodes[genre] ? genre : genres[0];
-    const ep = episodes[g];
+    const ep = episodes[fixtureGenre && episodes[fixtureGenre] ? fixtureGenre : Object.keys(episodes)[0]];
     ep.photos.forEach((p) => { p.thumb = p.thumb || (thumbs || {})[p.id]; });
-    return { ep, genre: g, genres, dayName: null, fileBase: null };
+    return { ep, dayName: null, fileBase: null };
   }
   const day = await getDay(dayId);
-  const built = day.built_genres as string[] | undefined;
-  const g = (genre && (!built || built.includes(genre)) ? genre : null) ?? (built && !built.includes(day.genre) ? built[0] : day.genre);
-  const res = await fetch('/api/days/' + encodeURIComponent(dayId) + '/episode?genre=' + encodeURIComponent(g));
+  const res = await fetch('/api/days/' + encodeURIComponent(dayId) + '/episode');
   if (!res.ok) {
     let msg = 'Could not load the episode (' + res.status + ')';
     try { const b = await res.json(); if (typeof b?.detail === 'string') msg = b.detail; } catch { /* not JSON */ }
     throw new Error(msg);
   }
   const ep = (await res.json()) as EpisodeFile;
-  return { ep, genre: g, genres: built && built.length ? built : [g], dayName: day.name, fileBase: '/api/days/' + encodeURIComponent(dayId) + '/files/' };
+  return { ep, dayName: day.name, fileBase: '/api/days/' + encodeURIComponent(dayId) + '/files/' };
 }
 
 /* ================================================================ the adapter */
@@ -341,8 +330,6 @@ export interface CerRank {
 
 export interface EpisodeModel {
   ep: EpisodeFile;
-  genre: string;
-  genres: string[];
   dayName: string;
   /** the city most places are in (the last part of their OSM area, "Neukölln, Berlin"), null when unknown */
   city: string | null;
@@ -490,7 +477,7 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   const cities = ep.places.map((pl) => (pl.area || '').split(',').pop()!.trim()).filter(Boolean);
   const city = cities.sort((a, b) => cities.filter((c) => c === b).length - cities.filter((c) => c === a).length)[0] ?? null;
 
-  return { ep, genre: loaded.genre, genres: loaded.genres, dayName: loaded.dayName || ep.day.title, city, map, people, P, DAY, places, routes, legT, legLines, travels, allPhotos,
+  return { ep, dayName: loaded.dayName || ep.day.title, city, map, people, P, DAY, places, routes, legT, legLines, travels, allPhotos,
     wayPhotos, photoCount: ep.photos.length, ceremony, ranking, seconds: ep.day.narration_seconds ?? 0 };
 }
 

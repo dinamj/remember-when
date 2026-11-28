@@ -14,7 +14,7 @@ export default function ShareOverlay({ M, share, ctl }: { M: EpisodeModel; share
   useEffect(() => { first.current?.focus() }, [])
 
   const copy = async () => {
-    const url = shareOrigin() + '/d/' + encodeURIComponent(dayId) + '/play?genre=' + encodeURIComponent(M.genre)
+    const url = shareOrigin() + '/d/' + encodeURIComponent(dayId) + '/play'
     ctl?.toast(await copyText(url) ? 'Episode link copied' : url)
   }
 

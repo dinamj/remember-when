@@ -9,14 +9,21 @@ Area: the bounding box of the places, the routes between them and the photos tak
 MIN_MARGIN_M), no flatter than MIN_ASPECT, at most MAX_SIDE_M a side. Larger areas get less detail (LEVELS), so the
 file stays a few MB.
 
+Outer ring (map.json `outer`): a larger, coarse map around the area (water, forests, parks, major roads), out to what
+the player's camera sees (seen_ground: the screen's corners on the ground, for the opening view and the trip camera)
+plus OUTER_MARGIN (fully drawn) and OUTER_PAD (the fade band). The player fades the area's edge into it and its own
+edge into the background, so no map border shows. The area itself, its level and its detail don't change with it.
+One more Overpass query (outer_query).
+
 Data: the Overpass API (overpass-api.de), free with fair use: one POST query for the base map (by bounding box) and
 one per place for its detail (around its centre), one at a time, each with one retry. Cached in <day>/out/:
 - out/map/<query key>.json.gz: the raw answer, keyed by the query text (so by the area, or by the place's centre).
   Answers the current map doesn't use are deleted after a complete build.
-- out/map.json: the result, with meta.key = the area, the places (ids and centres) and VERSION. A build whose
+- out/map.json: the result, with meta.key = the area, the outer ring's area, the places (ids and centres) and VERSION. A build whose
   map.json has the current key makes no request and writes nothing; a changed VERSION rebuilds from the raw answers.
 If the base query fails, the build goes on without a map (the player then shows plain ground). If a place's detail
-fails, the map is written without it (meta.partial lists those places) and the next build asks again for just those.
+fails, the map is written without it (meta.partial lists those places) and the next build asks again for just those;
+the same for the outer ring (meta.outer false).
 
     .venv/bin/python backend/cli.py map testdata/berlin-day
 """
@@ -34,7 +41,7 @@ import urllib.request
 from .keys import key_of
 from .route import dp_keep
 
-VERSION = 4           # bump when the processing changes: map.json is rebuilt from the cached raw answers
+VERSION = 6           # bump when the processing changes: map.json is rebuilt from the cached raw answers
 ENDPOINT = "https://overpass-api.de/api/interpreter"
 UA = {"User-Agent": "photo-day-pipeline/0.1 (hackathon prototype)"}
 TIMEOUT_S = 180       # the query's own timeout on the server; the client gives up 60 s after it
@@ -56,6 +63,31 @@ TREES_R = 2500        # forest trees around each place ...
 TREE_STEP_M = 70      # ... on a jittered grid: every point in a forest, PARK_TREES of those in a park
 PARK_TREES = 0.3
 MAX_TREES = 4000
+
+# The outer ring: a larger, coarser area around the map, so the player's camera never sees past the map's edge. Its size
+# comes from what the camera sees (footprint): the camera itself is the player's and doesn't change. Keep these in step
+# with frontend/src/player/engine/mapScene.ts (HOME_*), PlayerEngine.ts (homeOf, FOLLOW_*, the orbit while playing)
+# and rules.ts (followFarOverM). Camera vectors: (x east, y up, z south), in metres.
+CAM_FOV_DEG = 38                       # vertical
+CAM_U = 50                             # metres per map unit of the player
+HOME_PER_SPAN, HOME_MIN_M = 1.13, 80 * CAM_U   # opening view distance: span of the places (z counts 1.6 times) x this
+HOME_DIR = (0, 300, 190)               # landscape screens: from the south
+HOME_TALL = (250, 600, 0)              # portrait screens: from the east and higher, per hypot(300, 190) of the distance
+HOME_SOUTH_M = 4 * CAM_U               # the opening view looks at the places' middle, this far south of it
+FOLLOW_NEAR, FOLLOW_FAR = (0, 14 * CAM_U, 16 * CAM_U), (0, 48 * CAM_U, 54 * CAM_U)   # the trip camera behind the group
+FOLLOW_FAR_OVER_M = 4000               # routes longer than this are followed from FOLLOW_FAR
+SCREENS = (3.0, 0.6)                   # the stage's width / height: a 21:9 window (2100x900: 2.95), a phone (0.61)
+ORBIT_RAD = 0.15                       # while playing, the opening view turns slowly (about 3.5 s at 60 fps)
+FOG_FAR_M = 1300 * CAM_U               # rays that don't reach the ground end here (all fog)
+OUTER_MARGIN = 0.2                     # fully drawn ground around what the camera sees, of its longer side (at
+OUTER_MIN_MARGIN_M = 1500              # least this), so the fade starts well past the screen's edges
+OUTER_PAD = 0.08                       # around that, of its longer side (at least this): the player fades the outer
+OUTER_MIN_PAD_M = 1000                 # edge into the background over this band
+OUTER_MAX_SIDE_M = 160_000
+OUTER_TOL, OUTER_MIN_AREA = 25, 100_000   # coarse: simplify tolerance (m), smallest area kept (m²)
+OUTER_ROADS = "motorway|trunk|primary"
+OUTER_AREAS = ("water", "wood", "park")
+CORE_FADE_M = 800                      # the player fades the core map's edge into the outer ring over this band
 
 ROADS_ALL = "motorway|trunk|primary|secondary|tertiary"
 # by the area's longer side: roads drawn, simplify tolerance (m), smallest area kept (m²), built-up land and grass
@@ -106,6 +138,87 @@ def area(points):
     return (math.floor(s * 1e4) / 1e4, math.floor(west * 1e4) / 1e4, math.ceil(n * 1e4) / 1e4, math.ceil(east * 1e4) / 1e4)
 
 
+def footprint(target, off, aspect, fov_deg=CAM_FOV_DEG):
+    """Where the four corners of the screen meet the ground, [(x, z)] in metres, for a camera at target + off looking
+    at target (on the ground). A corner ray that doesn't go down far enough ends at FOG_FAR_M."""
+    tx, tz = target
+    fx, fy, fz = (-c for c in off)
+    n = math.sqrt(fx * fx + fy * fy + fz * fz)
+    f = (fx / n, fy / n, fz / n)
+    r = (-f[2], 0.0, f[0])                       # forward x up (0, 1, 0)
+    rn = math.hypot(r[0], r[2])
+    r = (r[0] / rn, 0.0, r[2] / rn)
+    u = (r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0])
+    ty = math.tan(math.radians(fov_deg) / 2)
+    out = []
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            d = [f[i] + r[i] * sx * ty * aspect + u[i] * sy * ty for i in range(3)]
+            length = math.sqrt(sum(c * c for c in d))
+            t = FOG_FAR_M / length if d[1] >= 0 else min(off[1] / -d[1], FOG_FAR_M / length)
+            out.append((tx + off[0] + t * d[0], tz + off[2] + t * d[2]))
+    return out
+
+
+def _rot_y(v, a):
+    """v turned about the up axis by a radians, as three.js applyAxisAngle((0, 1, 0), a) does."""
+    x, y, z = v
+    return (x * math.cos(a) + z * math.sin(a), y, -x * math.sin(a) + z * math.cos(a))
+
+
+def seen_ground(places_xz, legs):
+    """[(x, z)] of the ground the player's camera sees: the opening view (wide and portrait screens, turned as far as
+    the slow orbit gets) and the trip camera all along the routes. places_xz: [(x, z)] metres; legs: [(m, [(x, z)])]."""
+    xs, zs = [p[0] for p in places_xz], [p[1] for p in places_xz]
+    span = max(max(xs) - min(xs), (max(zs) - min(zs)) * 1.6)
+    dist = max(HOME_MIN_M, span * HOME_PER_SPAN)
+    target = ((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2 + HOME_SOUTH_M)
+    k = dist / math.hypot(HOME_DIR[1], HOME_DIR[2])
+    wide = tuple(c * k for c in HOME_DIR)
+    tall = tuple(c * k for c in HOME_TALL)
+    pts = []
+    for a in (0, ORBIT_RAD / 2, ORBIT_RAD):
+        pts += footprint(target, _rot_y(wide, a), SCREENS[0])
+        pts += footprint(target, _rot_y(tall, a), SCREENS[1])
+    for m, line in legs:
+        off = FOLLOW_FAR if m > FOLLOW_FAR_OVER_M else FOLLOW_NEAR
+        for p in line:
+            for aspect in SCREENS:
+                pts += footprint(p, off, aspect)
+    return pts
+
+
+def outer_area(bbox, places, gaps=()):
+    """(south, west, north, east) of the outer ring: the core area (bbox) and what the camera sees (seen_ground) plus
+    OUTER_MARGIN, plus OUTER_PAD (the fade band), at most OUTER_MAX_SIDE_M a side, rounded outward to 3 decimals
+    (about 100 m)."""
+    P = Proj(bbox)
+    s, w, n, e = bbox
+    (x0, z1), (x1, z0) = P(s, w), P(n, e)
+    cps = [P(*pl["centre"]) for pl in places if pl.get("centre")]
+    legs = [(g.get("m", 0), [P(*p) for p in g.get("pts", [])]) for g in gaps]
+    seen = seen_ground(cps, legs) + [(x0, z0), (x1, z1)]
+    ox0, ox1 = min(p[0] for p in seen), max(p[0] for p in seen)
+    oz0, oz1 = min(p[1] for p in seen), max(p[1] for p in seen)
+    margin = max(OUTER_MIN_MARGIN_M, OUTER_MARGIN * max(ox1 - ox0, oz1 - oz0))
+    ox0, ox1, oz0, oz1 = ox0 - margin, ox1 + margin, oz0 - margin, oz1 + margin
+    pad = max(OUTER_MIN_PAD_M, OUTER_PAD * max(ox1 - ox0, oz1 - oz0))
+    ox0, ox1 = max(ox0 - pad, -OUTER_MAX_SIDE_M / 2), min(ox1 + pad, OUTER_MAX_SIDE_M / 2)
+    oz0, oz1 = max(oz0 - pad, -OUTER_MAX_SIDE_M / 2), min(oz1 + pad, OUTER_MAX_SIDE_M / 2)
+    lat = lambda z: P.lat0 - z / M_PER_DEG
+    lng = lambda x: P.lng0 + x / P.kx
+    return (math.floor(lat(oz1) * 1e3) / 1e3, math.floor(lng(ox0) * 1e3) / 1e3,
+            math.ceil(lat(oz0) * 1e3) / 1e3, math.ceil(lng(ox1) * 1e3) / 1e3)
+
+
+def outer_pad_m(outer):
+    """The outer ring's fade band (metres): the pad outer_area added (not the margin inside it), from the outer area's
+    own size."""
+    s, w, n, e = outer
+    side = max((e - w) * M_PER_DEG * math.cos(math.radians((s + n) / 2)), (n - s) * M_PER_DEG)
+    return round(max(OUTER_MIN_PAD_M, side * OUTER_PAD / (1 + 2 * OUTER_PAD)))
+
+
 class Proj:
     """lat/lng to the player's map metres: origin = the area's centre, x east, z south (episode.ts, toMapOf)."""
 
@@ -136,9 +249,9 @@ def anchors(places):
     return out
 
 
-def map_key(bbox, places):
-    """What map.json is made from: the area, the places (ids and centres) and VERSION."""
-    return key_of({"v": VERSION, "bbox": bbox, "places": [[pl["id"], round(pl["centre"][0], 5), round(pl["centre"][1], 5)]
+def map_key(bbox, places, outer=None):
+    """What map.json is made from: the area, the outer ring's area, the places (ids and centres) and VERSION."""
+    return key_of({"v": VERSION, "bbox": bbox, "outer": outer, "places": [[pl["id"], round(pl["centre"][0], 5), round(pl["centre"][1], 5)]
                                                           for pl in places if pl.get("centre")]})
 
 
@@ -165,6 +278,18 @@ def base_query(bbox, level):
               'way["railway"~"^(light_rail|subway)$"]["tunnel"!="yes"];',
               'way["natural"="coastline"];',
               'node["railway"~"^(station|halt)$"]["name"];']
+    body = "\n".join(parts)
+    return f"[out:json][timeout:{TIMEOUT_S}][maxsize:536870912][bbox:{s},{w},{n},{e}];\n(\n{body}\n);\nout geom qt;"
+
+
+def outer_query(outer):
+    """The outer ring: water, forests, parks, the coastline and major roads only."""
+    s, w, n, e = outer
+    parts = []
+    for cls, pairs in AREAS:
+        if cls in OUTER_AREAS:
+            parts += _tag_filters([(k, "park" if cls == "park" else v) for k, v in pairs])   # no gardens: many, tiny
+    parts += [f'way["highway"~"^({OUTER_ROADS})$"];', 'way["natural"="coastline"];']
     body = "\n".join(parts)
     return f"[out:json][timeout:{TIMEOUT_S}][maxsize:536870912][bbox:{s},{w},{n},{e}];\n(\n{body}\n);\nout geom qt;"
 
@@ -528,6 +653,59 @@ def make_map(bbox, places, base, detail, path=()):
     }
 
 
+def make_outer(bbox, outer, data):
+    """map.json's outer ring from its Overpass answer: water (with the sea), forests, parks and major roads in the outer
+    area, coarse (OUTER_TOL, OUTER_MIN_AREA). Shapes wholly inside the core area, away from its fading edge
+    (CORE_FADE_M), are left out: the core map draws those. Same metres as the core map (its origin)."""
+    P = Proj(bbox)
+    s, w, n, e = bbox
+    (cx0, cz1), (cx1, cz0) = P(s, w), P(n, e)
+    s, w, n, e = outer
+    (ox0, oz1), (ox1, oz0) = P(s, w), P(n, e)
+    box = (ox0, oz0, ox1, oz1)
+    inner = (cx0 + CORE_FADE_M, cz0 + CORE_FADE_M, cx1 - CORE_FADE_M, cz1 - CORE_FADE_M)
+    lv = {"tol": OUTER_TOL, "min_area": OUTER_MIN_AREA}
+    proj = lambda pts: [P(lat, lng) for lat, lng in pts]
+
+    def hidden(pts):
+        return all(inner[0] < x < inner[2] and inner[1] < z < inner[3] for x, z in pts)
+
+    areas = {cls: [] for cls in OUTER_AREAS}
+    lines = {k: [] for k in OUTER_ROADS.split("|")}
+    coast = []
+    for el in data.get("elements", []):
+        tags = el.get("tags", {})
+        if tags.get("natural") == "coastline":
+            coast.append(proj(_ll(el.get("geometry", []))))
+            continue
+        cls = area_class(tags)
+        if el["type"] == "relation":
+            if cls not in areas:
+                continue
+            rings = join_rings([_ll(m.get("geometry", [])) for m in el.get("members", []) if m.get("type") == "way"])
+        else:
+            geom = _ll(el.get("geometry", []))
+            if cls in areas and len(geom) > 3 and geom[0] == geom[-1]:
+                rings = [geom]
+            else:
+                lc = line_class(tags)
+                if lc in lines:
+                    lines[lc] += [f for f in (flat(p, OUTER_TOL) for p in clip_line(proj(geom), box) if not hidden(p)) if len(f) >= 4]
+                continue
+        poly = []
+        for r in rings:
+            c = clip_ring(proj(r), box)
+            if len(c) >= 4 and ring_area(c) >= OUTER_MIN_AREA and not hidden(c):
+                f = flat(c, OUTER_TOL)
+                if len(f) >= 8:
+                    poly.append(f)
+        if poly:
+            areas[cls].append(poly)
+    areas["water"] += sea(coast, box, lv)
+    return {"bb": [round(ox0), round(oz0), round(ox1), round(oz1)], "fade": outer_pad_m(outer), "core_fade": CORE_FADE_M,
+            "areas": areas, "lines": lines}
+
+
 def sea(coast, box, lv):
     """The sea, from the coastline ways (OSM has no sea polygons; land is left of a coastline's direction, the water
     right). Each chain is cut to the box; following it from where it enters to where it leaves, then along the box's
@@ -621,11 +799,12 @@ def current(out, places, photos=(), gaps=()):
     if not anchors(places):   # no place, nothing to show on a map
         return None, True
     pts = area_points(places, photos, gaps)
-    key = map_key(area(pts), places)
+    bbox = area(pts)
+    key = map_key(bbox, places, outer_area(bbox, places, gaps))
     f = pathlib.Path(out) / "map.json"
     try:
         meta = json.loads(f.read_text())["meta"]
-        return key, meta["key"] == key and not meta.get("partial")
+        return key, meta["key"] == key and not meta.get("partial") and meta.get("outer", True)
     except (OSError, ValueError, KeyError):
         return key, False
 
@@ -640,12 +819,13 @@ def build_map(places, out, photos=(), gaps=()):
         return None
     pts = area_points(places, photos, gaps)
     bbox = area(pts)
-    key = map_key(bbox, places)
+    outer = outer_area(bbox, places, gaps)
+    key = map_key(bbox, places, outer)
     f = out / "map.json"
     if f.exists():
         try:
             meta = json.loads(f.read_text())["meta"]
-            if meta["key"] == key and not meta.get("partial"):
+            if meta["key"] == key and not meta.get("partial") and meta.get("outer", True):
                 return {**meta, "requests": 0, "cached": True, "bytes": f.stat().st_size}
         except (ValueError, KeyError):
             pass
@@ -670,12 +850,24 @@ def build_map(places, out, photos=(), gaps=()):
                 seen.add(el["id"])
                 elements.append(el)
     m = make_map(bbox, places, base, {"elements": elements}, pts)
+    outer_q = outer_query(outer)   # the outer ring: without it the map just ends at the core area (asked again next build)
+    try:
+        od, n = overpass(outer_q, cache)
+        requests += n
+        used.add(outer_q)
+        m["outer"] = make_outer(bbox, outer, od)
+    except Exception as e:
+        print(f"  no outer ring: {str(e)[:160]}")
+        requests += getattr(e, "requests", 0)
     s, w, n, e = bbox
     side_km = round(max((e - w) * M_PER_DEG * math.cos(math.radians((s + n) / 2)), (n - s) * M_PER_DEG) / 1000, 1)
+    os_, ow, on, oe = outer
+    outer_km = round(max((oe - ow) * M_PER_DEG * math.cos(math.radians((os_ + on) / 2)), (on - os_) * M_PER_DEG) / 1000, 1)
     m["meta"] = {"version": VERSION, "key": key, "bbox": list(bbox), "level": level, "side_km": side_km,
+                 "outer_bbox": list(outer), "outer_km": outer_km, "outer": "outer" in m,
                  "osm_base": (base.get("osm3s") or {}).get("timestamp_osm_base"), "partial": missing}
     f.write_text(json.dumps(m, separators=(",", ":"), ensure_ascii=False))
-    if not missing:   # raw answers for an area or places the day no longer has
+    if not missing and "outer" in m:   # raw answers for an area or places the day no longer has
         keep = {f"{key_of(q)}.json.gz" for q in used}
         for g in cache.glob("*.json.gz"):
             if g.name not in keep:
@@ -686,8 +878,10 @@ def build_map(places, out, photos=(), gaps=()):
 def summary(info):
     """One line for the build screen and the CLI."""
     size = f"{info['bytes'] / 1e6:.1f} MB"
-    return (f"{info['side_km']} km across · {size}" + (" · cached" if info["cached"] else f" · {info['requests']} map requests")
-            + (f" · no detail around {len(info['partial'])} places yet" if info.get("partial") else ""))
+    return (f"{info['side_km']} km across ({info.get('outer_km', '?')} km with the outer ring) · {size}"
+            + (" · cached" if info["cached"] else f" · {info['requests']} map requests")
+            + (f" · no detail around {len(info['partial'])} places yet" if info.get("partial") else "")
+            + ("" if info.get("outer", True) else " · no outer ring yet"))
 
 
 def run(day):

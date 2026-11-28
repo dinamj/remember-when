@@ -20,7 +20,7 @@ function initialUi(M: EpisodeModel): PlayerUi {
 /** The player of one episode: the 3D stage with its HUD, the photo panel and the timeline, and at the end the award
  *  ceremony's card and the share overlay. It creates the engine and the controller on mount and disposes both on
  *  unmount (StrictMode mounts twice; nothing leaks). */
-export default function PlayerStage({ M, onGenre }: { M: EpisodeModel; onGenre: (g: string) => void }) {
+export default function PlayerStage({ M }: { M: EpisodeModel }) {
   const stageRef = useRef<HTMLDivElement>(null)
   const [ctl, setCtl] = useState<PlayerController | null>(null)
   const [fallback] = useState(() => initialUi(M))
@@ -61,7 +61,7 @@ export default function PlayerStage({ M, onGenre }: { M: EpisodeModel; onGenre: 
         <Subtitle {...ui.subtitle} />
       </div>
       {ui.photo && <PhotoPanel M={M} photo={ui.photo} ctl={ctl} />}
-      <Timeline M={M} t={ui.t} playing={ui.playing} voice={ui.voice} ctl={ctl} onGenre={(g) => { ctl?.pause(); onGenre(g) }} />
+      <Timeline M={M} t={ui.t} playing={ui.playing} voice={ui.voice} ctl={ctl} />
       {ui.share && <ShareOverlay M={M} share={ui.share} ctl={ctl} />}
       {ui.toast && <Toast key={ui.toast.seq} text={ui.toast.text} />}
     </section>

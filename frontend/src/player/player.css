@@ -67,7 +67,6 @@
 .ctl { width: 42px; height: 42px; border-radius: 50%; border: 0; background: var(--surface-2); display: flex; align-items: center; justify-content: center; }
 .ctl:hover { background: #ece7de; }
 .ctl[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-deep); }
-.genrepick { height: 36px; max-width: 128px; border-radius: 999px; border: 0; background: var(--surface-2); padding: 0 10px; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); }
 .track { position: relative; user-select: none; touch-action: none; }
 .ticks { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: var(--muted); margin: 0 0 6px; }
 .chapters { position: relative; height: 44px; border-radius: 12px; overflow: hidden; cursor: pointer; }

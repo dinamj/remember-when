@@ -4,7 +4,7 @@ const BASE = '/api'
 
 export class ApiError extends Error {
   status: number
-  /** FastAPI's `detail` when it is an object (e.g. the estimate on a refused build) */
+  /** FastAPI's `detail` when it is an object (e.g. the running job when a build is already going) */
   detail: unknown
   constructor(status: number, message: string, detail?: unknown) {
     super(message)
@@ -78,11 +78,14 @@ export type Day = {
   name: string
   /** YYYY-MM-DD */
   date: string
+  /** the narrator: the host picks it until the first successful build, then it is fixed */
   genre: GenreId
   host_person: string | null
   people: Person[]
-  /** genres with a built episode (out/episode-<genre>.json), so the room can offer "Watch" */
-  built_genres: GenreId[]
+  /** a build finished: the genre can't change any more (the API answers 409) */
+  built: boolean
+  /** the day's episode (out/episode-<genre>.json) is there, so the room can offer "Watch" */
+  has_episode: boolean
   /** only from the Berlin import, when the cached results are missing */
   warning?: string
 }
@@ -118,22 +121,8 @@ export type NewPerson = {
 
 export type BuildStepKey = 'places' | 'names' | 'route' | 'map' | 'sortout' | 'faces' | 'describe' | 'venue' | 'script' | 'awards' | 'export'
 
-/** One step of the estimate: paid steps (describe, venue, script, awards) cost `cost` USD for `calls` uncached calls. */
-export type EstimateStep = { key: BuildStepKey; label: string; paid: boolean; cached: boolean; calls: number; cost: number }
-
-export type Estimate = {
-  genre: GenreId
-  photos: number
-  places: number
-  steps: EstimateStep[]
-  /** USD; 0 = everything is cached, the build is free */
-  total: number
-  paid: boolean
-  warnings: string[]
-}
-
 export type BuildStepStatus = 'pending' | 'running' | 'done' | 'error' | 'skipped'
-export type BuildStep = { key: BuildStepKey; label: string; status: BuildStepStatus; detail: string; cost: number }
+export type BuildStep = { key: BuildStepKey; label: string; status: BuildStepStatus; detail: string }
 
 export type BuildJob = {
   id: string
@@ -141,11 +130,7 @@ export type BuildJob = {
   status: 'queued' | 'running' | 'done' | 'error'
   error: string | null
   genre: GenreId
-  /** a confirmed paid build (runs with Gemini calls allowed) */
-  paid: boolean
   steps: BuildStep[]
-  /** USD spent so far */
-  cost_so_far: number
   /** how long the build took, once finished */
   seconds: number | null
   created_at: string
@@ -220,13 +205,11 @@ export function importBerlin(): Promise<Day> {
   return request<Day>('/days/import/berlin', { method: 'POST' })
 }
 
-export function getEstimate(dayId: string): Promise<Estimate> {
-  return request<Estimate>(`${day(dayId)}/build/estimate`, { method: 'POST' })
-}
-
-/** Start the build. A paid build (estimate > $0) needs confirmPaid, or the API answers 409 with the estimate in `detail`. */
-export function startBuild(dayId: string, confirmPaid = false): Promise<BuildJob> {
-  return sendJSON<BuildJob>('POST', `${day(dayId)}/build`, { confirm_paid: confirmPaid })
+/** Start the build of the day's genre. The host's Build button is the confirmation the API asks for before Gemini
+ *  calls (confirm_paid); the UI never shows costs, the server log does. 409 when a build
+ *  is already running (the job in `detail`). */
+export function startBuild(dayId: string): Promise<BuildJob> {
+  return sendJSON<BuildJob>('POST', `${day(dayId)}/build`, { confirm_paid: true })
 }
 
 /** The day's latest build, or null when it was never built. */
@@ -234,7 +217,7 @@ export function getBuild(dayId: string): Promise<BuildJob | null> {
   return getJSON<BuildJob | null>(`${day(dayId)}/build`)
 }
 
-export function getEpisode(dayId: string, genre?: GenreId): Promise<Episode> {
-  const q = genre ? `?genre=${encodeURIComponent(genre)}` : ''
-  return getJSON<Episode>(`${day(dayId)}/episode${q}`)
+/** The day's episode, in the day's genre. */
+export function getEpisode(dayId: string): Promise<Episode> {
+  return getJSON<Episode>(`${day(dayId)}/episode`)
 }

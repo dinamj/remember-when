@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ApiError, getBuild, getEstimate, startBuild, type BuildJob, type BuildStep, type BuildStepKey, type Estimate, type EstimateStep } from '../api.ts'
+import { ApiError, getBuild, getGenres, startBuild, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
 import { plural } from '../format.ts'
 import { getMe, isHost } from '../me.ts'
 import { useDay } from '../useDay.ts'
@@ -25,25 +25,26 @@ const NARRATOR: Record<BuildStepKey, (photos: number) => string> = {
 const DONE_LINE = 'Script finished. I am very proud of it.'
 const ERROR_LINE = 'I have lost my place. This is not part of the show.'
 
-const money = (usd: number) => `$${usd.toFixed(2)}`
-
-/** 3 Build: the cost estimate, then the build's live progress per step. */
+/** 3 Build: start the build of the day's genre, then its live progress per step.
+ *  No prices here, nor anywhere in the UI: the server log prints each build's estimate. */
 export default function Build() {
   const dayId = useParams().dayId ?? ''
   const navigate = useNavigate()
   const { day, error: dayError, notFound } = useDay(dayId)
   /** undefined while loading; null when the day was never built */
   const [job, setJob] = useState<BuildJob | null | undefined>(undefined)
-  /** a finished build the host chose to build over: show the estimate instead of it */
+  /** a finished build the host chose to build over: show the start card instead of it */
   const [dismissed, setDismissed] = useState<string | null>(null)
-  const [estimate, setEstimate] = useState<Estimate | null>(null)
-  const [estimating, setEstimating] = useState(false)
-  const [confirming, setConfirming] = useState(false)
+  const [genres, setGenres] = useState<Genre[]>([])
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const shown = job && job.id !== dismissed ? job : null
   const active = !!shown && (shown.status === 'queued' || shown.status === 'running')
+
+  useEffect(() => {
+    getGenres().then(setGenres).catch(() => {})
+  }, [])
 
   const poll = useCallback(async () => {
     try {
@@ -64,48 +65,28 @@ export default function Build() {
     return () => window.clearInterval(id)
   }, [poll, keepPolling])
 
-  const loadEstimate = useCallback(async () => {
-    setEstimating(true)
-    setError(null)
-    try {
-      setEstimate(await getEstimate(dayId))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setEstimating(false)
-    }
-  }, [dayId])
-
-  const needEstimate = job !== undefined && !shown
-  useEffect(() => {
-    if (needEstimate && !estimate && !estimating && !error) void loadEstimate()
-  }, [needEstimate, estimate, estimating, error, loadEstimate])
-
   if (notFound) return <DayMissing />
   if (!day || job === undefined) return <div className="wrap muted">{dayError ?? 'Loading…'}</div>
 
   const meId = getMe(dayId)
   const amHost = day.host_person ? day.host_person === meId : isHost(dayId)
   const photoCount = day.people.reduce((n, p) => n + p.photo_count, 0)
+  const genre = genres.find((g) => g.id === day.genre)
 
-  async function build(confirmPaid: boolean) {
+  async function build() {
     setStarting(true)
     setError(null)
     try {
-      const j = await startBuild(dayId, confirmPaid)
-      setConfirming(false)
-      setEstimate(null)
+      const j = await startBuild(dayId)
       setDismissed(null)
       setJob(j)
     } catch (err) {
-      // 409: the cost changed (confirm again) or someone else started a build
-      const detail = err instanceof ApiError ? (err.detail as { estimate?: Estimate; job?: BuildJob } | undefined) : undefined
-      if (detail?.estimate) setEstimate(detail.estimate)
+      // 409: someone else started a build: follow that one
+      const detail = err instanceof ApiError ? (err.detail as { job?: BuildJob } | undefined) : undefined
       if (detail?.job) {
         setDismissed(null)
         setJob(detail.job)
       }
-      setConfirming(false)
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setStarting(false)
@@ -114,89 +95,45 @@ export default function Build() {
 
   function buildAgain() {
     if (shown) setDismissed(shown.id)
-    setEstimate(null)
     setError(null)
   }
 
-  // ---------------------------------------------------------------- the estimate (nothing built yet, or building again)
+  // ---------------------------------------------------------------- before the build (nothing built yet, or building again)
   if (!shown) {
-    const line = estimate
-      ? estimate.paid
-        ? `Some of this is new to me. Reading it costs about ${money(estimate.total)}.`
-        : 'I have seen all of this before. Building it again costs nothing.'
-      : NARRATOR.places(photoCount)
     return (
       <section className="build">
         <div className="card">
           <div className="eyebrow">{amHost ? 'Ready to build' : 'Waiting for the host'}</div>
           <h1 style={{ fontSize: 32 }}>{day.name}</h1>
-          {!estimate && !error && <div className="muted">{estimating ? 'Counting what is cached…' : 'Loading…'}</div>}
-          {estimate && (
-            <>
-              <ol className="steps">
-                {estimate.steps.map((s) => (
-                  <li key={s.key} className={s.paid && !s.cached ? 'paid' : undefined}>
-                    <span className="ic" />
-                    <span>{s.label}</span>
-                    <span className="res">{estimateText(s)}</span>
-                  </li>
-                ))}
-              </ol>
-              <div className="build-total">
-                <span>Total</span>
-                <b>{estimate.paid ? `about ${money(estimate.total)}` : `${money(0)}, all cached`}</b>
-              </div>
-              {estimate.warnings.map((w) => (
-                <div className="warnbox" key={w}>
-                  {w}
-                </div>
-              ))}
-            </>
-          )}
+          <div className="muted">
+            {plural(photoCount, 'photo')}
+            {genre && (
+              <>
+                {' · Narrator: '}
+                <b style={{ color: 'var(--ink)' }}>{genre.title}</b>
+              </>
+            )}
+          </div>
           {error && (
             <div className="error" role="alert">
               {error}
             </div>
           )}
-          {amHost ? (
-            estimate && (
-              <div className="build-actions">
-                {confirming ? (
-                  <div className="confirm" role="alertdialog" aria-label="Confirm a paid build">
-                    <span style={{ flex: 1 }}>This calls Gemini and costs about {money(estimate.total)}. Build?</span>
-                    <button className="btn" type="button" onClick={() => setConfirming(false)} disabled={starting}>
-                      Cancel
-                    </button>
-                    <button className="btn primary" type="button" onClick={() => void build(true)} disabled={starting}>
-                      Yes, build
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    className="btn primary big"
-                    type="button"
-                    disabled={starting}
-                    onClick={() => (estimate.paid ? setConfirming(true) : void build(false))}
-                  >
-                    {estimate.paid ? `Build for about ${money(estimate.total)}` : 'Build (free, from cache)'}
-                  </button>
-                )}
-                <Link className="btn" to={`/d/${dayId}`}>
-                  Back to the room
-                </Link>
-              </div>
-            )
-          ) : (
-            <div className="build-actions">
+          <div className="build-actions">
+            {amHost ? (
+              <button className="btn primary big" type="button" disabled={starting || photoCount === 0} onClick={() => void build()}>
+                {starting ? 'Starting…' : 'Build our day'}
+              </button>
+            ) : (
               <span className="muted" style={{ fontSize: 13, flex: 1 }}>
                 The host starts the build. This page follows along.
               </span>
-              <Link className="btn" to={`/d/${dayId}`}>
-                Back to the room
-              </Link>
-            </div>
-          )}
-          <Narrator line={line} />
+            )}
+            <Link className="btn" to={`/d/${dayId}`}>
+              Back to the room
+            </Link>
+          </div>
+          <Narrator line={NARRATOR.places(photoCount)} />
         </div>
       </section>
     )
@@ -207,7 +144,6 @@ export default function Build() {
   const failed = shown.status === 'error'
   const done = shown.status === 'done'
   const line = done ? DONE_LINE : failed ? ERROR_LINE : running ? NARRATOR[running.key](photoCount) : shown.status === 'queued' ? 'Getting ready. Notebook open, pen in hand.' : NARRATOR.places(photoCount)
-  const spent = money(shown.cost_so_far)
 
   return (
     <section className="build">
@@ -219,14 +155,16 @@ export default function Build() {
             <li key={s.key} className={stepClass(s)}>
               <span className="ic" aria-hidden="true" />
               <span>{s.label}</span>
-              <span className="res">{progressText(s)}</span>
+              <span className="res">{s.detail}</span>
             </li>
           ))}
         </ol>
-        <div className="build-total">
-          <span>{done ? `Built${shown.seconds != null ? ` in ${shown.seconds} s` : ''}` : 'Spent so far'}</span>
-          <b>{spent}</b>
-        </div>
+        {done && shown.seconds != null && (
+          <div className="build-total">
+            <span>Built in</span>
+            <b>{shown.seconds} s</b>
+          </div>
+        )}
         {failed && (
           <div className="error" role="alert">
             <b>The build failed.</b> {shown.error}
@@ -240,7 +178,7 @@ export default function Build() {
         {(done || failed) && (
           <div className="build-actions">
             {done && (
-              <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/play?genre=${shown.genre}`)}>
+              <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/play`)}>
                 Watch the episode
               </button>
             )}
@@ -265,21 +203,8 @@ export default function Build() {
   )
 }
 
-function estimateText(s: EstimateStep): string {
-  if (s.key === 'map') return s.cached ? 'cached' : 'free'   // free OpenStreetMap data, cached after the first build
-  if (!s.paid) return 'free'
-  if (s.cached) return 'cached'
-  return `${plural(s.calls, 'call')} · ${money(s.cost)}`
-}
-
 function stepClass(s: BuildStep): string | undefined {
   return { pending: undefined, running: 'doing', done: 'done', error: 'error', skipped: 'skipped' }[s.status]
-}
-
-function progressText(s: BuildStep): string {
-  const parts = [s.detail].filter(Boolean)
-  if (s.cost > 0) parts.push(money(s.cost))
-  return parts.join(' · ')
 }
 
 function Narrator({ line }: { line: string }) {

@@ -1,6 +1,6 @@
 import { useMemo, useRef, type PointerEvent } from 'react'
 import type { PlayerController } from './controller.ts'
-import { GENRE_INFO, type EpisodeModel } from './episode.ts'
+import type { EpisodeModel } from './episode.ts'
 import { clamp, fmt, skyColor, sunAt } from './util.ts'
 
 const icon = (d: string) => (
@@ -13,13 +13,12 @@ type Props = {
   playing: boolean
   voice: boolean
   ctl: PlayerController | null
-  onGenre: (g: string) => void
 }
 
-/** Controls (previous, play, next, sound, narrator style) and the chapter bar with the sky of the day, photo dots and
+/** Controls (previous, play, next, sound) and the chapter bar with the sky of the day, photo dots and
  *  the playhead. The photos taken on the way sit on their trip as dots in
  *  the photographer's colour, where the group passes them; clicking one opens it. */
-export default function Timeline({ M, t, playing, voice, ctl, onGenre }: Props) {
+export default function Timeline({ M, t, playing, voice, ctl }: Props) {
   const { DAY } = M
   const chaptersRef = useRef<HTMLDivElement>(null)
   const drag = useRef(false)
@@ -61,9 +60,6 @@ export default function Timeline({ M, t, playing, voice, ctl, onGenre }: Props) 
         <button className="ctl" type="button" aria-pressed={voice} aria-label="Sound: narrator voice and effects" onClick={() => ctl?.toggleVoice()}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12" /></svg>
         </button>
-        <select className="genrepick" aria-label="Narrator style" value={M.genre} onChange={(e) => onGenre(e.target.value)}>
-          {M.genres.map((g) => <option key={g} value={g}>{GENRE_INFO[g]?.[1] ?? g}</option>)}
-        </select>
       </div>
       <div className="track" onPointerDown={down} onPointerMove={move} onPointerUp={up}>
         <div className="ticks">{fixed.ticks.map((s) => <span key={s}>{s}</span>)}</div>

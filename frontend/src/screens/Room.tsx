@@ -56,7 +56,10 @@ export default function Room() {
   const hostPerson = day.people.find((p) => p.id === day.host_person)
   const total = day.people.reduce((n, p) => n + p.photo_count, 0)
   const colorOf = (name: string) => palette.find((c) => c.name === name)
-  const built = (day.built_genres ?? []).includes(day.genre)
+  const watchable = day.has_episode
+  // one narrator per episode: the host picks it until the first build, then it is fixed
+  const pickable = amHost && !day.built
+  const chosen = genres.find((g) => g.id === day.genre)
 
   function notMe() {
     clearMe(dayId)
@@ -64,7 +67,7 @@ export default function Room() {
   }
 
   async function pickGenre(id: GenreId) {
-    if (!amHost || !day || id === day.genre) return
+    if (!pickable || !day || id === day.genre) return
     setDay({ ...day, genre: id })
     try {
       setDay(await updateDay(dayId, { genre: id }))
@@ -142,17 +145,26 @@ export default function Room() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
               <h2>Narrator</h2>
               <span className="muted" style={{ fontSize: 13 }}>
-                {amHost ? 'Pick how the day is told' : 'The host picks the narrator'}
+                {pickable ? 'Pick how the day is told. It stays once the day is built.' : day.built ? 'Chosen for this episode' : 'The host picks the narrator'}
               </span>
             </div>
-            <div className="genres" role="radiogroup" aria-label="How the narrator tells the day">
-              {genres.map((g) => (
-                <button key={g.id} type="button" className="genre" role="radio" aria-checked={g.id === day.genre} disabled={!amHost} onClick={() => pickGenre(g.id)}>
-                  <b>{g.title}</b>
-                  <span>{g.blurb}</span>
-                </button>
-              ))}
-            </div>
+            {pickable ? (
+              <div className="genres" role="radiogroup" aria-label="How the narrator tells the day">
+                {genres.map((g) => (
+                  <button key={g.id} type="button" className="genre" role="radio" aria-checked={g.id === day.genre} onClick={() => pickGenre(g.id)}>
+                    <b>{g.title}</b>
+                    <span>{g.blurb}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              chosen && (
+                <div className="genre chosen">
+                  <b>{chosen.title}</b>
+                  <span>{chosen.blurb}</span>
+                </div>
+              )
+            )}
           </div>
         </div>
       </div>
@@ -162,22 +174,22 @@ export default function Room() {
             <span className="muted" style={{ fontSize: 13 }}>
               {waitingNote(day)}
             </span>
-            {built && (
-              <button className="btn big" type="button" onClick={() => navigate(`/d/${dayId}/play?genre=${day.genre}`)}>
+            {watchable && (
+              <button className="btn big" type="button" onClick={() => navigate(`/d/${dayId}/play`)}>
                 Watch
               </button>
             )}
             <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/build`)} disabled={total === 0}>
-              {built ? 'Build again' : 'Build our day'}
+              {day.built ? 'Build again' : 'Build our day'}
             </button>
           </>
         ) : (
           <>
             <span className="muted" style={{ fontSize: 13, minHeight: 56, display: 'flex', alignItems: 'center' }}>
-              {built ? 'The day is built. You can watch it now.' : "The host starts the build when everyone's in."}
+              {watchable ? 'The day is built. You can watch it now.' : "The host starts the build when everyone's in."}
             </span>
-            {built && (
-              <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/play?genre=${day.genre}`)}>
+            {watchable && (
+              <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/play`)}>
                 Watch
               </button>
             )}

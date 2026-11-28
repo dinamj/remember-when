@@ -83,10 +83,25 @@ def people_of(conn, day_id: str) -> list[dict]:
     return [person_out(r, counts.get(r["id"], 0)) for r in rows]
 
 
-def built_genres(day_id: str) -> list[str]:
-    """The genres with an episode file in out/ (services/export.py), so the room can offer "Watch"."""
-    out = store.day_dir(day_id) / "out"
-    return [g for g in GENRES if (out / f"episode-{g}.json").is_file()]
+def built_genre(conn, day_id: str) -> str | None:
+    """The genre of the day's last successful build in the app (the jobs table), or None before one. A built day keeps
+    its genre: another one would need a new script and awards, which cost money."""
+    row = conn.execute("SELECT progress FROM jobs WHERE day_id = ? AND status = 'done' ORDER BY created_at DESC, rowid DESC "
+                       "LIMIT 1", (day_id,)).fetchone()
+    return None if row is None else json.loads(row["progress"] or "{}").get("genre") or DEFAULT_GENRE
+
+
+def has_episode(day_id: str, genre: str) -> bool:
+    """The day's episode file is in out/ (services/export.py), so the room can offer "Watch". out/ may hold other
+    genres' episodes too (the CLI builds several for comparisons; the Berlin import copies all five): the app only
+    plays the day's genre."""
+    return (store.day_dir(day_id) / "out" / f"episode-{genre}.json").is_file()
+
+
+def is_built(conn, day_id: str, genre: str) -> bool:
+    """The day's genre is fixed: an app build finished, or its episode file exists (a day built with the CLI, such
+    as the New York day, or the imported Berlin day, which comes with its episodes)."""
+    return built_genre(conn, day_id) is not None or has_episode(day_id, genre)
 
 
 def day_out(conn, day_id: str) -> dict:
@@ -98,7 +113,8 @@ def day_out(conn, day_id: str) -> dict:
         "genre": d["genre"],
         "host_person": d["host_person"],
         "people": people_of(conn, day_id),
-        "built_genres": built_genres(day_id),
+        "built": is_built(conn, day_id, d["genre"]),   # the genre is fixed from the first build on
+        "has_episode": has_episode(day_id, d["genre"]),
     }
 
 
@@ -215,7 +231,7 @@ def get_day(day_id: str):
 def patch_day(day_id: str, body: DayPatch):
     conn = store.connect()
     try:
-        day_row(conn, day_id)
+        day = day_row(conn, day_id)
         changes = {}
         if body.name is not None:
             if not body.name.strip():
@@ -223,9 +239,12 @@ def patch_day(day_id: str, body: DayPatch):
             changes["name"] = body.name.strip()
         if body.date is not None:
             changes["date"] = body.date.isoformat()
-        if body.genre is not None:
+        if body.genre is not None and body.genre != day["genre"]:
             if body.genre not in GENRES:
                 raise HTTPException(422, f"Unknown narrator style {body.genre!r}. Pick one of: {', '.join(GENRES)}.")
+            if is_built(conn, day_id, day["genre"]):
+                raise HTTPException(409, f"This day is already built as {GENRES[day['genre']][0].lower()}. The narrator "
+                                         "can't be changed after the build.")
             changes["genre"] = body.genre
         if changes:
             with conn:

@@ -1,6 +1,7 @@
 /* The map of the day: OpenStreetMap data for the day's area (the build's map step, backend/services/basemap.py; the
    Berlin fixture public/berlin-map.json in dev mode), painted in the scene colours.
-   Overview texture for the whole area, sharper patches with small streets around the places, real buildings near
+   Overview texture for the whole area, a coarser outer ring around it out to the edge of what the camera sees (both
+   with soft edges), sharper patches with small streets around the places, real buildings near
    them, forest trees around them, the places as map pins with their label and photo count, the routes between them
    as dots, the photos taken on the way as small framed pins along them, and the people as round avatars.
    Map is map, diorama is diorama: no place dioramas stand on the map. They only show in the place's
@@ -62,7 +63,10 @@ export interface MapScene {
   home: { pos: THREE.Vector3; target: THREE.Vector3 };
 }
 
-function paintMap(BM: DayMap, g: CanvasRenderingContext2D, win: number[], w: number, h: number, detailKey?: string) {
+/** the core map's edge fades into the outer ring (or, without one, into the background) over this band (m) */
+const CORE_FADE_M = 800;
+
+function paintMap(BM: Pick<DayMap, 'areas' | 'lines' | 'detail'>, g: CanvasRenderingContext2D, win: number[], w: number, h: number, detailKey?: string) {
   const [x0, z0, x1, z1] = win, sx = w / (x1 - x0), sz = h / (z1 - z0), mpp = 1 / sx;
   const X = (x: number) => (x - x0) * sx, Z = (z: number) => (z - z0) * sz;
   g.fillStyle = '#e8e2d3'; g.fillRect(0, 0, w, h);
@@ -77,6 +81,17 @@ function paintMap(BM: DayMap, g: CanvasRenderingContext2D, win: number[], w: num
   lines(BM.lines.primary, '#fbf0d2', 15, 1.2);
   lines(BM.lines.trunk, '#f6dfa6', 18, 1.4);
   lines(BM.lines.motorway, '#f2d38e', 20, 1.6);
+}
+
+/** Fades a canvas's edges to transparent, softly (a smoothstep): fx, fz = the band's share of the width and height. */
+function fadeEdges(g: CanvasRenderingContext2D, w: number, h: number, fx: number, fz: number) {
+  g.globalCompositeOperation = 'destination-in';
+  [[w, fx], [h, fz]].forEach(([len, f], i) => {
+    const gr = i ? g.createLinearGradient(0, 0, 0, len) : g.createLinearGradient(0, 0, len, 0);
+    [0, 0.25, 0.5, 0.75, 1].forEach((k) => { const a = k * k * (3 - 2 * k); gr.addColorStop(k * f, `rgba(0,0,0,${a})`); gr.addColorStop(1 - k * f, `rgba(0,0,0,${a})`); });
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  });
+  g.globalCompositeOperation = 'source-over';
 }
 
 export function pointOn(leg: { v: THREE.Vector3[]; cum: number[]; len: number }, f: number): THREE.Vector3 {
@@ -170,12 +185,18 @@ export function buildMapScene(M: EpisodeModel): MapScene {
   const BM = M.map;
   const scene = new THREE.Scene();
   const [bx0, bz0, bx1, bz1] = BM.bb, W = (bx1 - bx0) / U, D = (bz1 - bz0) / U, cx = (bx0 + bx1) / 2 / U, cz = (bz0 + bz1) / 2 / U;
-  // ground: one overview texture
-  const TW = 4096, TH = Math.round(4096 * D / W);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: canvasTex(TW, TH, (g) => paintMap(BM, g, BM.bb, TW, TH)), roughness: 0.95 }));
-  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, 0, cz); ground.receiveShadow = true; scene.add(ground);
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(W + 1.2, 4, D + 1.2), new THREE.MeshStandardMaterial({ color: '#d4c5ad', roughness: 0.9 }));
-  slab.position.set(cx, -2.6, cz); scene.add(slab);
+  // ground: one overview texture for the day's area (as sharp as before the outer ring), its edge fading into the
+  // outer ring: a larger, coarser map (water, forests, parks, major roads) that covers everything the camera sees and
+  // fades into the background at its own edge, so no hard map border shows
+  const TW = 4096, TH = Math.round(4096 * D / W), cf = BM.outer?.core_fade ?? CORE_FADE_M;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: canvasTex(TW, TH, (g) => { paintMap(BM, g, BM.bb, TW, TH); fadeEdges(g, TW, TH, cf / (W * U), cf / (D * U)); }), roughness: 0.95, transparent: true, depthWrite: false }));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, 0, cz); ground.receiveShadow = true; ground.renderOrder = -1; scene.add(ground);
+  if (BM.outer) {
+    const O = BM.outer, [ox0, oz0, ox1, oz1] = O.bb, OW = ox1 - ox0, OD = oz1 - oz0;
+    const ow = OW >= OD ? 4096 : Math.round(4096 * OW / OD), oh = OW >= OD ? Math.round(4096 * OD / OW) : 4096;
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(OW / U, OD / U), new THREE.MeshStandardMaterial({ map: canvasTex(ow, oh, (g) => { paintMap({ ...O, detail: {} }, g, O.bb, ow, oh); fadeEdges(g, ow, oh, O.fade / OW, O.fade / OD); }), roughness: 0.95, transparent: true, depthWrite: false }));
+    outer.rotation.x = -Math.PI / 2; outer.position.set((ox0 + ox1) / 2 / U, -0.02, (oz0 + oz1) / 2 / U); outer.renderOrder = -2; scene.add(outer);
+  }
   // sharper patches with small streets and paths around the places (the map's own places: one per site)
   const detailAt = Object.entries(BM.detail).filter(([key]) => BM.places[key]).map(([key, d]) => ({ key, d, p: BM.places[key] }));
   detailAt.forEach(({ key, p }) => {
