@@ -260,6 +260,11 @@ class SqliteRepo:
             (person_id, day_id, name, pronouns, color, selfie, int(consent), now()),
         )
 
+    def delete_person(self, day_id: str, person_id: str) -> None:
+        """The person and their photos' rows (no foreign keys here, so both by hand). days.remove_person."""
+        self.conn.execute("DELETE FROM photos WHERE day_id = ? AND person_id = ?", (day_id, person_id))
+        self.conn.execute("DELETE FROM people WHERE day_id = ? AND id = ?", (day_id, person_id))
+
     # ---------------------------------------------------------------- photos
     @staticmethod
     def _photo(row) -> dict:

@@ -468,7 +468,9 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
       from: T(pl.from), to: T(pl.to), count: pl.photo_count, color: PLACE_COLORS[i % PLACE_COLORS.length], map: toMap(pl.lat, pl.lng),
       layout: L, outdoor: !venue.indoor, intro: pl.chapter.intro, title: pl.chapter.title, poles: [] as PPole[],
     } satisfies PPlace;
-    place.poles = pl.poles.map((po, index) => {
+    // only photos the episode still lists (the API drops those of someone removed from the day); a pole left empty goes
+    const kept = pl.poles.map((po) => ({ ...po, photos: po.photos.filter((id) => PHOTO[id]) })).filter((po) => po.photos.length)
+    place.poles = kept.map((po, index) => {
       const pole: PPole = { at: po.at, by: po.by, title: (zoneOf[PHOTO[po.photos[0]]?.zone ?? ''] || {}).label || 'Photos', photos: [], index, place };
       pole.photos = po.photos.map((id, k) => {
         const ph = PHOTO[id], st = stopLine[id], cam = ph.camera_at || po.at;

@@ -150,6 +150,11 @@ class PgRepo:
             (day_id, person_id, user_id, name, pronouns, color, f"{day_id}/{selfie}" if selfie else None, bool(consent)),
         )
 
+    def delete_person(self, day_id: str, person_id: str) -> None:
+        """The person and (by the photos' "on delete cascade" to people) their photos' rows; days.host_person would be
+        set to null by its foreign key, but days.remove_person never removes the host's person. Files: the caller."""
+        self.conn.execute("DELETE FROM people WHERE day_id = %s AND id = %s", (day_id, person_id))
+
     # ---------------------------------------------------------------- photos
     @staticmethod
     def _photo(row) -> dict:

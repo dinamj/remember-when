@@ -221,3 +221,49 @@ def test_delete_day_removes_only_that_day(client):
     with store.SqliteRepo() as r:
         assert r.people(day["id"]) == [] and r.photos(day["id"]) == []
     assert client.delete(f"/api/days/{day['id']}").status_code == 404
+
+
+def test_remove_person_and_their_photos_leave_the_episode(client):
+    """Local backend: removing Ben from the built Berlin day deletes his rows, photos and selfie and rewrites
+    people.json; the episode keeps playing without his photos (none listed, none on a pole, no award proof of his).
+    The host's own person can't go, nor anyone while a build runs."""
+    from conftest import berlin_day
+
+    day_id = berlin_day()
+    folder = store.day_dir(day_id)
+    url = f"/api/days/{day_id}/people"
+    ep = client.get(f"/api/days/{day_id}/episode").json()
+    bens = {p["id"] for p in ep["photos"] if p["by"] == "ben"}
+    assert bens and any(a["photo"] in bens for a in ep["awards"]["items"])
+    client.get(f"/api/days/{day_id}/files/selfies/ben.jpg?w=64")   # a small copy, made by the file route
+    assert list((folder / "out" / "thumbs").glob("*/selfies/ben.jpg"))
+
+    r = client.delete(f"{url}/mia")
+    assert r.status_code == 409 and "delete the day" in r.json()["detail"]
+    assert client.delete(f"{url}/nobody").status_code == 404
+    conn = store.connect()
+    with conn:
+        conn.execute("INSERT INTO jobs (id, day_id, kind, status, progress, error, created_at, updated_at) VALUES "
+                     "('j1', ?, 'build', 'running', '{}', NULL, 'x', 'x')", (day_id,))
+    assert client.delete(f"{url}/ben").status_code == 409
+    with conn:
+        conn.execute("UPDATE jobs SET status = 'done' WHERE id = 'j1'")
+    conn.close()
+    assert (folder / "photos" / "ben").is_dir() and (folder / "selfies" / "ben.jpg").is_file()
+
+    r = client.delete(f"{url}/ben")
+    assert r.status_code == 200 and r.json() == {"id": "ben", "files_deleted": True}
+    assert not (folder / "photos" / "ben").exists() and not (folder / "selfies" / "ben.jpg").exists()
+    assert not list((folder / "out" / "thumbs").glob("*/selfies/ben.jpg"))
+    assert "ben" not in json.loads((folder / "people.json").read_text())
+    with store.SqliteRepo() as r:
+        assert r.person(day_id, "ben") is None and r.photos(day_id, "ben") == []
+        assert {p["id"] for p in r.people(day_id)} == {"mia", "jonas", "lea"} and r.photos(day_id, "jonas")
+    assert client.get(f"/api/days/{day_id}").json()["host_person"] == "mia"
+
+    after = client.get(f"/api/days/{day_id}/episode").json()
+    shown = {p["id"] for p in after["photos"]}
+    assert shown == {p["id"] for p in ep["photos"]} - bens
+    on_poles = [i for pl in after["places"] for po in pl["poles"] for i in po["photos"]]
+    assert on_poles and set(on_poles) <= shown and all(pl["poles"] for pl in after["places"])
+    assert all(a["photo"] is None or a["photo"] in shown for a in after["awards"]["items"])

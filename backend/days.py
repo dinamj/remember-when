@@ -12,6 +12,7 @@ route but palette and genres needs a real login (auth.py: Google; an anonymous o
 - join (add a person): with the invite token, or as the host; one person per login and day;
 - upload photos: only as your own person (403 otherwise);
 - change the day, build it, delete it: only the host (403 otherwise). The invite token is only shown to the host.
+- remove a person: the host, anyone but the host's own person; a guest, only their own person (leaving the day);
 - list "your days" (GET /days): only the caller's own, as host or person;
 - move an old anonymous login's days to the caller (POST /me/merge): with that login's token (merge_logins).
 No people.json in Storage: the build writes it from the rows (step 3).
@@ -480,6 +481,90 @@ def add_person(
         if not store.supabase():
             write_people_json(r, day_id)
         return person_out(r.person(day_id, pid), 0)
+
+
+def person_files(day_id: str, person: dict, photos: list[dict]) -> list[str]:
+    """Every stored file of a person, day-relative: their photos and the small copies made on upload (Supabase), their
+    selfie, and the leftover look crop of the dropped hair and skin step (out/looks/<person>.jpg, in moved days), a
+    picture of their face. Shared build files (out/day.json and the caches) stay: see remove_person."""
+    rels = [p["file"] for p in photos]
+    rels += [storage.thumb_rel(rel) for rel in rels]
+    if person["selfie"]:
+        rels.append(person["selfie"])
+    rels.append(f"out/looks/{person['id']}.jpg")
+    return [rel for rel in rels if storage.safe_rel(rel)]
+
+
+def delete_local_person_files(day_id: str, person_id: str, rels: list[str]) -> None:
+    """Local backend: the person's files in the day folder, their photos/<person> folder, and the small copies the
+    file route made of their photos and selfie (out/thumbs/<width>/...)."""
+    import shutil
+
+    base = store.day_dir(day_id)
+    for rel in rels:
+        (base / rel).unlink(missing_ok=True)
+    folders = [base / "photos" / person_id, *(base / "out" / "thumbs").glob(f"*/photos/{person_id}")]
+    for folder in folders:
+        if folder.is_dir():
+            shutil.rmtree(folder)
+    for thumb in (base / "out" / "thumbs").glob(f"*/selfies/{person_id}.*"):
+        thumb.unlink(missing_ok=True)
+
+
+@router.delete("/days/{day_id}/people/{person_id}")
+def remove_person(day_id: str, person_id: str, who: Caller = Depends(caller)):
+    """Remove someone from the day, for good: their person row, their photos (rows and files, with the
+    small copies) and their selfie. The Room's remove control (the host, for anyone but the host's own person) and
+    "Leave this day" (a guest, for their own person). Local backend: anyone, as for every change there. The host's
+    own person (day.host_person) can't go: 409, the host deletes the day instead. Anyone else: 403; an unknown person:
+    404; and 409 while a build is queued or running, which would read files that are being deleted.
+
+    Same order and reasons as delete_day: the rows first, in one transaction, then the files. A built day keeps its
+    episode until the host builds again (a paid build: the people are part of the cache key); jobs.episode drops the
+    removed person's photos from it at once.
+
+    Not deleted: shared build files that mention the person, mainly out/day.json (per photo, which faces matched them
+    and how close each face came to their selfie) and the cached descriptions and scripts that name them. They are the
+    cache of the whole day, read by every later build; the next build writes day.json anew without them.
+    Answers {"id", "files_deleted"}: files_deleted false when files are left over (see the log)."""
+    import jobs   # here, not at the top: jobs imports this module
+
+    supa = store.supabase()
+    if supa:
+        jobs.recover(day_id)   # a job whose API instance is gone doesn't block the day for good
+    # the same locks as delete_day: no upload or join of this process half-way, no build starting meanwhile
+    with _lock, jobs._start_lock, store.repo() as r:
+        acc = open_day(r, day_id, who)
+        person = r.person(day_id, person_id)
+        if person is None:
+            raise HTTPException(404, f"No person {person_id!r} in this day.")
+        own = acc.me is not None and acc.me["id"] == person_id
+        if not (acc.host or own):
+            raise HTTPException(403, "Only the host can remove someone else.")
+        if person_id == acc.day["host_person"] or (supa and acc.host and own):
+            raise HTTPException(409, "The host can't leave; delete the day instead.")
+        with r.tx():
+            r.lock_day(day_id)
+            last = r.latest_job(day_id)
+            if last is not None and last["status"] in ("queued", "running"):
+                raise HTTPException(409, "This day is being built right now. Try again when the build is done.")
+            rels = person_files(day_id, person, r.photos(day_id, person_id))
+            r.delete_person(day_id, person_id)
+        if not supa:
+            write_people_json(r, day_id)
+    try:
+        if supa:
+            fs = storage.SupabaseFiles()
+            for i in range(0, len(rels), 500):
+                fs.delete(day_id, rels[i:i + 500])
+        else:
+            delete_local_person_files(day_id, person_id, rels)
+    except Exception as exc:   # the rows are gone already: nothing points at what's left (see delete_day)
+        print(f"[remove {day_id}/{person_id}] the person's rows are deleted, but deleting their files failed: {exc!r}. "
+              "They are left over in Storage (or the day folder).", flush=True)
+        return {"id": person_id, "files_deleted": False}
+    print(f"[remove {day_id}/{person_id}] removed the person, their {len(rels)} file paths deleted", flush=True)
+    return {"id": person_id, "files_deleted": True}
 
 
 # ------------------------------------------------------------------ photos

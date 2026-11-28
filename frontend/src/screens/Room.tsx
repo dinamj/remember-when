@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type DragEvent } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
-import { deleteDay, getGenres, getPhotos, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
+import { deleteDay, getGenres, getPhotos, removePerson, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
 import InviteCard from '../components/InviteCard.tsx'
 import { clock, formatDate, initials, plural } from '../format.ts'
 import { amHost as callerIsHost, clearMe, getMe, myPerson } from '../me.ts'
@@ -39,6 +39,7 @@ export default function Room() {
   const { day, error, notFound, reload, setDay } = useDay(dayId, POLL_MS)
   const palette = usePalette()
   const [genres, setGenres] = useState<Genre[]>([])
+  const [removing, setRemoving] = useState<string | null>(null)   // the person whose "Remove" the host opened
 
   useEffect(() => {
     getGenres().then(setGenres).catch(() => {})
@@ -64,6 +65,11 @@ export default function Room() {
   function notMe() {
     clearMe(dayId)
     navigate(`/d/${dayId}/join`)
+  }
+
+  function left() {
+    clearMe(dayId)
+    navigate('/')
   }
 
   async function pickGenre(id: GenreId) {
@@ -118,8 +124,10 @@ export default function Room() {
               {day.people.map((p) => {
                 const c = colorOf(p.color)
                 const selfie = steadyUrl(`${dayId}/selfie/${p.id}`, p.selfie_url)
+                // the host removes anyone but their own person (they delete the day instead)
+                const removable = amHost && p.id !== day.host_person && p.id !== me.id
                 return (
-                  <div className="person" key={p.id}>
+                  <div className={removable ? 'person removable' : 'person'} key={p.id}>
                     <span
                       className="avatar"
                       style={{
@@ -143,6 +151,23 @@ export default function Room() {
                     <span className="count" title={plural(p.photo_count, 'photo')}>
                       {p.photo_count}
                     </span>
+                    {removable && removing !== p.id && (
+                      <button className="linkbtn danger" type="button" onClick={() => setRemoving(p.id)} aria-label={`Remove ${p.name}`}>
+                        Remove
+                      </button>
+                    )}
+                    {removable && removing === p.id && (
+                      <RemovePerson
+                        day={day}
+                        person={p}
+                        leaving={false}
+                        onCancel={() => setRemoving(null)}
+                        onRemoved={() => {
+                          setRemoving(null)
+                          void reload()
+                        }}
+                      />
+                    )}
                   </div>
                 )
               })}
@@ -208,6 +233,7 @@ export default function Room() {
         )}
       </div>
       {amHost && <DeleteDay day={day} onDeleted={() => navigate('/')} />}
+      {!amHost && me.id !== day.host_person && <LeaveDay day={day} me={me} onLeft={left} />}
     </div>
   )
 }
@@ -279,6 +305,74 @@ function DeleteDay({ day, onDeleted }: { day: Day; onDeleted: () => void }) {
         </div>
       </form>
     </div>
+  )
+}
+
+/** A guest's quiet "Leave this day" at the bottom of the Room, opened like the host's "Delete day". */
+function LeaveDay({ day, me, onLeft }: { day: Day; me: Person; onLeft: () => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="room-delete">
+      {open ? (
+        <RemovePerson day={day} person={me} leaving onCancel={() => setOpen(false)} onRemoved={onLeft} />
+      ) : (
+        <button className="linkbtn danger" type="button" onClick={() => setOpen(true)}>
+          Leave this day
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Confirms removing someone (the host, from "Who's in") or leaving the day (a guest, for themselves). It can't be
+ *  undone, so it says what goes. A second click is enough here (suggestion, Claude): unlike "Delete day" it only takes
+ *  one person's photos, and the host or the guest themselves asked for it. */
+function RemovePerson({ day, person, leaving, onCancel, onRemoved }: { day: Day; person: Person; leaving: boolean; onCancel: () => void; onRemoved: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const theirs = [person.photo_count ? plural(person.photo_count, 'photo') : null, person.has_selfie ? 'selfie' : null].filter(Boolean).join(' and ')
+  const deletes = theirs ? ` and deletes ${leaving ? 'your' : 'their'} ${theirs}` : ''
+
+  async function onConfirm() {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await removePerson(day.id, person.id)
+      onRemoved()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      className={leaving ? 'card panel delete-card' : 'remove-confirm'}
+      onSubmit={(e) => {
+        e.preventDefault()
+        void onConfirm()
+      }}
+    >
+      {leaving ? <h2>Leave “{day.name}”?</h2> : <b>Remove {person.name}?</b>}
+      <p>
+        {leaving ? `This takes you out of the day${deletes}.` : `This takes ${person.name} out of the day${deletes}.`}
+        {day.built && person.photo_count > 0 && ` The episode drops ${leaving ? 'your' : 'their'} photos until the day is built again.`} It can't be undone.
+      </p>
+      {error && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="delete-actions">
+        <button className="btn" type="button" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button className="btn danger" type="submit" disabled={busy}>
+          {busy ? (leaving ? 'Leaving…' : 'Removing…') : leaving ? 'Leave day' : `Remove ${person.name}`}
+        </button>
+      </div>
+    </form>
   )
 }
 

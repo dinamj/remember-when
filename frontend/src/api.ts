@@ -226,6 +226,13 @@ export function deleteDay(id: string): Promise<{ id: string; files_deleted: bool
   return request<{ id: string; files_deleted: boolean }>(day(id), { method: 'DELETE' })
 }
 
+/** Removes someone from the day for good: their photos (rows, files, small copies) and selfie. The host removes
+ *  anyone but their own person; a guest only themselves (leaving the day). 409 while a build runs, and for the host's
+ *  own person (the host deletes the day instead). files_deleted false: files were left over (the server log says). */
+export function removePerson(dayId: string, personId: string): Promise<{ id: string; files_deleted: boolean }> {
+  return request<{ id: string; files_deleted: boolean }>(`${day(dayId)}/people/${encodeURIComponent(personId)}`, { method: 'DELETE' })
+}
+
 export function addPerson(dayId: string, p: NewPerson): Promise<Person> {
   const form = new FormData()
   form.set('name', p.name)

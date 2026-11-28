@@ -282,24 +282,45 @@ def episode(day_id: str, who: Caller = Depends(caller)):
     a url on every photo. Other genres' files in out/ (CLI comparisons) aren't served. Local backend: the file route,
     and the file has no thumbnails (export.add_thumbs only feeds the --app-js file), so the url is the full photo
     and the player asks for ?w= copies. Supabase backend: signed URLs, plus a signed thumb (the 640 px copy made on
-    upload, or the full photo when there is none), which the player prefers for its small pictures."""
+    upload, or the full photo when there is none), which the player prefers for its small pictures.
+
+    Someone removed from the day after the build (days.remove_person): their photos are deleted, so they leave the
+    episode at once (no broken pictures), until a rebuild writes a new one. So does any photo whose file is gone. Their
+    figure and the narration about them stay until then."""
     with store.repo() as r:
         g = checked_genre(open_day(r, day_id, who).day)
+        people = {p["id"] for p in r.people(day_id)}
     fs = storage.files()
     raw = fs.read(day_id, f"out/episode-{g}.json")
     if raw is None:
         raise HTTPException(404, f"No {GENRES[g][0].lower()} episode yet. Build the day first.")
     ep = json.loads(raw)
+    photos = [p for p in ep.get("photos", []) if p.get("file") and storage.safe_rel(p["file"]) and p.get("by") in people]
     if store.supabase():
-        photos = [p for p in ep.get("photos", []) if p.get("file") and storage.safe_rel(p["file"])]
         urls = fs.urls(day_id, [p["file"] for p in photos] + [storage.thumb_rel(p["file"]) for p in photos])
+        photos = [p for p in photos if urls[p["file"]]]   # None: no such file
         for p in photos:
             p["url"] = urls[p["file"]]
             p["thumb"] = urls[storage.thumb_rel(p["file"])] or p["url"]
     else:
-        for p in ep.get("photos", []):
+        photos = [p for p in photos if (store.day_dir(day_id) / p["file"]).is_file()]
+        for p in photos:
             p["url"] = f"/api/days/{day_id}/files/{p['file']}"
+    keep_photos(ep, photos)
     return ep
+
+
+def keep_photos(ep: dict, photos: list[dict]) -> None:
+    """The episode with only these of its photos: off the poles too (a pole left empty goes), and an award whose proof
+    photo is gone shows without one. Stops keep their line; the player plays a stop's line with its photo."""
+    ep["photos"] = photos
+    keep = {p["id"] for p in photos}
+    for pl in ep.get("places", []):
+        poles = [{**po, "photos": [i for i in po.get("photos", []) if i in keep]} for po in pl.get("poles", [])]
+        pl["poles"] = [po for po in poles if po["photos"]]
+    for a in (ep.get("awards") or {}).get("items", []):
+        if a.get("photo") and a["photo"] not in keep:
+            a["photo"] = None
 
 
 @router.get("/days/{day_id}/map")

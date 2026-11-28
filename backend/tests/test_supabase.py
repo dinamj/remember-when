@@ -212,7 +212,7 @@ def test_non_member_cannot_read_a_day(api, users):
     assert upload(api, day, host, "mia", ("a.jpg", BEN_PHOTO.read_bytes())).status_code == 201
     fs = files.SupabaseFiles()
     fs.put(day["id"], "out/episode-nature.json", json.dumps({"day": {"genre": "nature"}, "photos": [
-        {"id": "mia/a.jpg", "file": "photos/mia/a.jpg"}]}).encode(), "application/json")
+        {"id": "mia/a.jpg", "file": "photos/mia/a.jpg", "by": "mia"}]}).encode(), "application/json")
     fs.put(day["id"], "out/map.json", b'{"areas": []}', "application/json")
 
     base = f"/api/days/{day['id']}"
@@ -914,6 +914,55 @@ def test_delete_day_host_only_and_complete(api, users, supa):
     assert [d["id"] for d in api.get("/api/days", headers=h(host)).json()] == [keep["id"]]
     assert objects_under(keep["id"])["builds"] == [f"{keep['id']}/out/map.json"]   # the other day is untouched
 
+
+
+def test_remove_person_who_may_and_complete(api, users, supa):
+    """The host removes anyone but their own person (409: delete the day instead), a guest only themselves (403 for
+    someone else), anyone else gets 404, never while a build runs (409). Removing deletes the person's rows, photos,
+    small copies and selfie, and their photos leave the built episode."""
+    import files
+
+    host, guest, outsider = users["host"], users["guest"], users["outsider"]
+    day = make_day(api, host)
+    assert join(api, day, host, "Mia", "fuchsia", host="true").status_code == 201
+    selfie = {"selfie": ("me.jpg", (BERLIN / "selfies" / "ben.jpg").read_bytes(), "image/jpeg")}
+    r = api.post(f"/api/days/{day['id']}/people", headers=h(guest), files=selfie,
+                 data={"name": "Ben", "color": "tangerine", "consent": "true", "t": day["invite_token"]})
+    assert r.status_code == 201 and r.json()["has_selfie"], r.text
+    assert upload(api, day, guest, "ben", ("a.jpg", BEN_PHOTO.read_bytes())).status_code == 201
+    fs = files.SupabaseFiles()
+    fs.put(day["id"], "out/episode-nature.json", json.dumps({"day": {"genre": "nature"}, "places": [], "awards": None,
+        "photos": [{"id": "p01", "file": "photos/ben/a.jpg", "by": "ben"}]}).encode(), "application/json")
+    before = objects_under(day["id"])
+    assert before["photos"] == sorted(f"{day['id']}/{rel}" for rel in
+                                      ("photos/ben/a.jpg", "thumbs/640/photos/ben/a.jpg", "selfies/ben.jpg"))
+    assert len(api.get(f"/api/days/{day['id']}/episode", headers=h(host)).json()["photos"]) == 1
+
+    url = f"/api/days/{day['id']}/people"
+    assert api.delete(f"{url}/ben").status_code == 401
+    assert api.delete(f"{url}/ben", headers=h(outsider)).status_code == 404
+    assert api.delete(f"{url}/mia", headers=h(guest)).status_code == 403
+    r = api.delete(f"{url}/mia", headers=h(host))
+    assert r.status_code == 409 and "delete the day" in r.json()["detail"]
+    job = add_job(supa, day["id"], "running", running_step=0)
+    assert api.delete(f"{url}/ben", headers=h(host)).status_code == 409
+    db(supa, "UPDATE jobs SET status = 'done' WHERE id = %s RETURNING id", (job,))
+    # a guest leaves: only their own person goes, and the day is closed to them afterwards
+    assert join(api, day, outsider, "Lea", "emerald", t=day["invite_token"]).status_code == 201
+    assert api.delete(f"{url}/ben", headers=h(outsider)).status_code == 403
+    assert api.delete(f"{url}/lea", headers=h(outsider)).status_code == 200
+    assert api.get(f"/api/days/{day['id']}", headers=h(outsider)).status_code == 404
+    assert objects_under(day["id"]) == before   # nothing of Ben's was deleted by the refused calls
+
+    r = api.delete(f"{url}/ben", headers=h(host))
+    assert r.status_code == 200 and r.json() == {"id": "ben", "files_deleted": True}, r.text
+    assert db(supa, "SELECT id FROM people WHERE day_id = %s ORDER BY id", (day["id"],)) == [("mia",)]
+    assert db(supa, "SELECT count(*) FROM photos WHERE day_id = %s", (day["id"],))[0][0] == 0
+    assert objects_under(day["id"])["photos"] == []
+    got = api.get(f"/api/days/{day['id']}", headers=h(host)).json()
+    assert got["host_person"] == "mia" and [p["id"] for p in got["people"]] == ["mia"]
+    assert api.get(f"/api/days/{day['id']}/episode", headers=h(host)).json()["photos"] == []
+    assert api.get(f"/api/days/{day['id']}", headers=h(guest)).status_code == 404
 
 @needs_berlin_cache
 def test_give_day_keeps_berlin_free(supa_env, supa, users, capsys, no_network):
