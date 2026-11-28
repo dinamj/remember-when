@@ -8,7 +8,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { legAt, U, type DayMap, type EpisodeModel, type PPerson, type PPhoto, type PPlace, type RouteLeg } from '../episode.ts';
-import { RULES } from '../rules.ts';
 import { clamp, fmt } from '../util.ts';
 import { lightRig, type LightRig } from './lights.ts';
 import { canvasTex, dotTexture, photoPin, pillSprite, placePin, rng } from './textures.ts';
@@ -38,14 +37,14 @@ export interface WayPin {
 }
 
 // opening view: camera distance = span of the places × HOME_PER_SPAN (map units of 50 m), at least HOME_MIN.
-// HOME_BERLIN is the distance the Berlin day had before (355 units), which the label stacking rule was tuned for.
-const HOME_BERLIN = Math.hypot(300, 190), HOME_PER_SPAN = 1.13, HOME_MIN = 80;
+const HOME_PER_SPAN = 1.13, HOME_MIN = 80;
 
 /** the pin's height, as a fraction of the view height (the avatars are 0.042 across) */
 const PIN_H = 0.046;
-/** a place's pin, label and photo badge: heights on screen (same units); the label sits on the badge, the badge on the pin */
+/** a place's pin, label and photo badge: heights on screen (same units); the label sits on the badge, the badge on the
+ *  pin (or beside or below it: placeLabels). */
 export const PLACE_PIN_H = 0.05;
-const LBL_H = 0.034, BADGE_H = 0.027, STACK_STEP = 0.078;
+const LBL_H = 0.030, BADGE_H = 0.024, TAG_GAP = 0.002, PIN_GAP = 0.004;
 /** the ring on the ground around a place (map units of 50 m) and its opacity */
 const RING_R = [0.9, 1.25] as const;
 export const RING_OPACITY = 0.55;
@@ -97,6 +96,76 @@ export function routeAt(M: EpisodeModel, legs: MapLeg[], t: number): { p: THREE.
   return { p: pointOn(legs[r.leg], r.f!), leg: r.leg, f: r.f };
 }
 
+/** A rectangle on screen, in the sprites' own units (a fixed-size sprite of scale h is h of these high), relative to
+ *  the place's spot. */
+interface Rect { x0: number; y0: number; x1: number; y1: number }
+type TagSpot = 'above' | 'below' | 'left' | 'right';
+
+/** Where a place's label and badge go, relative to its spot: the label on the badge, as one block, above the pin
+ *  (lifted by lift), below the pin's tip, or beside the pin's head (aligned to the pin's side). */
+function tagRects(lbl: THREE.Sprite, badge: THREE.Sprite, spot: TagSpot, lift: number): { lbl: Rect; badge: Rect } {
+  const lw = lbl.scale.x, bw = badge.scale.x, h = LBL_H + TAG_GAP + BADGE_H, side = PLACE_PIN_H * 96 / 124 / 2 + 0.006;
+  const y0 = spot === 'above' ? PLACE_PIN_H + PIN_GAP + lift : spot === 'below' ? -0.012 - h : PLACE_PIN_H * 0.6 - h / 2;
+  const x = (w: number) => spot === 'left' ? -side - w : spot === 'right' ? side : -w / 2;
+  return { badge: { x0: x(bw), x1: x(bw) + bw, y0, y1: y0 + BADGE_H }, lbl: { x0: x(lw), x1: x(lw) + lw, y0: y0 + BADGE_H + TAG_GAP, y1: y0 + h } };
+}
+
+function setTag(lbl: THREE.Sprite, badge: THREE.Sprite, r: { lbl: Rect; badge: Rect }) {
+  lbl.center.set(-r.lbl.x0 / lbl.scale.x, -r.lbl.y0 / lbl.scale.y);
+  badge.center.set(-r.badge.x0 / badge.scale.x, -r.badge.y0 / badge.scale.y);
+}
+
+/** Places the labels for the opening view cam (labels next to their pins, not stacked far above them).
+ *  In the day's order, each place's label and badge go above its pin unless they'd overlap an earlier place's, cover
+ *  another pin or leave the free part of the screen; then below the pin, then to its left or right, each nudged by
+ *  the smallest step that clears (below: sideways while the pin stays under it; left and right: further out, up or
+ *  down), whichever side is first free. Above and below slide sideways just enough to stay on screen. Only if no
+ *  side is free, the label is lifted above the pin by just as much as clears the overlap.
+ *  top, bottom: the bands the HUD and the narrator's subtitle cover (fractions of the view height). Fixed-size
+ *  sprites, so this holds at any distance; decided again when the screen's shape changes (the opening view with it). */
+export function placeLabels(S: MapScene, cam: THREE.PerspectiveCamera, top = 0, bottom = 0): void {
+  type Tag = { lbl: Rect; badge: Rect };
+  const k = cam.projectionMatrix.elements[5], pad = 0.004, edge = 0.008, step = 0.004;   // NDC per sprite unit
+  const ax = cam.aspect / k, ay = 1 / k;                                                  // half the view, in sprite units
+  const yTop = ay - 2 * ay * top, yBottom = -ay + 2 * ay * bottom;
+  const spots = S.markers.map((m) => { const v = m.pin.position.clone().project(cam); return { x: v.x * ax, y: v.y * ay }; });
+  const pinW = PLACE_PIN_H * 96 / 124;
+  const pins = spots.map((q) => ({ x0: q.x - pinW / 2, x1: q.x + pinW / 2, y0: q.y - 0.003, y1: q.y + PLACE_PIN_H }));
+  const hits = (a: Rect, b: Rect) => a.x0 < b.x1 + pad && b.x0 < a.x1 + pad && a.y0 < b.y1 + pad && b.y0 < a.y1 + pad;
+  const range = (max: number, both: boolean) => { const out = [0]; for (let d = step; d <= max + 1e-9; d += step) out.push(d, ...(both ? [-d] : [])); return out; };
+  const taken: Rect[] = [];
+  S.markers.forEach((m, i) => {
+    const others = pins.filter((_, j) => j !== i).concat(taken), q = spots[i];
+    // on screen: the tag's rectangles moved by (dx, dy), slid sideways back onto the screen (above and below only)
+    const place = (r: Tag, slide: boolean, dx = 0, dy = 0): Rect[] => [r.lbl, r.badge].map((x) => {
+      const o = { x0: x.x0 + q.x + dx, x1: x.x1 + q.x + dx, y0: x.y0 + q.y + dy, y1: x.y1 + q.y + dy };
+      const sx = !slide ? 0 : o.x0 < -ax + edge ? -ax + edge - o.x0 : o.x1 > ax - edge ? ax - edge - o.x1 : 0;
+      return { ...o, x0: o.x0 + sx, x1: o.x1 + sx };
+    });
+    const local = (rs: Rect[]): Tag => { const [l, b] = rs.map((o) => ({ x0: o.x0 - q.x, x1: o.x1 - q.x, y0: o.y0 - q.y, y1: o.y1 - q.y })); return { lbl: l, badge: b }; };
+    const free = (rs: Rect[]) => rs.every((r) => r.x0 >= -ax && r.x1 <= ax && r.y0 > yBottom + edge && r.y1 < yTop - edge && !others.some((o) => hits(r, o)));
+    let pick: Rect[] | null = null;
+    const h = LBL_H + TAG_GAP + BADGE_H, lw = m.lbl.scale.x;
+    for (const spot of ['above', 'below', 'left', 'right'] as const) {
+      const r = tagRects(m.lbl, m.badge, spot, 0), out = spot === 'left' ? -1 : 1;
+      const moves = spot === 'above' ? [[0, 0]]
+        : spot === 'below' ? range(Math.max(0, lw / 2 - pinW), true).map((dx) => [dx, 0])
+          : range(0.03, false).flatMap((dx) => range(h / 2, true).map((dy) => [out * dx, dy])).sort((u, v) => Math.hypot(u[0], u[1]) - Math.hypot(v[0], v[1]));
+      for (const [dx, dy] of moves) { const rs = place(r, spot === 'above' || spot === 'below', dx, dy); if (free(rs)) { pick = rs; break; } }
+      if (pick) break;
+    }
+    // no side is free: lift above the pin, each time just past whatever it still overlaps
+    for (let lift = 0, n = 0; !pick && n < 20; n++) {
+      const rs = place(tagRects(m.lbl, m.badge, 'above', lift), true), b = rs.flatMap((r) => others.filter((o) => hits(r, o)));
+      if (!b.length) pick = rs;
+      else lift += Math.max(...b.map((o) => o.y1 + pad - Math.min(...rs.map((x) => x.y0)))) + 1e-4;
+    }
+    pick ??= place(tagRects(m.lbl, m.badge, 'above', 0), true);
+    setTag(m.lbl, m.badge, local(pick));
+    taken.push(...pick);
+  });
+}
+
 export function buildMapScene(M: EpisodeModel): MapScene {
   const BM = M.map;
   const scene = new THREE.Scene();
@@ -141,20 +210,17 @@ export function buildMapScene(M: EpisodeModel): MapScene {
   const xs = PLACES.map((p) => p.map.x), zs = PLACES.map((p) => p.map.z);
   const span = Math.max(Math.max(...xs) - Math.min(...xs), (Math.max(...zs) - Math.min(...zs)) * 1.6, 0);
   const homeDist = Math.max(HOME_MIN, span * HOME_PER_SPAN);
-  const labelStack = RULES.labelStackUnits * homeDist / HOME_BERLIN;   // closer view, labels overlap only when closer
   const ringGeo = new THREE.RingGeometry(RING_R[0], RING_R[1], 48); ringGeo.rotateX(-Math.PI / 2);
   const markers: MapMarker[] = [];
-  PLACES.forEach((pl, pi) => {
-    // places close together (Gorilla and the DELTA Campus, 1 km) stack their labels instead of overlapping
-    const stack = PLACES.slice(0, pi).filter((q) => Math.hypot(q.map.x - pl.map.x, q.map.z - pl.map.z) < labelStack).length;
+  PLACES.forEach((pl) => {
     const at = new THREE.Vector3(pl.map.x, 0.3, pl.map.z);
     const pin = placePin(PLACE_PIN_H); pin.position.copy(at); scene.add(pin);
     const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#23252a', transparent: true, opacity: RING_OPACITY, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
     ring.position.set(pl.map.x, 0.06, pl.map.z); ring.renderOrder = 2; scene.add(ring);
-    // heights on screen, from the pin's tip: pin, a small gap, the badge, the label; stacked places one step higher
-    const badgeAt = PLACE_PIN_H + 0.004 + stack * STACK_STEP, lblAt = badgeAt + BADGE_H + 0.002;
-    const badge = pillSprite(pl.count + ' photos', '#7a5ce6', '#ffffff', BADGE_H, true); badge.center.set(0.5, -badgeAt / BADGE_H); badge.position.copy(at); scene.add(badge);
-    const lbl = pillSprite(pl.name + ' · ' + fmt(pl.from), 'rgba(255,255,255,0.97)', '#23252a', LBL_H, true); lbl.center.set(0.5, -lblAt / LBL_H); lbl.position.copy(at); scene.add(lbl);
+    // above the pin to start with; placeLabels moves them where they don't overlap another place's at the opening view
+    const badge = pillSprite(pl.count + ' photos', '#7a5ce6', '#ffffff', BADGE_H, true); badge.position.copy(at); scene.add(badge);
+    const lbl = pillSprite(pl.name + ' · ' + fmt(pl.from), 'rgba(255,255,255,0.97)', '#23252a', LBL_H, true); lbl.position.copy(at); scene.add(lbl);
+    setTag(lbl, badge, tagRects(lbl, badge, 'above', 0));
     const parts = [pin, ring, lbl, badge]; parts.forEach((o) => { o.userData.place = pl.id; });
     markers.push({ pl, pin, ring, lbl, badge, parts });
   });

@@ -164,3 +164,22 @@ def test_blocks_become_railings_and_decks():
     assert out["terrace"] == {**props[4], "type": "deck"}      # x 6.8 is on it only because it's turned 90 degrees
     for i in ("barrier_wall", "stage_main", "heart_sculpture"):
         assert out[i]["type"] == "block"
+
+
+def test_short_names_from_real_labels():
+    """The map labels' short names (export.short_name), on the real names and labels of the NYC and Berlin days."""
+    from services.export import SHORT_MAX, short_name
+    cases = [((None, "the New York Stock Exchange on Wall Street"), "New York Stock Exchange"),
+             ((None, "the World Trade Center plaza in Manhattan"), "World Trade Center plaza"),
+             ((None, "Washington Street in Brooklyn"), "Washington Street"),
+             (("Empire Stores", "Empire Stores in DUMBO"), "Empire Stores"),
+             (("Gorilla", "Gorilla Bäckerei"), "Gorilla Bäckerei"),         # the label says more than the map's name
+             (("The DELTA", "The DELTA Campus"), "The DELTA Campus"),       # "The" is part of the name
+             (("Schlachtensee", "the shore of Schlachtensee"), "Schlachtensee"),
+             ((None, "a lakeside meadow in Schlachtensee"), "A lakeside meadow"),
+             ((None, None), "")]
+    for args, want in cases:
+        assert short_name(*args) == want
+    assert short_name("Gorilla", "Gorilla Bäckerei", "Gorilla") == "Gorilla"     # the venue call's own short name wins
+    long = short_name(None, "the long grassy riverside promenade of the old harbour")
+    assert len(long) <= SHORT_MAX and not long.endswith((" of", " the"))

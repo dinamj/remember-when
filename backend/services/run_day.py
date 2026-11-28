@@ -349,7 +349,7 @@ def run(day, redo=None, on_step=None):
         pn = venues.get(site, {}).get("place_name", {})
         o = osm.get(site, {})
         return {"name": pn.get("pick") if pn.get("pick") not in (None, "none") else None,
-                "label": pn.get("label"), "name_check": pn.get("why"), "area": o.get("area"), "street": o.get("street"),
+                "label": pn.get("label"), "short_name": pn.get("short_name"), "name_check": pn.get("why"), "area": o.get("area"), "street": o.get("street"),
                 "osm_candidates": o.get("candidates", [])}
 
     # everything the later steps (script, awards, app) need, in one file

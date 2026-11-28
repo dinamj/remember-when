@@ -136,7 +136,7 @@ export default function Join() {
               </button>
             </div>
             {pronounChoice === 'other' && (
-              <input className="input" aria-label="Your pronouns" placeholder="e.g. xe/xem" value={ownPronouns} onChange={(e) => setOwnPronouns(e.target.value)} autoFocus />
+              <input className="input" aria-label="Your pronouns" value={ownPronouns} onChange={(e) => setOwnPronouns(e.target.value)} autoFocus />
             )}
           </fieldset>
 

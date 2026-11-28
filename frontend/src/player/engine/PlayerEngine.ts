@@ -24,7 +24,7 @@ import { isTravelling, personWhere, type EpisodeModel, type PPhoto, type PPole }
 import { RULES } from '../rules.ts';
 import { clamp, ease, reduceMotion } from '../util.ts';
 import { applyLight } from './lights.ts';
-import { buildMapScene, RING_OPACITY, routeAt, type MapScene } from './mapScene.ts';
+import { buildMapScene, placeLabels, RING_OPACITY, routeAt, type MapScene } from './mapScene.ts';
 import { buildPlaceScene, ensurePoleTextures, type PlaceScene } from './placeScene.ts';
 import { CeremonyScene } from './ceremonyScene.ts';
 import { MeshKit } from './textures.ts';
@@ -74,6 +74,9 @@ const PIN_FADE_NEAR = 60, PIN_FADE_FAR = 100;
 const DIVE_DIST = 5, DIVE_ELEV = [0.55, 1.1] as const;
 /** on a dive or a rise, the pins, labels, avatars and photos fade out below OVERLAY_FADE[1] (map units from what the
  *  camera looks at) and are gone at OVERLAY_FADE[0], so the map's buildings are all you see before a place opens */
+/** the bands at the top and bottom of the stage that the HUD's cards and the narrator's subtitle cover (px): map
+ *  labels keep out of them at the opening view (placeLabels) */
+const HUD_TOP_PX = 72, SUBTITLE_PX = 104;
 const OVERLAY_FADE = [7, 14] as const;
 /** a place opens from this many times its home distance, zooming in (the diorama about half the view across) */
 const PLACE_FROM_K = 1.5;
@@ -553,6 +556,9 @@ export class PlayerEngine {
     if (this.disposed) return;
     const w = this.stage.clientWidth, h = this.stage.clientHeight; if (!w || !h) return;
     this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    // the map's labels go where they don't overlap at the opening view, which depends on the screen's shape
+    const H = this.homeOf('map'), cam = this.camera.clone();
+    cam.position.copy(H.pos); cam.lookAt(H.target); cam.updateMatrixWorld(); placeLabels(this.map, cam, HUD_TOP_PX / h, SUBTITLE_PX / h);
   }
 
   private loop = (now: number) => {

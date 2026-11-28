@@ -24,6 +24,35 @@ POLE_RADIUS = 1.5        # photos taken within this many metres share a pole in 
 PEOPLE_PALETTE = REPO / "shared/people-palette.js"
 
 
+SHORT_MAX = 24           # characters: a place's short name on the map's labels, the place card and the timeline
+_CUT = re.compile(r" (?:in|on|at|near|by) |, | - ")
+_TAIL = {"of", "the", "a", "an", "and", "at", "in", "on", "by", "near", "to"}
+
+
+def short_name(name, label, given=None):
+    """A place's short display name (about SHORT_MAX characters at most) for the map labels, the place card and the
+    timeline. given: the venue call's own short_name (newer days). Otherwise from the confirmed OSM name and the
+    narrator's label ("the New York Stock Exchange on Wall Street"): the label without a leading "the" and cut before
+    " in ", " on ", " at ", " near ", " by ", ", " or " - ". A short OSM name wins, unless the cut label starts with it
+    and says more ("Gorilla" -> "Gorilla Bäckerei"). Too long: cut at a word boundary."""
+    if given and given.strip() and len(given.strip()) <= SHORT_MAX:
+        return given.strip()
+    lab = (label or "").strip()
+    if not (name and name.startswith("The ") and lab.startswith("The ")):   # "The DELTA" is part of the name, not an article
+        lab = re.sub(r"^[Tt]he ", "", lab)
+    lab = _CUT.split(lab, 1)[0].strip()
+    lab = lab[:1].upper() + lab[1:]
+    if name and len(name) <= SHORT_MAX:
+        return lab if lab.lower().startswith(name.lower()) and len(lab) <= SHORT_MAX else name
+    s = lab or (name or "").strip()
+    if len(s) > SHORT_MAX:
+        words = s[:SHORT_MAX + 1].split(" ")
+        s = " ".join(words[:-1]) if len(words) > 1 else s[:SHORT_MAX]
+        while " " in s and s.rsplit(" ", 1)[1].lower() in _TAIL:
+            s = s.rsplit(" ", 1)[0]
+    return s
+
+
 def seconds(text):
     return round(max(MIN_SECONDS, len(text.split()) / WORDS_PER_SECOND + PAD), 1)
 
@@ -130,7 +159,8 @@ def export(day, genre):
         c = chapters.get(pl["id"], {"title": "", "intro": "", "stops": []})
         stops = [{"photo": s["photo"], "gag": s["gag"] or None, **line(s["line"])} for s in c["stops"]]
         places.append({
-            "id": pl["id"], "site": pl.get("site", pl["id"]), "name": pl.get("name"), "label": pl.get("label"), "area": pl.get("area"), "street": pl.get("street"),
+            "id": pl["id"], "site": pl.get("site", pl["id"]), "name": pl.get("name"), "label": pl.get("label"),
+            "short_name": short_name(pl.get("name"), pl.get("label"), pl.get("short_name")), "area": pl.get("area"), "street": pl.get("street"),
             "lat": pl["centre"][0], "lng": pl["centre"][1], "from": hhmm(pl["from"]), "to": hhmm(pl["to"]), "photo_count": pl["count"],
             "chapter": {"title": c["title"], "intro": line(c["intro"]), "stops": stops},
             "poles": poles([s["photo"] for s in stops], camera_at, {x["id"]: x["by"] for x in ph_out}, layouts[pl["id"]]),

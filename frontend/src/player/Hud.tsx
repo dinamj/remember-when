@@ -27,16 +27,18 @@ export default function Hud({ M, ui, ctl }: { M: EpisodeModel; ui: PlayerUi; ctl
   const pl = isMap || isCer ? null : M.places.find((p) => p.id === ui.active) ?? null
   const chip = modeChipAt(M, ui.t, ui.active)
   const indoor = !!pl && !pl.outdoor
+  // the title is the place's short name; the narrator's longer label goes under it when it says more
+  const longer = !!pl && pl.label.toLowerCase() !== pl.name.toLowerCase()
   return (
     <div className="hud">
       <button className="pill backtomap" type="button" hidden={isMap} onClick={() => ctl?.backToMap()}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         Map of the day
       </button>
-      <div className="placecard">
+      <div className="placecard" title={pl && longer ? pl.label : undefined}>
         <b>{isCer ? 'Award ceremony' : pl ? pl.name : M.dayName}</b>
         <span>{isCer ? M.dayName + ' · ' + M.ceremony.length + ' stars to give'
-          : pl ? pl.sub + ' · ' + fmt(pl.from) + ' to ' + fmt(pl.to) : [M.city, M.places.length + ' places', M.photoCount + ' photos'].filter(Boolean).join(' · ')}</span>
+          : pl ? (longer ? pl.label : pl.sub) + ' · ' + fmt(pl.from) + ' to ' + fmt(pl.to) : [M.city, M.places.length + ' places', M.photoCount + ' photos'].filter(Boolean).join(' · ')}</span>
       </div>
       {chip && (
         <div className="modechip">

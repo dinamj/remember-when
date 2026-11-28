@@ -61,8 +61,10 @@ export interface EpisodePole {
 export interface EpisodePlace {
   id: string;
   site: string;
-  name: string;
+  name: string | null;
   label: string | null;
+  /** short display name (export.short_name); older episode files lack it, then shortName() makes it */
+  short_name?: string | null;
   area: string | null;
   street?: string | null;
   lat: number;
@@ -280,7 +282,10 @@ export interface PPole {
 
 export interface PPlace {
   id: string;
+  /** the short name (map labels, place card, timeline, "On the way to …") */
   name: string;
+  /** the narrator's longer label, capitalised ("The World Trade Center plaza in Manhattan"); the name if there's none */
+  label: string;
   sub: string;
   from: number;
   to: number;
@@ -379,6 +384,27 @@ export function toMapOf(map: Pick<DayMap, 'origin'>) {
   return (lat: number, lng: number) => ({ x: (lng - map.origin[0]) * 111320 * Math.cos(map.origin[1] * Math.PI / 180) / U, z: -(lat - map.origin[1]) * 111320 / U });
 }
 
+const SHORT_MAX = 24;
+const SHORT_TAIL = new Set(['of', 'the', 'a', 'an', 'and', 'at', 'in', 'on', 'by', 'near', 'to']);
+
+/** A place's short display name, for episode files written before export.py had short_name. The same rule as
+ *  export.short_name: a short OSM name, or the label without a leading "the", cut before " in ", " on ", " at ",
+ *  " near ", " by ", ", " or " - "; the cut label when it starts with the OSM name and says more ("Gorilla Bäckerei"). */
+export function shortName(name: string | null | undefined, label: string | null | undefined): string {
+  let lab = (label || '').trim();
+  if (!(name && name.startsWith('The ') && lab.startsWith('The '))) lab = lab.replace(/^[Tt]he /, '');
+  lab = lab.split(/ (?:in|on|at|near|by) |, | - /)[0].trim();
+  lab = lab.slice(0, 1).toUpperCase() + lab.slice(1);
+  if (name && name.length <= SHORT_MAX) return lab.toLowerCase().startsWith(name.toLowerCase()) && lab.length <= SHORT_MAX ? lab : name;
+  let s = lab || (name || '').trim();
+  if (s.length > SHORT_MAX) {
+    const words = s.slice(0, SHORT_MAX + 1).split(' ');
+    s = words.length > 1 ? words.slice(0, -1).join(' ') : s.slice(0, SHORT_MAX);
+    while (s.includes(' ') && SHORT_TAIL.has(s.slice(s.lastIndexOf(' ') + 1).toLowerCase())) s = s.slice(0, s.lastIndexOf(' '));
+  }
+  return s;
+}
+
 export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   const { ep, fileBase } = loaded;
   const photoUrl = (p: EpisodePhoto) => p.url || (p.file && isUrl(p.file) ? p.file : p.file && fileBase ? fileBase + p.file : '') || p.thumb || '';
@@ -404,7 +430,7 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
     const stopLine = Object.fromEntries(pl.chapter.stops.map((s) => [s.photo, s]));
     const venue = venueOf(L);
     const place = {
-      id: pl.id, name: pl.label ? pl.label[0].toUpperCase() + pl.label.slice(1) : pl.name, sub: [venue.kind, pl.area].filter(Boolean).join(' · '),
+      id: pl.id, name: pl.short_name || shortName(pl.name, pl.label), label: pl.label ? pl.label[0].toUpperCase() + pl.label.slice(1) : pl.name || pl.id, sub: [venue.kind, pl.area].filter(Boolean).join(' · '),
       from: T(pl.from), to: T(pl.to), count: pl.photo_count, color: PLACE_COLORS[i % PLACE_COLORS.length], map: toMap(pl.lat, pl.lng),
       layout: L, outdoor: !venue.indoor, intro: pl.chapter.intro, title: pl.chapter.title, poles: [] as PPole[],
     } satisfies PPlace;
@@ -434,7 +460,7 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
     const pts = tr.pts.flatMap(metresOf), t0 = T(tr.depart), t1 = T(tr.arrive);
     routes.push({ mode: 'route', pts, label: 'On the way to ' + to, m: tr.m, min: Math.round(t1 - t0) });
     legT.push([t0, t1]);
-    legLines.push(fmt(t0) + '. On to ' + to + '.');
+    legLines.push(fmt(t0) + '. On to ' + b.label.replace(/^The /, 'the ') + '.');   // the narrator: the long label
     // photos taken on the way (the pipeline's on_the_way, with their GPS): passed where the route comes nearest to them
     const onWay = ep.photos.filter((p) => p.gps && p.on_the_way && p.on_the_way[0] === tr.from && p.on_the_way[1] === tr.to)
       .map((p) => { const [x, z] = metresOf(p.gps!), f = nearestOnRoute(pts, x, z); return { p, x, z, f }; })

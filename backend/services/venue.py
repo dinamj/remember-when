@@ -122,7 +122,8 @@ def schema(photo_ids, names, osm_names=()):
         "place_name": {"type": "object", "properties": {
             "pick": {"type": "string", "enum": list(osm_names) + ["none"], "description": "The map candidate these photos show, or 'none'."},
             "why": {"type": "string", "description": "What in the photos confirms or contradicts it, a few words."},
-            "label": {"type": "string", "description": "How a narrator names this place, a few words."}},
+            "label": {"type": "string", "description": "How a narrator names this place, a few words."},
+            "short_name": {"type": "string", "description": "1-3 words for a map label: how locals call the spot ('Wall Street', 'DUMBO')."}},
             "required": ["pick", "why", "label"]},
     }, "required": ["observations", "venue", "reference_photo", "plinth", "edges", "zones", "props", "photos", "scene", "place_name"]}
 
@@ -166,6 +167,8 @@ PLACE NAME
 - place_name.pick: the candidate the photos actually show (a sign, the kind of place, what people do there). 'none' if none fits.
 - place_name.label: how a narrator would name the place: the picked name made readable ("the Gorilla bakery"),
   or a plain description with the area if none fits ("a lakeside meadow in Schlachtensee").
+- place_name.short_name: 1-3 words for the map label, how locals would call the spot ("Wall Street", "DUMBO",
+  "Gorilla Bäckerei", "Schlachtensee"). At most 24 characters, no leading "the".
 
 COORDINATES
 - Metres. The plinth is centred on (0, 0). x points east, z points south. at = [x, z] of the prop's centre.

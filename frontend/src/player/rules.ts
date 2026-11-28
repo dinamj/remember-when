@@ -23,8 +23,6 @@ export const PLAYER_RULES = {
   // day
   coldOpenMs: 3500,         // draft: clock runs from the start of the day to the first place
   closingMs: 2400,          // draft: clock runs to the end of the day before the ceremony
-  // map labels
-  labelStackUnits: 40,      // draft: places closer than this (map units of 50 m, so 2 km) stack their labels
   // award ceremony (fixed beats; they don't follow the narration line lengths yet). Used from step 6 on.
   cerOpenMs: 2800,          // draft: "Everybody on stage, please."
   cerTeaseMs: 2800,         // draft: drumroll while the tease is read
