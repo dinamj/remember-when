@@ -4,8 +4,8 @@
   min-height: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(360px, 1fr);
-  grid-template-rows: auto 1fr auto;
-  grid-template-areas: "stage brand" "stage main" "stage foot";
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "stage brand" "stage main";
   column-gap: clamp(32px, 5vw, 80px);
   padding: 16px clamp(28px, 5vw, 72px) 16px 16px;
   background: transparent;
@@ -44,11 +44,9 @@
 .landing-signin { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; max-width: 360px; }
 .landing-reason { margin: 0; font-weight: 600; color: var(--accent-deep); }
 .landing-google { width: 100%; gap: 12px; }
-/* the demo login (backend/demo.py): right under Google, plainer, with one quiet line */
+/* the demo login (backend/demo.py): right under Google, plainer */
 .landing-demo { width: 100%; }
-.landing-demo-note { margin: -4px 0 0; font-size: 13px; line-height: 1.5; }
 .landing-notice { margin: 0; background: var(--accent-soft); color: var(--accent-deep); border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.5; }
-.landing-foot { grid-area: foot; margin: 0; padding-bottom: 18px; font-size: 13px; }
 
 @media (prefers-reduced-motion: reduce) {
   .landing-sub .line { animation: none; }
@@ -58,19 +56,19 @@
 @media (max-width: 860px) {
   .landing {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto auto;
-    grid-template-areas: "brand" "stage" "main" "foot";
+    grid-template-rows: auto auto auto;
+    grid-template-areas: "brand" "stage" "main";
     padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
   }
   .landing-brand { padding: 14px 0 12px; gap: 10px; }
   .landing-brand .brandmark { width: 42px; height: 42px; }
   .landing-brand .wordmark { font-size: 25px; }
   .landing-stage { min-height: 0; height: min(46vh, 420px); border-radius: 22px; touch-action: pan-y; }
-  .landing-caption { top: 12px; left: 12px; font-size: 11px; padding: 4px 9px; }
+  /* no "Example: …" caption on phones: it runs into the clock */
+  .landing-caption { display: none; }
   .landing-sub { bottom: 12px; width: calc(100% - 24px); padding: 8px 14px 8px 12px; gap: 10px; border-radius: 18px; font-size: 14.5px; }
-  .landing-main { padding: 26px 0 18px; gap: 16px; max-width: 560px; }
+  .landing-main { padding: 26px 0 max(20px, env(safe-area-inset-bottom, 0px)); gap: 16px; max-width: 560px; }
   .landing-main h1 { font-size: clamp(32px, 8.4vw, 42px); }
   .landing-lede { font-size: 15px; }
   .landing-signin { max-width: none; }
-  .landing-foot { padding-bottom: max(20px, env(safe-area-inset-bottom, 0px)); }
 }

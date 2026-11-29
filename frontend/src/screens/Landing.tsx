@@ -111,7 +111,6 @@ export default function Landing() {
           <button className="btn big landing-demo" type="button" onClick={onDemo} disabled={!!busy}>
             {busy === 'demo' ? 'Opening the demo…' : 'Try the demo'}
           </button>
-          <p className="landing-demo-note muted">No account needed: watch a day we made, in a shared demo account.</p>
           {notice && (
             <p className="landing-notice" role="status">
               {notice}
@@ -124,7 +123,6 @@ export default function Landing() {
           )}
         </div>
       </main>
-      <p className="landing-foot muted">Only the people in a day see its photos.</p>
     </div>
   )
 }
