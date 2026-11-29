@@ -180,7 +180,7 @@ refresh_token_reuse_interval = 10
 enable_signup = true
 # Allow/disallow anonymous sign-ins to your project.
 # On, but the app no longer signs in anonymously (sign-in first with Google): only old anonymous sessions link
-# Google, and the tests need anonymous users for the merge. On `lore` Robin sets it in the dashboard.
+# Google, and the tests need anonymous users for the merge. On the hosted project it's set in the dashboard.
 enable_anonymous_sign_ins = true
 # Allow/disallow testing manual linking of accounts
 # On: an old anonymous session links Google when it signs in. Same setting on `lore`.

@@ -3,16 +3,18 @@ one shared demo account in one click, without Google and without a password. Sup
 app too, with no switch. It replaced the team's test login (test users Ben and Mia, TEST_LOGIN=1).
 
 What the demo account may do (enforced here and in auth.py / days.py, the app's dialogs only explain it):
-- see exactly one day, DEMO_DAY, as its host would see it (people, photos, Watch), but without the invite link;
+- see exactly one day, the demo day (demo_day()), as its host would see it (people, photos, Watch), but without the
+  invite link;
 - nothing else: every other day answers 404 as for anyone outside it (also with an invite token), "Your days" lists
-  only DEMO_DAY, and every request that isn't GET or HEAD answers 403 (auth.caller). So no new day, no build, no upload,
+  only the demo day, and every request that isn't GET or HEAD answers 403 (auth.caller). So no new day, no build, no upload,
   no join, no narrator change, no delete, no paid call.
-The demo account owns nothing: DEMO_DAY stays with its real host. No row points at the demo user.
+The demo account owns nothing: the demo day stays with its real host. No row points at the demo user.
 
 How the API knows the demo account: app_metadata.demo = true on its Auth user. Only the secret key can set
 app_metadata (users can edit user_metadata, never app_metadata), and Auth copies it into every access token.
 
-Swap in another demo day: build it under any login, set DEMO_DAY below to its id, commit, ./deploy.sh.
+Which day: REMEMBER_WHEN_DEMO_DAY (environment or .env; ./deploy.sh passes it to Cloud Run). Unset, there is no demo
+day and the demo login answers 503. Swap in another: build it under any login, set the variable to its id, ./deploy.sh.
 
 How the session is made (as the test login did): with the secret key, the server makes sure the demo user exists
 (Auth admin API: email confirmed, no password, app_metadata.demo), asks Auth for a magic link (admin generate_link,
@@ -28,8 +30,11 @@ import store
 
 router = APIRouter()
 
-# The one day the demo account sees: "Big Berlin Hack: the Sunday we met Luna"
-DEMO_DAY = "big-berlin-hack-the-sunday-we-met-luna-jqhn"
+
+def demo_day() -> str | None:
+    """The one day the demo account sees (REMEMBER_WHEN_DEMO_DAY), or None when it isn't set."""
+    return (store.setting("DEMO_DAY") or "").strip() or None
+
 
 # example.com can't receive mail, so a magic link could never reach anyone even if Auth sent one
 DEMO_EMAIL = "demo@example.com"
@@ -59,6 +64,8 @@ def demo_login():
     """A session for the demo account: {access_token, refresh_token, expires_in, expires_at, token_type}."""
     if not store.supabase():
         raise HTTPException(404, "Not Found")   # local mode has no logins
+    if not demo_day():
+        raise HTTPException(503, "The demo isn't set up on this server.")
     secret = os.environ["SUPABASE_SECRET_KEY"]
     flag = {"demo": True}
     with httpx.Client(timeout=15) as http:

@@ -31,7 +31,7 @@ PAID_BUILDS_PER_USER paid builds (the paid_builds table, Supabase backend only; 
 build whose estimate is paid counts, and it counts when it starts, in the transaction that inserts the job, so a 4th
 can't start (429 with a message for the Build screen). A free build (all cached) never counts and always runs. A paid
 build that fails having spent nothing (no step reported dollars or credits) gives its build back; an interrupted one
-doesn't (we can't tell what it spent). A login marked unlimited isn't capped.
+doesn't (we can't tell what it spent). A login marked unlimited (set by hand) isn't capped.
 """
 import contextlib
 import json

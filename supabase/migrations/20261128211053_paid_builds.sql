@@ -7,7 +7,7 @@
 -- gives its build back.
 --
 -- No foreign key to days or jobs on purpose: deleting a day doesn't give builds back. The row goes with its login.
--- unlimited: set by hand for the owner's account (not in this file).
+-- unlimited: set by hand for the team's own logins (not in this file).
 
 create table public.paid_builds (
   user_id uuid primary key references auth.users (id) on delete cascade,

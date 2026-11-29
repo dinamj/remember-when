@@ -922,7 +922,7 @@ def test_demo_account_reads_one_day_and_changes_nothing(api, users, supa, monkey
     day = make_day(api, host, "Demo day")
     other = make_day(api, host, "Someone's day")
     assert join(api, day, host, "Mia", "fuchsia", host="true").status_code == 201
-    monkeypatch.setattr(demo, "DEMO_DAY", day["id"])
+    monkeypatch.setenv("REMEMBER_WHEN_DEMO_DAY", day["id"])
     try:
         r = api.post("/api/demo-login")
         assert r.status_code == 200, r.text

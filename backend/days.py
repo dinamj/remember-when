@@ -15,7 +15,7 @@ route but palette and genres needs a real login (auth.py: Google; an anonymous o
 - remove a person: the host, anyone but the host's own person; a guest, only their own person (leaving the day);
 - list "your days" (GET /days): only the caller's own, as host or person;
 - move an old anonymous login's days to the caller (POST /me/merge): with that login's token (merge_logins).
-- the demo account (demo.py): sees only demo.DEMO_DAY, as its host would, without the invite token; changes
+- the demo account (demo.py): sees only demo.demo_day(), as its host would, without the invite token; changes
   nothing (auth.caller refuses everything but GET and HEAD).
 No people.json in Storage: the build writes it from the rows (step 3).
 """
@@ -105,7 +105,7 @@ def open_day(r, day_id: str, who: Caller, token: str | None = None) -> Access:
     if who.demo:
         # the demo day only, as its host sees it (auth.caller already refused every change); every other day is
         # missing for it, invite token or not
-        if day_id != demo.DEMO_DAY:
+        if day_id != demo.demo_day():
             raise no_day(day_id)
         me = r.person(day_id, d["host_person"]) if d["host_person"] else None
         return Access(d, me, True, demo=True)
@@ -397,7 +397,7 @@ def my_days(who: Caller = Depends(caller)):
     is_host is None there (the browser remembers it, frontend/src/me.ts)."""
     with store.repo() as r:
         if who.demo:   # the demo account: only the demo day (demo.py), as its host
-            d = r.day(demo.DEMO_DAY)
+            d = r.day(demo.demo_day()) if demo.demo_day() else None
             rows = [{**d, "is_host": True, "built_job": r.latest_job(d["id"], status="done") is not None}] if d else []
         else:
             rows = r.user_days(who.user_id) if store.supabase() else r.all_days()
