@@ -6,7 +6,7 @@ reviewer returns no patches.
 
 Cached in <day>/out/review/<key>.json with every round's answer, keyed by the venue result it reviews (cache_key):
 a rebuild from the cache applies the same patches without rendering or calling, so it stays byte-identical, and it
-works where nothing can render (Cloud Run). Code changes to the layout (to_layout, the placement rules) keep the
+works where nothing can render. Code changes to the layout (to_layout, the placement rules) keep the
 cached review; bump VERSION to redo them all. The screenshots of each round are kept next to it
 (out/review/<key>/r1-top.jpg ...) to look at, never read back.
 

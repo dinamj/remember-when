@@ -72,7 +72,7 @@ def estimate(day, genres, script_models=(SCRIPT_MODEL,), steps=None, redo=None):
     - venue: out/venue/<venue.cache_key>.json per site (places from photos.group_places; revisits share a site), keyed
       by the photos sent, the names and the map lookup (out/places-osm.json; a place not looked up yet is uncached).
     - review: out/review/<review.cache_key>.json per site, keyed by the venue result it reviews; counts review.ROUNDS
-      calls per uncached site, or none (with a warning) where nothing can render (render.available: Cloud Run).
+      calls per uncached site, or none (with a warning) where nothing can render (render.available).
     - script: script.cache_file, keyed by the day text from day.json and the layouts; awards: awards.cache_file, keyed
       by the award facts and the Neon script's gags. When run-day runs first and would change day.json (anything
       uncached above, or out/day-inputs.json differs from the current inputs), every script and ceremony counts as a

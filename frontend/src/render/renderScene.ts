@@ -15,6 +15,10 @@ export interface RenderOptions {
   height?: number;
   /** JPEG quality, 0-1 */
   quality?: number;
+  /** multisampling (costly in software WebGL); only the page's first render sets it */
+  antialias?: boolean;
+  /** shadow map size in pixels */
+  shadowSize?: number;
 }
 
 export interface RenderedView {
@@ -35,19 +39,11 @@ export function renderScene(layout: SceneLayout, opts: RenderOptions = {}): Rend
   const venue: Venue = layout.venue && typeof layout.venue === 'object' ? layout.venue : { kind: String(layout.venue || 'venue'), indoor: true, ground: 'floor' };
   const indoor = venue.indoor !== false;
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(1);
+  const renderer = sharedRenderer(opts.antialias ?? true);
   renderer.setSize(w, h);
-  renderer.setClearColor(BACKGROUND, 1);
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  pmrem.dispose();
+  scene.environment = environment!;
 
   const kit = createSceneKit();
   const built = kit.buildScene(layout, { markers: false, tag: false });
@@ -60,7 +56,7 @@ export function renderScene(layout: SceneLayout, opts: RenderOptions = {}): Rend
   const key = new THREE.DirectionalLight(indoor ? 0xfff6ea : 0xfff0dc, indoor ? 2.6 : 2.9);
   key.position.set(indoor ? -9 : -14, 22, indoor ? 15 : 10);
   key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.mapSize.set(opts.shadowSize ?? 2048, opts.shadowSize ?? 2048);
   Object.assign(key.shadow.camera, { left: -R - 2, right: R + 2, top: R + 2, bottom: -R - 2, near: 5, far: 80 });
   key.shadow.camera.updateProjectionMatrix();
   key.shadow.bias = -0.0004;
@@ -102,9 +98,39 @@ export function renderScene(layout: SceneLayout, opts: RenderOptions = {}): Rend
     out.push({ name, label, image: renderer.domElement.toDataURL('image/jpeg', q) });
   }
 
-  renderer.dispose();
-  renderer.forceContextLoss();
+  // free this scene's geometry, materials and textures; the renderer and its compiled shaders stay for the next one
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.geometry?.dispose();
+    for (const mat of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
+      mat.map?.dispose();
+      mat.alphaMap?.dispose();
+      mat.dispose();
+    }
+  });
+  renderer.renderLists.dispose();
   return out;
+}
+
+// One renderer for every render of the page: in software WebGL compiling the shaders takes most of a render (about
+// 8 of 20 s on one CPU), and three.js keeps the compiled programs on the renderer, so later places are faster.
+let shared: THREE.WebGLRenderer | null = null;
+let environment: THREE.Texture | null = null;
+function sharedRenderer(antialias: boolean) {
+  if (shared) return shared;
+  const renderer = new THREE.WebGLRenderer({ antialias, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setClearColor(BACKGROUND, 1);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmrem.dispose();
+  shared = renderer;
+  return renderer;
 }
 
 // The top view with the metre numbers, the compass letters, each prop's id and each person's name drawn on it.

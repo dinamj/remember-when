@@ -524,7 +524,7 @@ def run(day, redo=None, on_step=None):
 
     # 4b: visual review per site (review.py): render the first visit's scene, Neon compares it with the photos and
     # returns patches, at most 2 rounds; cached by the venue result in out/review/. The patches go on every visit's
-    # layout. Without a renderer (Cloud Run) an uncached review skips; a failed one leaves the layouts as they are.
+    # layout. Without a renderer (no Playwright or browser) an uncached review skips; a failed one leaves the layouts as they are.
     review_cost, reviewed, notes = 0.0, 0, []
     step("review", "running", f"0/{len(stored)} places", cost=0.0)
 

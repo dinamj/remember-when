@@ -1,7 +1,12 @@
-# Only what the image needs (Dockerfile): backend/ and shared/. Never the settings.
+# Only what the image needs (Dockerfile): backend/, shared/ and frontend/ (for the render page). Never the settings.
 *
 !backend/
 !shared/
+!frontend/
+frontend/node_modules/
+frontend/dist/
+frontend/dist-render/
+frontend/public/
 .env*
 **/__pycache__/
 **/.DS_Store
