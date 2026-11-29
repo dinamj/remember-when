@@ -7,7 +7,11 @@ import { useAccount } from '../useAccount.ts'
 /** Top bar, Supabase backend only: the Google account's initials, a card with name, email and "Sign out", and once a
  *  notice after coming back from Google. Small on purpose: the app is not about accounts. Signing in happens on the
  *  landing page (screens/Landing.tsx). */
-export default function AccountMenu() {
+const AVATAR_KEY = 'rw.avatar'
+
+/** starting: the app is still loading the login (App.tsx). The avatar shown last time stands in, so the buttons
+ *  beside it don't move when it comes (no layout shift). */
+export default function AccountMenu({ starting = false }: { starting?: boolean }) {
   const { account, notice } = useAccount()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
@@ -36,7 +40,10 @@ export default function AccountMenu() {
     }
   }, [shown, close])
 
-  if (!account || !signedIn(account)) return null
+  if (!account || !signedIn(account)) {
+    const last = starting ? readAvatar() : null
+    return last ? <div className="acct" aria-hidden="true"><span className="acct-avatar">{last}</span></div> : null
+  }
 
   async function onSignOut() {
     setBusy(true)
@@ -49,6 +56,7 @@ export default function AccountMenu() {
   }
 
   const label = account.name ?? account.email ?? 'Google account'
+  saveAvatar(initials(label) || 'G')
   return (
     <div className="acct" ref={box}>
       <button className="acct-avatar" type="button" aria-expanded={shown} aria-label={`Signed in as ${label}`} title={label} onClick={() => (shown ? close() : setOpen(true))}>
@@ -70,4 +78,20 @@ export default function AccountMenu() {
       )}
     </div>
   )
+}
+
+function readAvatar(): string | null {
+  try {
+    return localStorage.getItem(AVATAR_KEY)
+  } catch {
+    return null
+  }
+}
+
+function saveAvatar(text: string) {
+  try {
+    if (localStorage.getItem(AVATAR_KEY) !== text) localStorage.setItem(AVATAR_KEY, text)
+  } catch {
+    /* private mode */
+  }
 }

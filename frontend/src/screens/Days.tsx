@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { getDay, listMyDays, steadyUrl, type Day, type MyDay, type PaletteColor } from '../api.ts'
+import { cacheDay, cacheDayList, cachedDay, cachedDayList } from '../cache.ts'
 import { rememberDayCount } from '../components/dayCount.ts'
 import { DayCardFootSkeleton, DaysGridSkeleton } from '../components/Skeletons.tsx'
 import { coverFor, lastCover, type Cover } from '../dayCovers.ts'
@@ -20,12 +21,18 @@ const FACES = 4
 export default function Days() {
   const userId = useAccount().account?.userId
   const palette = usePalette()
-  const [days, setDays] = useState<MyDay[] | null>(null)
+  // the list and details from earlier in this page load at once (cache.ts), refreshed below
+  const [days, setDays] = useState<MyDay[] | null>(cachedDayList)
   const [error, setError] = useState<string | null>(null)
-  const [details, setDetails] = useState<Record<string, Day>>({})
+  const [details, setDetails] = useState<Record<string, Day>>(() =>
+    Object.fromEntries((cachedDayList() ?? []).flatMap((d) => { const c = cachedDay(d.id); return c ? [[d.id, c]] : [] })),
+  )
   /** days whose details failed to load: their cards drop the grey foot */
   const [noDetail, setNoDetail] = useState<Record<string, true>>({})
-  const [covers, setCovers] = useState<Record<string, Cover>>({})
+  // the covers drawn last time at once for a list already known (they carry the places count of the card's pill)
+  const [covers, setCovers] = useState<Record<string, Cover>>(() =>
+    Object.fromEntries((cachedDayList() ?? []).flatMap((d) => { const c = lastCover(d.id); return c ? [[d.id, c]] : [] })),
+  )
 
   useEffect(() => {
     if (supabaseMode() && !userId) return   // signed out: the landing page replaces this screen
@@ -35,6 +42,7 @@ export default function Days() {
       .then((list) => {
         if (!alive) return
         setDays(list)
+        cacheDayList(list)
         rememberDayCount(list.length)
         // the covers drawn last time at once, then per day its people and counts, and its cover checked (drawn
         // anew after a new build; the drawing itself goes one at a time, three/dayCover.ts)
@@ -43,6 +51,7 @@ export default function Days() {
         for (const { id } of list) {
           getDay(id)
             .then(async (d) => {
+              cacheDay(d)
               if (!alive) return
               setDetails((was) => ({ ...was, [id]: d }))
               const c = await coverFor(d)
@@ -91,7 +100,7 @@ export default function Days() {
       ) : (
         <ul className="days-grid">
           {days.map((d) => (
-            <DayCard key={d.id} day={d} detail={details[d.id]} loading={!details[d.id] && !noDetail[d.id]} cover={covers[d.id]} palette={palette} />
+            <DayCard key={d.id} day={d} detail={details[d.id]} loading={!noDetail[d.id] && !(details[d.id] && covers[d.id])} cover={covers[d.id]} palette={palette} />
           ))}
         </ul>
       )}
@@ -134,7 +143,7 @@ function DayCard({ day, detail, loading, cover, palette }: { day: MyDay; detail?
           {host ? ' · host' : supabaseMode() ? ' · guest' : ''}
         </div>
         {/* while its people and counts load, a grey foot keeps the card's height */}
-        {loading ? <DayCardFootSkeleton /> : (people.length > 0 || badges.length > 0) && (
+        {loading ? <DayCardFootSkeleton built={day.built} /> : (people.length > 0 || badges.length > 0) && (
           <div className="daycard-foot">
             {people.length > 0 && (
               <span className="faces" aria-label={`${plural(people.length, 'person', 'people')}: ${people.map((p) => p.name).join(', ')}`}>

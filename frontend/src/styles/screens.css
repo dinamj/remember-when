@@ -27,8 +27,14 @@
 .panel h2 { font-size: 19px; }
 .invite { display: flex; gap: 14px; align-items: center; }
 .qr { width: 96px; height: 96px; border-radius: 14px; border: 1px solid var(--line); box-shadow: var(--shadow-sm); background: #ffffff; flex-shrink: 0; image-rendering: pixelated; }
-.linkrow { display: flex; gap: 8px; align-items: center; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 6px 6px 6px 12px; font-family: var(--mono); font-size: 13px; }
-.linkrow span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -webkit-user-select: all; user-select: all; }
+/* beside the QR code: one line, then "Copy link" and the share button (paper plane, only with a share sheet). The link
+   itself isn't written out */
+.invite-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: 1; }
+.invite-side p { margin: 0; font-size: 13px; line-height: 1.45; }
+.invite-actions { display: flex; gap: 8px; }
+.invite-actions .btn { min-height: 42px; padding: 0 14px; font-size: 14px; }
+.invite-actions .btn:first-child { flex: 1 1 auto; }
+.invite-actions .invite-share { flex: 0 0 42px; padding: 0; }
 .people { display: flex; flex-direction: column; }
 .person { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .person:last-child { border-bottom: 0; }

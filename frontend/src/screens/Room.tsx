@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type DragEvent } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
-import { deleteDay, getGenres, getPhotos, removePerson, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
+import { deleteDay, getPhotos, removePerson, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
+import { cachePhotos, cachedPhotos, fetchGenres, rememberRoomShape, roomShape, savedGenres, type RoomShape } from '../cache.ts'
 import InviteCard from '../components/InviteCard.tsx'
-import { GenresSkeleton, RoomSkeleton, SkText, ThumbsSkeleton } from '../components/Skeletons.tsx'
+import { GenresSkeleton, MissingWarning, RoomSkeleton, SkText, ThumbsSkeleton } from '../components/Skeletons.tsx'
 import { clock, formatDate, initials, plural } from '../format.ts'
 import { amHost as callerIsHost, clearMe, getMe, myPerson } from '../me.ts'
 import { supabaseMode } from '../session.ts'
@@ -39,12 +40,18 @@ export default function Room() {
   const supa = supabaseMode()
   const { day, error, notFound, reload, setDay } = useDay(dayId, POLL_MS)
   const palette = usePalette()
-  const [genres, setGenres] = useState<Genre[]>([])
+  const [genres, setGenres] = useState<Genre[]>(savedGenres)
   const [removing, setRemoving] = useState<string | null>(null)   // the person whose "Remove" the host opened
 
   useEffect(() => {
-    getGenres().then(setGenres).catch(() => {})
+    fetchGenres().then(setGenres).catch(() => {})
   }, [])
+
+  // the Room's shape for its skeleton next time (cache.ts): nothing moves when the day comes in
+  useEffect(() => {
+    const shape = day && shapeOf(day)
+    if (shape) rememberRoomShape(dayId, shape)
+  }, [day, dayId])
 
   // local: this browser hasn't joined the day; Supabase: the API says who we are, once the day has loaded
   if (!supa && !getMe(dayId)) return <Navigate to={`/d/${dayId}/join`} replace />
@@ -55,7 +62,6 @@ export default function Room() {
   if (!me) return <Navigate to={`/d/${dayId}/join`} replace />
 
   const amHost = callerIsHost(day)
-  const hostPerson = day.people.find((p) => p.id === day.host_person)
   const total = day.people.reduce((n, p) => n + p.photo_count, 0)
   const colorOf = (name: string) => palette.find((c) => c.name === name)
   const watchable = day.has_episode
@@ -104,9 +110,7 @@ export default function Room() {
           </div>
         </div>
         <div className="muted" style={{ fontSize: 13, maxWidth: 380, lineHeight: 1.5 }}>
-          {amHost
-            ? 'You are the host. Only you can build the day, when you think everyone is done.'
-            : `${hostPerson?.name ?? 'The host'} is the host and builds the day when everyone is done. You can keep adding photos until then.`}
+          {hostNote(day, amHost)}
         </div>
       </div>
       <div className="room-grid">
@@ -209,11 +213,8 @@ export default function Room() {
       <div className="buildbar">
         {amHost ? (
           <>
-            <span className="muted" style={{ fontSize: 13 }}>
-              {waitingNote(day)}
-            </span>
             {/* built: watching is the main action, building again (paid) the quieter one */}
-            <button className={watchable ? 'btn big' : 'btn primary big'} type="button" onClick={() => navigate(`/d/${dayId}/build`)} disabled={total === 0}>
+            <button className={watchable ? 'btn big' : 'btn primary big'} type="button" onClick={() => navigate(`/d/${dayId}/build`, { state: { again: day.built } })} disabled={total === 0}>
               {day.built ? 'Build again' : 'Build our day'}
             </button>
             {watchable && (
@@ -225,7 +226,7 @@ export default function Room() {
         ) : (
           <>
             <span className="muted buildnote">
-              {watchable ? 'The day is built. You can watch it now.' : "The host starts the build when everyone's in."}
+              {guestNote(day)}
             </span>
             {watchable && (
               <button className="btn primary big" type="button" onClick={() => navigate(`/d/${dayId}/play`)}>
@@ -379,21 +380,54 @@ function RemovePerson({ day, person, leaving, onCancel, onRemoved }: { day: Day;
   )
 }
 
-function waitingNote(day: Day): string {
-  const none = day.people.filter((p) => p.photo_count === 0).map((p) => p.name)
-  if (day.people.length === 0 || none.length === day.people.length) return 'Nobody has added photos yet.'
-  if (none.length === 0) return 'Everyone has added photos.'
-  return `${none.join(', ')} ${none.length === 1 ? "hasn't" : "haven't"} added photos yet.`
+const hostNote = (day: Day, amHost: boolean) =>
+  amHost
+    ? 'You are the host. Only you can build the day, when you think everyone is done.'
+    : `${day.people.find((p) => p.id === day.host_person)?.name ?? 'The host'} is the host and builds the day when everyone is done. You can keep adding photos until then.`
+
+const guestNote = (day: Day) => (day.has_episode ? 'The day is built. You can watch it now.' : "The host starts the build when everyone's in.")
+
+/** The narrator's line, from the real counts. */
+function teaserLine(day: Day): string {
+  const top = [...day.people].sort((a, b) => b.photo_count - a.photo_count)[0]
+  const everyone = day.people.length > 1 && day.people.every((p) => p.photo_count > 0)
+  if (!top || top.photo_count === 0) return 'Nobody has added photos yet. The narrator waits, notebook open.'
+  if (everyone) return `Everyone has added photos. ${top.name} added the most: ${top.photo_count}. Noted.`
+  return `${top.name} added ${plural(top.photo_count, 'photo')}. The narrator is taking notes.`
+}
+
+/** "7 photos · 09:20 to 21:04": how many, and from when to when */
+function photoLine(list: Photo[]): string {
+  const timed = list.filter((p) => p.taken_at)
+  const span = timed.length ? ` · ${clock(timed[0].taken_at)} to ${clock(timed[timed.length - 1].taken_at)}` : ''
+  return plural(list.length, 'photo') + span
+}
+
+/** What the Room's skeleton needs from this day (cache.ts RoomShape); null before joining. */
+function shapeOf(day: Day): Omit<RoomShape, 'missing' | 'photoLine'> | null {
+  const meId = myPerson(day)
+  const me = meId ? day.people.find((p) => p.id === meId) : undefined
+  if (!me) return null
+  const host = callerIsHost(day)
+  return {
+    title: day.name,
+    me: me.name,
+    host,
+    built: day.has_episode,
+    invite: !supabaseMode() || !!day.invite_token,
+    pickable: host && !day.built,
+    genre: day.genre,
+    people: day.people.length,
+    myPhotos: me.photo_count,
+    hostNote: hostNote(day, host),
+    teaser: teaserLine(day),
+    guestNote: guestNote(day),
+  }
 }
 
 /** The narrator warming up, with a line from the real counts. */
 function Teaser({ day }: { day: Day }) {
-  const top = [...day.people].sort((a, b) => b.photo_count - a.photo_count)[0]
-  const everyone = day.people.length > 1 && day.people.every((p) => p.photo_count > 0)
-  let line: string
-  if (!top || top.photo_count === 0) line = 'Nobody has added photos yet. The narrator waits, notebook open.'
-  else if (everyone) line = `Everyone has added photos. ${top.name} added the most: ${top.photo_count}. Noted.`
-  else line = `${top.name} added ${plural(top.photo_count, 'photo')}. The narrator is taking notes.`
+  const line = teaserLine(day)
   return (
     <div className="teaser">
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -410,7 +444,10 @@ function Teaser({ day }: { day: Day }) {
 
 /** Your photos: the drop zone, upload progress, thumbnails and the "no time or place" warning. */
 function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUploaded: () => Promise<void> }) {
-  const [photos, setPhotos] = useState<Photo[] | null>(null)
+  // this page load's copy at once (cache.ts); until the first answer, the warning box as it was last time
+  const [photos, setPhotos] = useState<Photo[] | null>(() => cachedPhotos(dayId, me.id))
+  const [lastMissing] = useState(() => roomShape(dayId)?.missing ?? 0)
+  const [lastLine] = useState(() => roomShape(dayId)?.photoLine ?? '')
   const [over, setOver] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [skipped, setSkipped] = useState<Upload['skipped']>([])
@@ -418,7 +455,10 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
 
   const load = useCallback(async () => {
     try {
-      setPhotos(await getPhotos(dayId, me.id))
+      const list = await getPhotos(dayId, me.id)
+      cachePhotos(dayId, me.id, list)
+      rememberRoomShape(dayId, { missing: list.filter((p) => !p.has_time || !p.has_place).length, photoLine: photoLine(list) })
+      setPhotos(list)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
@@ -459,16 +499,14 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
   }
 
   const list = photos ?? []
-  const missing = list.filter((p) => !p.has_time || !p.has_place).length
-  const timed = list.filter((p) => p.taken_at)
-  const span = timed.length ? ` · ${clock(timed[0].taken_at)} to ${clock(timed[timed.length - 1].taken_at)}` : ''
+  const missing = photos ? list.filter((p) => !p.has_time || !p.has_place).length : lastMissing
 
   return (
     <div className="card panel">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
         <h2>Your photos, {me.name}</h2>
         <span className="muted" style={{ fontSize: 13 }}>
-          {photos ? plural(list.length, 'photo') + span : me.photo_count ? <SkText w={150} /> : ''}
+          {photos ? photoLine(list) : lastLine || (me.photo_count ? <SkText w={150} /> : '')}
         </span>
       </div>
       <label
@@ -497,7 +535,7 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
             </div>
           ) : (
             <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-              Straight from your camera roll, so time and place are kept. Blurry photos are welcome.
+              Straight from your camera roll, so time and place are kept.
             </div>
           )}
         </div>
@@ -538,12 +576,7 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
         </div>
       )}
       {missing > 0 && (
-        <div className="warnbox">
-          <b>
-            {missing === 1 ? '1 photo has' : `${missing} photos have`} no time or place.
-          </b>{' '}
-          They look like screenshots or photos from a messenger. We still use them, but they won't appear on the map.
-        </div>
+        <MissingWarning count={missing} />
       )}
       {skipped.length > 0 && (
         <div>

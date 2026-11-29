@@ -13,6 +13,7 @@
 // sessionStorage meanwhile). The name and email shown come from supabase-js here; the API only ever uses the user id.
 
 import { createClient, type AuthError, type Session, type SupabaseClient } from '@supabase/supabase-js'
+import { clearCache } from './cache.ts'
 
 export type Config =
   | { backend: 'local' }
@@ -303,6 +304,7 @@ export async function signOut(): Promise<string | null> {
   if (!client) return null
   const { error } = await client.auth.signOut({ scope: 'local' })   // 'global' (the default) would sign out every phone
   if (error) return "Couldn't sign out. Try again."
+  clearCache()
   setAccount(null)
   return null
 }

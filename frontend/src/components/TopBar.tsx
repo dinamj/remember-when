@@ -21,7 +21,7 @@ const ICON = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke
 
 /** The top bar: the logo and name on the left; Create and Your days as a pair and the account on the
  *  right. No steps: each page's main button leads to the next step. On phones Create and Your days are icons only. */
-export default function TopBar() {
+export default function TopBar({ starting = false }: { starting?: boolean }) {
   const { pathname } = useLocation()
   const onCreate = pathname === '/'
   const onDays = pathname === '/days'
@@ -51,7 +51,7 @@ export default function TopBar() {
           <span className="yourdays-label">Your days</span>
         </Link>
       </nav>
-      <AccountMenu />
+      <AccountMenu starting={starting} />
     </header>
   )
 }

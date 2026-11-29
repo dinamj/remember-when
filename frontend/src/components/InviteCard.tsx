@@ -1,15 +1,16 @@
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
-import { copyText, linksOnlyWorkHere, shareOrigin } from '../links.ts'
+import { copyText, shareOrigin } from '../links.ts'
 
-/** "Invite friends": the join link as a QR code, plus a copy button. token: the day's invite token (Supabase
- *  backend, the host only), which the link must carry: /d/<id>/join?t=<token>. */
+/** "Invite friends": the join link as a QR code, a "Copy link" button and, where the device has a share sheet, a
+ *  share button (paper plane). The link itself isn't written out, and no hints about how the app runs (it
+ *  should read like the deployed app). token: the day's invite token (Supabase backend, the host only), which the
+ *  link must carry: /d/<id>/join?t=<token>. */
 export default function InviteCard({ dayId, token }: { dayId: string; token?: string }) {
   const link = `${shareOrigin()}/d/${dayId}/join` + (token ? `?t=${encodeURIComponent(token)}` : '')
-  const localOnly = linksOnlyWorkHere()
   const canvas = useRef<HTMLCanvasElement>(null)
-  const linkText = useRef<HTMLSpanElement>(null)
-  const [copied, setCopied] = useState<'yes' | 'failed' | null>(null)
+  const [copied, setCopied] = useState(false)
+  const canShare = typeof navigator.share === 'function'
 
   useEffect(() => {
     const c = canvas.current
@@ -25,16 +26,23 @@ export default function InviteCard({ dayId, token }: { dayId: string; token?: st
 
   useEffect(() => {
     if (!copied) return
-    const id = window.setTimeout(() => setCopied(null), 2000)
+    const id = window.setTimeout(() => setCopied(false), 2000)
     return () => window.clearTimeout(id)
   }, [copied])
 
   async function copy() {
-    if (await copyText(link)) return setCopied('yes')
-    setCopied('failed')
-    // select the link, so it can be copied by hand
-    const span = linkText.current
-    if (span) window.getSelection()?.selectAllChildren(span)
+    if (await copyText(link)) return setCopied(true)
+    // copying blocked (rare): the share sheet if there is one, else the link in a box to copy by hand
+    if (canShare) return share()
+    window.prompt('Copy the invite link', link)
+  }
+
+  async function share() {
+    try {
+      await navigator.share({ title: 'Remember When', text: 'Add your photos of our day', url: link })
+    } catch {
+      // closed without sharing: nothing to do
+    }
   }
 
   return (
@@ -42,22 +50,40 @@ export default function InviteCard({ dayId, token }: { dayId: string; token?: st
       <h2>Invite friends</h2>
       <div className="invite">
         <canvas className="qr" ref={canvas} role="img" aria-label="QR code for the invite link" />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, flex: 1 }}>
-          <div className="linkrow">
-            <span ref={linkText} title={link}>{link.replace(/^https?:\/\//, '')}</span>
-            <button className="btn" style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }} type="button" onClick={copy}>
-              {copied === 'yes' ? 'Copied' : 'Copy'}
+        <div className="invite-side">
+          <p className="muted">Friends scan the code or open the link to add their photos.</p>
+          <div className="invite-actions">
+            <button className="btn" type="button" onClick={() => void copy()}>
+              <LinkIcon />
+              <span role="status">{copied ? 'Link copied' : 'Copy link'}</span>
             </button>
+            {canShare && (
+              <button className="btn invite-share" type="button" onClick={() => void share()} aria-label="Share the invite link" title="Share">
+                <PlaneIcon />
+              </button>
+            )}
           </div>
-          <span className="muted" style={{ fontSize: 12 }} role="status">
-            {copied === 'failed'
-              ? 'Copying is blocked here. Select the link and copy it.'
-              : localOnly
-                ? 'This link only works on this computer. For phones on the same Wi-Fi, start the app with ./dev.sh --lan.'
-                : 'No account needed. The link is all they need.'}
-          </span>
         </div>
       </div>
     </div>
+  )
+}
+
+/** Icons in the top bar's style: a 24-grid stroke in currentColor. */
+function LinkIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+      <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+    </svg>
+  )
+}
+
+function PlaneIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M22 2 11 13" />
+      <path d="M22 2 15 22l-4-9-9-4z" />
+    </svg>
   )
 }

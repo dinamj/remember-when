@@ -13,9 +13,6 @@ export function shareOrigin(): string {
   return origin
 }
 
-/** True when links point at localhost, so nobody else can open them (not started with --lan). */
-export const linksOnlyWorkHere = () => onLocalhost() && !__LAN_HOST__
-
 /** Copies text. navigator.clipboard only exists in a secure context (https or localhost), not on a phone that opened
  *  the app via http://<LAN address>; there the old execCommand way still works. False if neither did. */
 export async function copyText(text: string): Promise<boolean> {

@@ -50,7 +50,6 @@
 .landing-test { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .landing-test .btn { width: 100%; }
 .landing-test .linkbtn { padding-left: 0; padding-right: 0; }
-.landing-test .muted { font-size: 12px; }
 .landing-notice { margin: 0; background: var(--accent-soft); color: var(--accent-deep); border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.5; }
 .landing-foot { grid-area: foot; margin: 0; padding-bottom: 18px; font-size: 13px; }
 

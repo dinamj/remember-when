@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ApiError, estimateBuild, getBuild, getGenres, startBuild, type BuildEstimate, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { ApiError, estimateBuild, getBuild, startBuild, type BuildEstimate, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
+import { cacheBuild, cachedBuild, fetchGenres, savedGenres } from '../cache.ts'
 import PreviewDiorama from '../components/PreviewDiorama.tsx'
 import { BuildSkeleton } from '../components/Skeletons.tsx'
 import TravelMap from '../components/TravelMap.tsx'
@@ -47,15 +48,24 @@ export default function Build() {
   const dayId = useParams().dayId ?? ''
   const navigate = useNavigate()
   const { day, error: dayError, notFound } = useDay(dayId)
-  /** undefined while loading; null when the day was never built */
-  const [job, setJob] = useState<BuildJob | null | undefined>(undefined)
+  /** undefined while loading; null when the day was never built. Starts with this page load's copy (cache.ts) */
+  const [job, setJob] = useState<BuildJob | null | undefined>(() => cachedBuild(dayId))
   /** a finished build the host chose to build over: show the start card instead of it */
   const [dismissed, setDismissed] = useState<string | null>(null)
-  const [genres, setGenres] = useState<Genre[]>([])
+  const [genres, setGenres] = useState<Genre[]>(savedGenres)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** the host's estimate before a build: does it use a paid build, how many are left */
   const [est, setEst] = useState<BuildEstimate | null>(null)
+  const [estFailed, setEstFailed] = useState(false)
+  /** opened from the Room's "Build again": the start card, not the last finished build. Applied once,
+   *  when the build first loads; a build started from here then shows as usual */
+  const again = !!(useLocation().state as { again?: boolean } | null)?.again
+  const [againApplied, setAgainApplied] = useState(false)
+  if (again && !againApplied && job !== undefined) {
+    setAgainApplied(true)
+    if (job && (job.status === 'done' || job.status === 'error')) setDismissed(job.id)
+  }
 
   const shown = job && job.id !== dismissed ? job : null
   const active = !!shown && (shown.status === 'queued' || shown.status === 'running')
@@ -66,19 +76,21 @@ export default function Build() {
     if (!wantsEstimate) return
     let live = true
     // only for the note on builds left; without it the button still works and the API still enforces the limit
-    estimateBuild(dayId).then((e) => live && setEst(e)).catch(() => {})
+    estimateBuild(dayId).then((e) => live && setEst(e)).catch(() => live && setEstFailed(true))
     return () => {
       live = false
     }
   }, [dayId, wantsEstimate, photoTotal])
 
   useEffect(() => {
-    getGenres().then(setGenres).catch(() => {})
+    fetchGenres().then(setGenres).catch(() => {})
   }, [])
 
   const poll = useCallback(async () => {
     try {
-      setJob(await getBuild(dayId))
+      const j = await getBuild(dayId)
+      cacheBuild(dayId, j)
+      setJob(j)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
@@ -98,8 +110,8 @@ export default function Build() {
   if (notFound) return <DayMissing />
   const loadError = (!day && dayError) || (job === undefined && error)
   if (loadError) return <div className="wrap muted">{loadError}</div>
-  // a built day opens on its finished build (the diorama and the stages), a new day on the start card
-  if (!day || job === undefined) return <BuildSkeleton built={day ? day.built : true} />
+  // a built day opens on its finished build (the diorama and the stages); a new day, or "Build again", on the start card
+  if (!day || job === undefined) return <BuildSkeleton built={!again && (day ? day.built : true)} />
 
   const amHost = callerIsHost(day)
   const photoCount = photoTotal
@@ -151,6 +163,10 @@ export default function Build() {
           </div>
           {amHost && est && est.builds_left !== null && !noBuildsLeft && (
             <div className="muted">{allowance(est.paid, est.builds_left, est.build_limit)}</div>
+          )}
+          {/* while the estimate loads: the usual sentence in grey, so the card doesn't grow when it comes */}
+          {wantsEstimate && !est && !estFailed && (
+            <div className="muted" aria-hidden="true"><span className="sk-ghost">{allowance(true, 3, 3)}</span></div>
           )}
           {error ? (
             <div className="error" role="alert">
@@ -227,11 +243,6 @@ export default function Build() {
               </button>
             )}
             <div className="more">
-              {done && amHost && (
-                <button className="btn" type="button" onClick={buildAgain}>
-                  Build again
-                </button>
-              )}
               <Link className="btn" to={`/d/${dayId}`}>
                 Back to the room
               </Link>

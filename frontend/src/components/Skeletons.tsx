@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { Route, Routes } from 'react-router-dom'
+import { Route, Routes, useParams } from 'react-router-dom'
+import { roomShape, savedGenres } from '../cache.ts'
 import { lastDayCount } from './dayCount.ts'
 
 /** Loading skeletons: grey shapes of each screen's real layout while its data loads, so the screen
@@ -31,15 +32,15 @@ const range = (n: number) => Array.from({ length: n }, (_, i) => i)
 
 // ---------------------------------------------------------------- Your days
 
-/** A day card's foot while its people and counts load: four faces and the two pills (places, photos), which wrap to a
- *  second line on a phone like the real ones. Also used by the real card. */
-export function DayCardFootSkeleton() {
+/** A day card's foot while its people and counts load: four faces and the pills (places for a built day, photos),
+ *  which wrap to a second line on a phone like the real ones. Also used by the real card. */
+export function DayCardFootSkeleton({ built = true }: { built?: boolean }) {
   return (
     <div className="daycard-foot" aria-hidden="true">
       <span className="faces">
         {range(4).map((i) => <SkBlock key={i} className="face sk-round" />)}
       </span>
-      <span className="daycard-pill"><SkText w={40} /></span>
+      {built && <span className="daycard-pill"><SkText w={40} /></span>}
       <span className="daycard-pill"><SkText w={48} /></span>
     </div>
   )
@@ -114,45 +115,56 @@ export function GenresSkeleton({ one = false }: { one?: boolean }) {
   )
 }
 
-/** The Room: the head, invite, who's in, the narrator box, your photos, the narrator style and the build bar. */
+/** The Room: the head, invite, who's in, the narrator box, your photos, the narrator style and the build bar. Drawn
+ *  from the shape the Room had last time on this browser (cache.ts RoomShape): the same blocks, rows, texts and
+ *  buttons, so nothing moves when the day comes in. Without one (the first visit) it guesses a host's unbuilt day. */
 export function RoomSkeleton() {
+  const dayId = useParams().dayId ?? ''
+  const shape = roomShape(dayId)
+  const genres = savedGenres()
+  const host = shape?.host ?? true
+  const built = shape?.built ?? false
+  const pickable = shape?.pickable ?? true
+  const chosen = genres.find((g) => g.id === shape?.genre)
   return (
     <Loading label="Loading the room…">
       <div className="wrap" style={{ paddingBottom: 0 }}>
         <div className="room-head">
           <div style={{ minWidth: 0 }}>
-            <h1><SkText w={300} tone="on-bg" /></h1>
+            <h1>{shape ? shape.title : <SkText w={300} tone="on-bg" />}</h1>
             <div className="muted"><SkText w={250} tone="on-bg" /></div>
-            <div className="whoami muted"><span><SkText w={110} tone="on-bg" /></span></div>
+            <div className="whoami muted">
+              {shape ? <>You are <b style={{ color: 'var(--ink)' }}>{shape.me}</b></> : <span><SkText w={110} tone="on-bg" /></span>}
+            </div>
           </div>
-          <div className="muted" style={{ fontSize: 13, maxWidth: 380, width: '100%', lineHeight: 1.5 }}>
-            <SkText w="96%" tone="on-bg" />
-            <br />
-            <SkText w="60%" tone="on-bg" />
+          <div className="muted" style={{ fontSize: 13, maxWidth: 380, width: shape ? undefined : '100%', lineHeight: 1.5 }}>
+            {shape ? shape.hostNote : <><SkText w="96%" tone="on-bg" /><br /><SkText w="60%" tone="on-bg" /></>}
           </div>
         </div>
         <div className="room-grid">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-            <div className="card panel">
-              <h2>Invite friends</h2>
-              <div className="invite">
-                <SkBlock className="qr" />
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, flex: 1 }}>
-                  <div className="linkrow">
-                    <span><SkText w="80%" /></span>
-                    <SkBlock style={{ flex: '0 0 62px', height: 34, borderRadius: 14 }} />
+            {(shape?.invite ?? true) && (
+              <div className="card panel">
+                <h2>Invite friends</h2>
+                <div className="invite">
+                  <SkBlock className="qr" />
+                  <div className="invite-side">
+                    <p className="muted">Friends scan the code or open the link to add their photos.</p>
+                    <div className="invite-actions">
+                      <SkBlock className="btn" style={{ border: 0 }} />
+                      {typeof navigator.share === 'function' && <SkBlock className="btn invite-share" style={{ border: 0 }} />}
+                    </div>
                   </div>
-                  <span className="muted" style={{ fontSize: 12 }}><SkText w="90%" /> <SkText w="85%" /> <SkText w="40%" /></span>
                 </div>
               </div>
-            </div>
+            )}
             <div className="card panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                 <h2>Who's in</h2>
                 <span className="muted" style={{ fontSize: 13 }}><SkText w={60} /></span>
               </div>
               <div className="people">
-                {range(4).map((i) => (
+                {range(shape?.people ?? 4).map((i) => (
                   <div className="person" key={i}>
                     <SkBlock className="avatar sk-round" />
                     <div>
@@ -168,15 +180,17 @@ export function RoomSkeleton() {
               <SkBlock className="on-night" style={{ width: 28, height: 28, borderRadius: 10, flexShrink: 0 }} />
               <div style={{ flex: 1 }}>
                 <div className="who">Narrator, warming up</div>
-                <div style={{ lineHeight: 1.5 }}><SkText w="90%" tone="on-night" /> <SkText w="55%" tone="on-night" /></div>
+                <div style={{ lineHeight: 1.5 }}>
+                  {shape ? `“${shape.teaser}”` : <><SkText w="90%" tone="on-night" /> <SkText w="55%" tone="on-night" /></>}
+                </div>
               </div>
             </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             <div className="card panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
-                <h2><SkText w={190} /></h2>
-                <span className="muted" style={{ fontSize: 13 }}><SkText w={150} /></span>
+                <h2>{shape ? `Your photos, ${shape.me}` : <SkText w={190} />}</h2>
+                <span className="muted" style={{ fontSize: 13 }}>{shape?.photoLine ?? ((shape?.myPhotos ?? 1) > 0 && <SkText w={150} />)}</span>
               </div>
               {/* the drop zone's words don't depend on the data: real text, only the button is grey */}
               <div className="drop">
@@ -187,36 +201,64 @@ export function RoomSkeleton() {
                 </svg>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontWeight: 700, fontSize: 16 }}>Drop photos here or click to choose</div>
-                  <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-                    Straight from your camera roll, so time and place are kept. Blurry photos are welcome.
-                  </div>
+                  <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Straight from your camera roll, so time and place are kept.</div>
                 </div>
                 <SkBlock className="btn sk-btn" style={{ minWidth: 150, border: 0 }} />
               </div>
-              <ThumbsSkeleton count={8} />
+              <ThumbsSkeleton count={shape?.myPhotos ?? 8} />
+              {!!shape?.missing && <MissingWarning count={shape.missing} />}
             </div>
             <div className="card panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
                 <h2>Narrator</h2>
                 <span className="muted" style={{ fontSize: 13 }}><SkText w={200} /></span>
               </div>
-              <GenresSkeleton />
+              {pickable && genres.length ? (
+                <div className="genres">
+                  {genres.map((g) => (
+                    <div key={g.id} className="genre sk-genre"><b>{g.title}</b><span>{g.blurb}</span></div>
+                  ))}
+                </div>
+              ) : !pickable && chosen ? (
+                <div className="genre chosen sk-genre"><b>{chosen.title}</b><span>{chosen.blurb}</span></div>
+              ) : (
+                <GenresSkeleton one={!pickable} />
+              )}
             </div>
           </div>
         </div>
         <div className="buildbar">
-          <span className="muted" style={{ fontSize: 13 }}><SkText w={220} tone="on-bg" /></span>
-          <SkBlock className="btn big sk-btn on-bg" style={{ border: 0, minWidth: 200 }} />
+          {host ? (
+            <>
+              <SkBlock className="btn big sk-btn on-bg" style={{ border: 0, minWidth: 200 }} />
+              {built && <SkBlock className="btn big sk-btn on-bg" style={{ border: 0, minWidth: 200 }} />}
+            </>
+          ) : (
+            <>
+              <span className="muted buildnote">{shape?.guestNote ?? <SkText w={240} tone="on-bg" />}</span>
+              {built && <SkBlock className="btn big sk-btn on-bg" style={{ border: 0, minWidth: 200 }} />}
+            </>
+          )}
         </div>
       </div>
     </Loading>
   )
 }
 
+/** The Room's warning about photos without time or place (Room.tsx shows the same words). */
+export function MissingWarning({ count }: { count: number }) {
+  return (
+    <div className="warnbox">
+      <b>{count === 1 ? '1 photo has' : `${count} photos have`} no time or place.</b> They look like screenshots or photos
+      from a messenger. We still use them, but they won't appear on the map.
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- Build
 
 /** The Build screen. `built`: the progress layout (the diorama and the card with the four stages, which a built day
- *  shows as done, with two buttons); otherwise the start card alone. */
+ *  shows as done); otherwise the start card alone. */
 export function BuildSkeleton({ built = true }: { built?: boolean }) {
   return (
     <Loading label="Loading the build…">
@@ -235,12 +277,15 @@ export function BuildSkeleton({ built = true }: { built?: boolean }) {
               ))}
             </ol>
           ) : (
-            <div className="muted"><SkText w={200} /></div>
+            <>
+              <div className="muted"><SkText w={200} /></div>
+              {/* the host's "builds left" sentence (Build.tsx allowance()), as grey bars that wrap like it */}
+              <div className="muted"><span className="sk-ghost">3 of 3 builds left on this account. This build uses one.</span></div>
+            </>
           )}
           <div className="build-actions">
             <SkBlock className="btn big sk-btn" style={{ width: 'min(100%, 320px)', border: 0 }} />
             <div className="more">
-              {built && <SkBlock className="btn sk-btn" style={{ width: 120, border: 0 }} />}
               <SkBlock className="btn sk-btn" style={{ width: 160, border: 0 }} />
             </div>
           </div>

@@ -116,7 +116,6 @@ export default function Landing() {
               <button className="linkbtn" type="button" onClick={() => onTestUser(2)} disabled={busy}>
                 or as Mia (test user 2)
               </button>
-              <span className="muted">Shared accounts for the team, on this dev server only.</span>
             </div>
           )}
           {notice && (
