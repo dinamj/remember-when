@@ -233,6 +233,12 @@ def run_job(job_id: str, day_id: str, genre: str, blocked: bool, work: Workdir |
                     s["status"] = "error"
             progress["seconds"] = round(time.time() - t0, 1)
             save(job_id, progress, status="error" if error else "done", error=error)
+            if error is None:   # the episode is told in this genre now (days.episode_genre)
+                try:
+                    with store.repo() as r, r.tx():
+                        r.update_day(day_id, episode_genre=genre)
+                except Exception:   # the day was deleted meanwhile: nothing to mark
+                    traceback.print_exc()
             if error and paid_by and spent_nothing(progress):
                 try:
                     with store.repo() as r, r.tx():

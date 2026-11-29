@@ -253,6 +253,8 @@ def move(day_id: str, host_user: str, say=print) -> dict | None:
                                        p["lat"], p["lng"], sha256=hashes[p["id"]], faces=faces.get(p["file"]))
                     if host_person:
                         r.update_day(day_id, host_person=host_person)
+                    if (folder / "out" / f"episode-{day['genre']}.json").is_file():   # days.episode_genre
+                        r.update_day(day_id, episode_genre=day["genre"])
             except store.Conflict:   # another day with this id got there first: its rows, not ours
                 raise Refused(f"Supabase already has a day {day_id!r}. Nothing was moved.")
         claimed = True

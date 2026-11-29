@@ -395,6 +395,26 @@ def test_narrator_changes_between_builds(client):
     assert client.patch(url, json={"name": "Picnic 2", "genre": "reality"}).json()["name"] == "Picnic 2"
 
 
+def test_cli_built_day_keeps_its_episode_narrator(client):
+    """A day built with the CLI has no jobs row and, from comparisons, every genre's episode file. Picking another
+    narrator must not make an old comparison episode the one people watch."""
+    day = client.post("/api/days", json={"name": "Lake", "date": "2026-07-18"}).json()
+    url = f"/api/days/{day['id']}"
+    out = store.day_dir(day["id"]) / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    for g in ("nature", "sports", "reality"):
+        (out / f"episode-{g}.json").write_text("{}")
+    got = client.patch(url, json={"genre": "sports"}).json()
+    assert got["genre"] == "sports" and got["episode_genre"] == "nature" and got["built"] is True
+    # a second change keeps the first frozen one, not the genre in between
+    got = client.patch(url, json={"genre": "reality"}).json()
+    assert got["episode_genre"] == "nature"
+    # an unbuilt day has nothing to freeze
+    other = client.post("/api/days", json={"name": "New", "date": "2026-07-18"}).json()
+    got = client.patch(f"/api/days/{other['id']}", json={"genre": "sports"}).json()
+    assert got["episode_genre"] is None and got["built"] is False
+
+
 def test_interrupted_job(client):
     import jobs
 

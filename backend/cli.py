@@ -311,6 +311,15 @@ def cmd_push(a):
     remote = {rel: dayfolder.etag_md5(meta) for rel, meta in fs.list(a.day_id, "out").items()}
     deletable = {rel: h for rel, h in (mark or {}).get("out", {}).items() if remote.get(rel) == h}
     res = dayfolder.push_out(a.day_id, a.folder, remote, deletable)
+    # a pushed episode is the one people watch: the newest episode file's genre (days.episode_genre; the folder may hold
+    # other genres' older files from comparisons)
+    if any(rel.startswith("out/episode-") for rel in res["uploaded"]):
+        newest = max((a.folder / "out").glob("episode-*.json"), key=lambda f: f.stat().st_mtime)
+        genre = newest.stem.removeprefix("episode-")
+        if genre in days.GENRES:
+            with store.repo() as r, r.tx():
+                r.update_day(a.day_id, episode_genre=genre)
+            print(f"{a.day_id}: the episode to watch is {genre}")
     if mark is not None:   # what Storage has now, for the next push's deletions
         mark["out"] = dayfolder.out_files(a.folder)
         mark_file.write_text(json.dumps(mark, indent=1) + "\n")

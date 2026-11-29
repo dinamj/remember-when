@@ -99,7 +99,8 @@ class PgRepo:
 
     # ---------------------------------------------------------------- days
     def day(self, day_id: str) -> dict | None:
-        row = self._one("SELECT id, name, date, genre, host_person, host_user, invite_token FROM days WHERE id = %s", (day_id,))
+        row = self._one("SELECT id, name, date, genre, episode_genre, host_person, host_user, invite_token FROM days "
+                        "WHERE id = %s", (day_id,))
         if row is None:
             return None
         return {**row, "date": row["date"].isoformat(), "host_user": str(row["host_user"])}
@@ -114,7 +115,7 @@ class PgRepo:
         self._one("SELECT 1 FROM days WHERE id = %s FOR UPDATE", (day_id,))
 
     def update_day(self, day_id: str, **changes) -> None:
-        allowed = {"name", "date", "genre", "host_person"}
+        allowed = {"name", "date", "genre", "episode_genre", "host_person"}
         assert set(changes) <= allowed, changes
         sets = ", ".join(f"{k} = %s" for k in changes)
         self.conn.execute(f"UPDATE days SET {sets} WHERE id = %s", (*changes.values(), day_id))
@@ -268,10 +269,10 @@ class PgRepo:
 
     # ---------------------------------------------------------------- a login's days
     def user_days(self, user_id: str) -> list[dict]:
-        """The days this login hosts or has a person in, newest date first: {id, name, date, genre, is_host,
-        built_job} (built_job: an app build finished; days.my_days also counts an episode file)."""
+        """The days this login hosts or has a person in, newest date first: {id, name, date, genre, episode_genre,
+        is_host, built_job} (built_job: an app build finished; days.my_days also counts an episode file)."""
         rows = self._all(
-            "SELECT d.id, d.name, d.date, d.genre, d.host_user = %(u)s AS is_host, "
+            "SELECT d.id, d.name, d.date, d.genre, d.episode_genre, d.host_user = %(u)s AS is_host, "
             "EXISTS (SELECT 1 FROM jobs j WHERE j.day_id = d.id AND j.status = 'done') AS built_job "
             "FROM days d WHERE d.host_user = %(u)s "
             "OR EXISTS (SELECT 1 FROM people p WHERE p.day_id = d.id AND p.user_id = %(u)s) "

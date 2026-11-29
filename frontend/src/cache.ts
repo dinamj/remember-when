@@ -98,7 +98,7 @@ export type RoomShape = {
   hostNote: string
   /** beside "Narrator" */
   narratorNote: string
-  /** after the host picked another narrator: the episode's, whose chip says "in your episode"; else '' */
+  /** the episode's narrator, whose chip gets a dashed outline when another one is picked; '' before an episode */
   episodeGenre: string
   guestNote: string
 }

@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS days (
   date TEXT,
   host_person TEXT,
   genre TEXT,
-  created_at TEXT
+  created_at TEXT,
+  episode_genre TEXT
 );
 CREATE TABLE IF NOT EXISTS people (
   id TEXT,
@@ -165,7 +166,8 @@ def init() -> None:
 
 
 # Columns added after the first release, for app.db files made before them: (table, column, type).
-LATER_COLUMNS = [("photos", "faces", "TEXT")]   # faces found at upload, JSON; NULL: not looked at
+LATER_COLUMNS = [("photos", "faces", "TEXT"),   # faces found at upload, JSON; NULL: not looked at
+                 ("days", "episode_genre", "TEXT")]   # the episode's narrator (days.episode_genre)
 
 
 def add_missing_columns(conn: sqlite3.Connection) -> None:
@@ -223,14 +225,15 @@ class SqliteRepo:
         if row is None:
             return None
         return {"id": row["id"], "name": row["name"], "date": row["date"], "genre": row["genre"],
-                "host_person": row["host_person"], "host_user": None, "invite_token": None}
+                "host_person": row["host_person"], "host_user": None, "invite_token": None,
+                "episode_genre": row["episode_genre"]}
 
     def insert_day(self, day_id, name, date, genre, host_person=None, host_user=None, invite_token=None) -> None:
         self.conn.execute("INSERT INTO days (id, name, date, host_person, genre, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                           (day_id, name, date, host_person, genre, now()))
 
     def update_day(self, day_id: str, **changes) -> None:
-        """name, date, genre, host_person."""
+        """name, date, genre, host_person, episode_genre."""
         self.conn.execute(f"UPDATE days SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?", (*changes.values(), day_id))
 
     def lock_day(self, day_id: str) -> None:
@@ -245,10 +248,10 @@ class SqliteRepo:
     def all_days(self) -> list[dict]:
         """Every day, newest date first (days.my_days: no logins here, so everyone may open every day). Same keys as
         PgRepo.user_days; is_host None: the browser remembers that (frontend/src/me.ts)."""
-        rows = self.conn.execute("SELECT id, name, date, genre, EXISTS (SELECT 1 FROM jobs j WHERE j.day_id = days.id "
+        rows = self.conn.execute("SELECT id, name, date, genre, episode_genre, EXISTS (SELECT 1 FROM jobs j WHERE j.day_id = days.id "
                                  "AND j.status = 'done') AS built_job FROM days ORDER BY date DESC, created_at DESC, rowid DESC")
         return [{"id": r["id"], "name": r["name"], "date": r["date"], "genre": r["genre"], "is_host": None,
-                 "built_job": bool(r["built_job"])} for r in rows]
+                 "episode_genre": r["episode_genre"], "built_job": bool(r["built_job"])} for r in rows]
 
     # ---------------------------------------------------------------- people
     @staticmethod

@@ -210,9 +210,8 @@ export function RoomSkeleton() {
                 <>
                   <div className="genres">
                     {(pickable ? genres : [chosen!]).map((g) => (
-                      <span key={g.id} className={g.id === shape?.genre ? 'genre sk-genre on' : 'genre sk-genre'}>
+                      <span key={g.id} className={['genre sk-genre', g.id === shape?.genre && 'on', g.id === shape?.episodeGenre && 'told'].filter(Boolean).join(' ')}>
                         {g.title}
-                        {g.id === shape?.episodeGenre && <span className="genre-tag">in your episode</span>}
                       </span>
                     ))}
                   </div>

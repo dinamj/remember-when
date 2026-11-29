@@ -148,16 +148,21 @@ def has_episode(day_id: str, genre: str) -> bool:
 
 
 def episode_genre(r, day: dict) -> str:
-    """The genre of the episode people watch: the last app build's. The host may pick another narrator after a build; the episode keeps the old one until a build in the new one finishes. Before any app build (a day
-    built with the CLI, such as the New York day, or moved in by tools/move_day.py): the day's genre."""
-    return built_genre(r, day["id"]) or day["genre"]
+    """The genre of the episode people watch. The host may pick another narrator after a build; the
+    episode keeps the old one until a build in the new one finishes. Stored in days.episode_genre: set by every finished
+    app build (jobs.run_job), by `cli.py push` and `move`, and frozen on the first narrator change of a built day
+    (patch_day). Without it: the last app build's genre, else the day's genre (a day not built yet).
+
+    Not the day's genre alone: a day built with the CLI has every genre's episode file from comparisons (the Berlin test
+    days), so a new pick would play an old comparison episode at once."""
+    return day.get("episode_genre") or built_genre(r, day["id"]) or day["genre"]
 
 
 def day_out(r, day_id: str, acc: Access) -> dict:
     d = r.day(day_id)
     if d is None:
         raise no_day(day_id)
-    built = built_genre(r, day_id)
+    built = d.get("episode_genre") or built_genre(r, day_id)
     told_as = built or d["genre"]
     episode = has_episode(day_id, told_as)
     out = {
@@ -321,6 +326,10 @@ def patch_day(day_id: str, body: DayPatch, who: Caller = Depends(caller)):
             if last is not None and last["status"] in ("queued", "running"):
                 raise HTTPException(409, "The day is being built. Pick the narrator again once the build is done.")
             changes["genre"] = body.genre
+            if not day.get("episode_genre"):   # the episode keeps its narrator (episode_genre)
+                frozen = built_genre(r, day_id) or (day["genre"] if has_episode(day_id, day["genre"]) else None)
+                if frozen:
+                    changes["episode_genre"] = frozen
         if changes:
             with r.tx():
                 r.update_day(day_id, **changes)
@@ -381,7 +390,7 @@ def my_days(who: Caller = Depends(caller)):
     # the file check is one Storage request per day, so only for days without a finished build, side by side
     unknown = [d for d in rows if not d["built_job"]]
     with ThreadPoolExecutor(max_workers=8) as pool:
-        episodes = dict(zip((d["id"] for d in unknown), pool.map(lambda d: has_episode(d["id"], d["genre"]), unknown)))
+        episodes = dict(zip((d["id"] for d in unknown), pool.map(lambda d: has_episode(d["id"], d.get("episode_genre") or d["genre"]), unknown)))
     return [{"id": d["id"], "name": d["name"], "date": d["date"], "built": d["built_job"] or episodes[d["id"]],
              "is_host": d["is_host"]} for d in rows]
 

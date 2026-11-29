@@ -197,7 +197,7 @@ export default function Room() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
               <h2>Narrator</h2>
               <span className="muted" style={{ fontSize: 13 }}>
-                {narratorNote(shown, amHost)}
+                {narratorNote(shown, amHost, genres)}
               </span>
             </div>
             {genres.length === 0 ? (
@@ -205,10 +205,16 @@ export default function Room() {
             ) : pickable ? (
               <div className="genres" role="radiogroup" aria-label="How the narrator tells the day">
                 {genres.map((g) => (
-                  <button key={g.id} type="button" className="genre" role="radio" aria-checked={g.id === genre} onClick={() => pickGenre(g.id)}>
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={g.id === toldAs(day) ? 'genre told' : 'genre'}
+                    role="radio"
+                    aria-checked={g.id === genre}
+                    title={g.id === toldAs(day) ? 'In your episode' : undefined}
+                    onClick={() => pickGenre(g.id)}
+                  >
                     {g.title}
-                    {/* after another pick: which one the episode you can watch has */}
-                    {switched(shown) && g.id === day.episode_genre && <span className="genre-tag">in your episode</span>}
                   </button>
                 ))}
               </div>
@@ -505,11 +511,16 @@ const guestNote = (day: Day) => (day.has_episode ? 'The day is built. You can wa
 /** The narrator picked for the next build isn't the one the episode is told in (the host changed it after a build). */
 const switched = (day: Day) => !!day.episode_genre && day.episode_genre !== day.genre
 
-/** Beside "Narrator": what picking does. After another pick, the chip of the episode's narrator says "in your episode". */
-function narratorNote(day: Day, host: boolean): string {
-  if (!host) return day.built ? 'Picked by the host' : 'The host picks the narrator'
-  if (switched(day)) return 'Build again to hear it'
-  return day.built ? 'Pick another one and build again' : 'Pick how the day is told'
+/** The narrator of the episode you can watch; null before there is one. */
+const toldAs = (day: Day) => (day.has_episode ? (day.episode_genre ?? null) : null)
+
+/** Beside "Narrator". With an episode: which narrator it has, the same text whatever the host picks for the next build,
+ *  so picking never moves anything (a tag that came and went shifted the chips). Its chip has a dashed
+ *  outline once another one is picked. */
+function narratorNote(day: Day, host: boolean, genres: Genre[]): string {
+  const told = toldAs(day)
+  if (told) return `In your episode: ${genres.find((g) => g.id === told)?.title ?? told}`
+  return host ? 'Pick how the day is told' : 'The host picks the narrator'
 }
 
 /** "7 photos · 09:20 to 21:04": how many, and from when to when */
@@ -535,8 +546,8 @@ function shapeOf(day: Day): Omit<RoomShape, 'missing' | 'photoLine'> | null {
     people: day.people.length,
     myPhotos: me.photo_count,
     hostNote: hostNote(day, host),
-    narratorNote: narratorNote(day, host),
-    episodeGenre: switched(day) ? (day.episode_genre ?? '') : '',
+    narratorNote: narratorNote(day, host, savedGenres()),
+    episodeGenre: toldAs(day) ?? '',
     guestNote: guestNote(day),
   }
 }
