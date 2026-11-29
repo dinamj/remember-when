@@ -66,7 +66,15 @@
 .daycard-watch:focus-visible { outline: none; box-shadow: var(--ring); }
 @media (min-width: 1000px) { .days-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
-  .days-head { margin-bottom: 14px; }
+  .days-head { margin-bottom: 14px; min-height: 0; }
+  /* "New day" leaves the header (cramped next to the title): a round floating button with the plus, at
+     the bottom right; the page ends with room for it */
+  .days-page { padding-bottom: 96px; }
+  .btn.days-new { position: fixed; z-index: 5; right: max(20px, env(safe-area-inset-right, 0px)); bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) + 12px)); width: 58px; height: 58px; min-height: 58px; padding: 0; border-radius: 50%; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow-accent), var(--shadow-md); }
+  .btn.days-new:not(:disabled):hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn.days-new:not(:disabled):active { background: var(--accent-active); border-color: var(--accent-active); }
+  .btn.days-new svg { width: 24px; height: 24px; }
+  .days-new-label { display: none; }
   .days-head h1 { font-size: 26px; }
   .days-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .daycard { border-radius: 16px; }

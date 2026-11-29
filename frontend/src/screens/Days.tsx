@@ -66,9 +66,10 @@ export default function Days() {
           <h1>Your days</h1>
         </div>
         {!!days?.length && (
-          <Link className="btn" to="/">
+          // phone: a round floating button at the bottom right, only the plus (App.css .days-new)
+          <Link className="btn days-new" to="/" aria-label="New day">
             <PlusIcon />
-            New day
+            <span className="days-new-label">New day</span>
           </Link>
         )}
       </header>
