@@ -21,7 +21,7 @@
 .sk-btn { min-height: 46px; border-radius: 14px; }
 .sk-btn.big { min-height: 56px; border-radius: 16px; }
 .genre.sk-genre { cursor: default; }
-.genre.sk-genre, .genre.sk-genre:hover { border-color: var(--line-2); background: #ffffff; box-shadow: none; }
+.genre.sk-genre:not(.on), .genre.sk-genre:not(.on):hover { border-color: var(--line-2); background: #ffffff; box-shadow: none; }
 .thumb.sk { box-shadow: none; }
 /* Build: the diorama's sky without the 3D; the card's step icons as grey rings */
 .build-stage.sk-stage { cursor: default; }

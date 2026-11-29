@@ -94,10 +94,12 @@ export type RoomShape = {
   missing: number
   /** "7 photos · 09:20 to 21:04" beside "Your photos" (its length decides whether the header wraps) */
   photoLine: string
-  /** the texts whose length sets their height */
+  /** the texts whose length sets their height; hostNote follows "You are Ben, the host." */
   hostNote: string
   /** beside "Narrator" */
   narratorNote: string
+  /** after the host picked another narrator: the episode's, whose chip says "in your episode"; else '' */
+  episodeGenre: string
   guestNote: string
 }
 

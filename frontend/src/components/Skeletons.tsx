@@ -92,26 +92,20 @@ export function ThumbsSkeleton({ count }: { count: number }) {
   )
 }
 
-/** The narrator tiles before the genres are in (there are 5); `one`: the single chosen tile a guest or a built day
- *  shows. */
+/** The narrator chips before the genres are in (there are 5) and the line under them; `one`: the single chip a guest
+ *  sees. */
 export function GenresSkeleton({ one = false }: { one?: boolean }) {
-  if (one) {
-    return (
-      <div className="genre chosen sk-genre" aria-hidden="true">
-        <b><SkText w="50%" /></b>
-        <span><SkText w="92%" /> <SkText w="70%" /></span>
-      </div>
-    )
-  }
   return (
-    <div className="genres" aria-hidden="true">
-      {range(5).map((i) => (
-        <div key={i} className="genre sk-genre">
-          <b><SkText w={i % 2 ? '52%' : '64%'} /></b>
-          <span><SkText w="92%" /> <SkText w="70%" /></span>
-        </div>
-      ))}
-    </div>
+    <>
+      <div className="genres" aria-hidden="true">
+        {range(one ? 1 : 5).map((i) => (
+          <span key={i} className="genre sk-genre">
+            <SkText w={[132, 74, 76, 140, 70][i]} />
+          </span>
+        ))}
+      </div>
+      <p className="genre-blurb"><SkText w="70%" /></p>
+    </>
   )
 }
 
@@ -129,25 +123,28 @@ export function RoomSkeleton() {
   return (
     <Loading label="Loading the room…">
       <div className="wrap" style={{ paddingBottom: 0 }}>
-        <div className="room-head">
-          <div style={{ minWidth: 0 }}>
-            <div className="room-title">
-              <h1>{shape ? shape.title : <SkText w={300} tone="on-bg" />}</h1>
-              <div className="day-menu">
-                <span className="day-menu-btn"><DotsIcon /></span>
-              </div>
-            </div>
-            <div className="muted"><SkText w={250} tone="on-bg" /></div>
-            <div className="whoami muted">
-              {shape ? <>You are <b style={{ color: 'var(--ink)' }}>{shape.me}</b></> : <span><SkText w={110} tone="on-bg" /></span>}
-            </div>
-          </div>
-          <div className="muted" style={{ fontSize: 13, maxWidth: 380, width: shape ? undefined : '100%', lineHeight: 1.5 }}>
-            {shape ? shape.hostNote : <><SkText w="96%" tone="on-bg" /><br /><SkText w="60%" tone="on-bg" /></>}
-          </div>
-        </div>
         <div className="room-grid">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <div className="room-col">
+            <div className="room-head">
+              <div className="room-title">
+                <h1>{shape ? shape.title : <SkText w={300} tone="on-bg" />}</h1>
+                <div className="day-menu">
+                  <span className="day-menu-btn"><DotsIcon /></span>
+                </div>
+              </div>
+              <div className="muted"><SkText w={250} tone="on-bg" /></div>
+              <p className="whoami muted">
+                {shape ? (
+                  <>
+                    You are <b>{shape.me}</b>
+                    {shape.host ? ', the host. ' : '. '}
+                    {shape.hostNote}
+                  </>
+                ) : (
+                  <><SkText w="96%" tone="on-bg" /><br /><SkText w="40%" tone="on-bg" /></>
+                )}
+              </p>
+            </div>
             {(shape?.invite ?? true) && (
               <div className="card panel">
                 <h2>Invite friends</h2>
@@ -163,7 +160,7 @@ export function RoomSkeleton() {
                 </div>
               </div>
             )}
-            <div className="card panel">
+            <div className="card panel room-fill">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                 <h2>Who's in</h2>
                 <span className="muted" style={{ fontSize: 13 }}><SkText w={60} /></span>
@@ -182,7 +179,7 @@ export function RoomSkeleton() {
               </div>
             </div>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <div className="room-col">
             <div className="card panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
                 <h2>{shape ? `Your photos, ${shape.me}` : <SkText w={190} />}</h2>
@@ -204,19 +201,23 @@ export function RoomSkeleton() {
               <ThumbsSkeleton count={shape?.myPhotos ?? 8} />
               {!!shape?.missing && <MissingWarning count={shape.missing} />}
             </div>
-            <div className="card panel">
+            <div className="card panel room-fill">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
                 <h2>Narrator</h2>
                 <span className="muted" style={{ fontSize: 13 }}>{shape?.narratorNote ?? <SkText w={200} />}</span>
               </div>
-              {pickable && genres.length ? (
-                <div className="genres">
-                  {genres.map((g) => (
-                    <div key={g.id} className="genre sk-genre"><b>{g.title}</b><span>{g.blurb}</span></div>
-                  ))}
-                </div>
-              ) : !pickable && chosen ? (
-                <div className="genre chosen sk-genre"><b>{chosen.title}</b><span>{chosen.blurb}</span></div>
+              {genres.length && (pickable || chosen) ? (
+                <>
+                  <div className="genres">
+                    {(pickable ? genres : [chosen!]).map((g) => (
+                      <span key={g.id} className={g.id === shape?.genre ? 'genre sk-genre on' : 'genre sk-genre'}>
+                        {g.title}
+                        {g.id === shape?.episodeGenre && <span className="genre-tag">in your episode</span>}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="genre-blurb">{chosen ? chosen.blurb : <SkText w="70%" />}</p>
+                </>
               ) : (
                 <GenresSkeleton one={!pickable} />
               )}
@@ -245,7 +246,7 @@ export function RoomSkeleton() {
 /** The day menu's "⋯" (Room.tsx DayMenu), drawn in the skeleton too so the title line doesn't move. */
 export function DotsIcon() {
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <circle cx="5" cy="12" r="1.9" />
       <circle cx="12" cy="12" r="1.9" />
       <circle cx="19" cy="12" r="1.9" />

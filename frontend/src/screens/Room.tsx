@@ -45,6 +45,8 @@ export default function Room() {
   const [removing, setRemoving] = useState<string | null>(null)   // the person whose "Remove" the host opened
   const [confirmBuild, setConfirmBuild] = useState(false)
   const [asking, setAsking] = useState<'delete' | 'leave' | null>(null)   // the day menu's confirm that is open
+  const [picked, setPicked] = useState<GenreId | null>(null)   // the host's narrator pick, ahead of the day's answer
+  const picks = useRef(0)
 
   useEffect(() => {
     fetchGenres().then(setGenres).catch(() => {})
@@ -52,9 +54,9 @@ export default function Room() {
 
   // the Room's shape for its skeleton next time (cache.ts): nothing moves when the day comes in
   useEffect(() => {
-    const shape = day && shapeOf(day)
+    const shape = day && shapeOf(picked ? { ...day, genre: picked } : day)
     if (shape) rememberRoomShape(dayId, shape)
-  }, [day, dayId])
+  }, [day, dayId, picked])
 
   // local: this browser hasn't joined the day; Supabase: the API says who we are, once the day has loaded
   if (!supa && !getMe(dayId)) return <Navigate to={`/d/${dayId}/join`} replace />
@@ -70,7 +72,9 @@ export default function Room() {
   const watchable = day.has_episode
   // the host picks the narrator, also after a build: it's for the next build
   const pickable = amHost
-  const chosen = genres.find((g) => g.id === day.genre)
+  const genre = picked ?? day.genre
+  const shown: Day = { ...day, genre }
+  const chosen = genres.find((g) => g.id === genre)
 
   function notMe() {
     clearMe(dayId)
@@ -82,48 +86,51 @@ export default function Room() {
     navigate('/')
   }
 
+  // The pick shows at once and stays shown: a poll that left before the change answers with the old genre, and used to
+  // flip the tiles back and forth. Only the answer to the last pick counts.
   async function pickGenre(id: GenreId) {
-    if (!pickable || !day || id === day.genre) return
-    setDay({ ...day, genre: id })
+    if (!pickable || !day || id === genre) return
+    const n = ++picks.current
+    setPicked(id)
     try {
-      setDay(await updateDay(dayId, { genre: id }))
+      const d = await updateDay(dayId, { genre: id })
+      if (n === picks.current) setDay(d)
     } catch {
+      if (n === picks.current) setPicked(null)
       void reload()
     }
   }
 
   return (
     <div className="wrap" style={{ paddingBottom: 0 }}>
-      <div className="room-head">
-        <div style={{ minWidth: 0 }}>
-          <div className="room-title">
-            <h1>{day.name}</h1>
-            <DayMenu leave={!amHost && me.id !== day.host_person} onPick={setAsking} />
-          </div>
-          <div className="muted">
-            {formatDate(day.date)} · {plural(day.people.length, 'person', 'people')} · {plural(total, 'photo')}
-          </div>
-          <div className="whoami muted">
-            You are <b style={{ color: 'var(--ink)' }}>{me.name}</b>
-            {!supa && (
-              <>
-                {' ·'}
-                <button className="linkbtn" type="button" onClick={notMe}>
-                  Not you?
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-        <div className="muted" style={{ fontSize: 13, maxWidth: 380, lineHeight: 1.5 }}>
-          {hostNote(day, amHost)}
-        </div>
-      </div>
       <div className="room-grid">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div className="room-col">
+          {/* the day's head sits on the left, so "Your photos" starts level with the title */}
+          <div className="room-head">
+            <div className="room-title">
+              <h1>{day.name}</h1>
+              <DayMenu leave={!amHost && me.id !== day.host_person} onPick={setAsking} />
+            </div>
+            <div className="muted">
+              {formatDate(day.date)} · {plural(day.people.length, 'person', 'people')} · {plural(total, 'photo')}
+            </div>
+            <p className="whoami muted">
+              You are <b>{me.name}</b>
+              {amHost ? ', the host. ' : '. '}
+              {hostNote(day, amHost)}
+              {!supa && (
+                <>
+                  {' '}
+                  <button className="linkbtn" type="button" onClick={notMe}>
+                    Not you?
+                  </button>
+                </>
+              )}
+            </p>
+          </div>
           {/* Supabase: only the host has the invite token, so only the host can invite */}
           {(!supa || day.invite_token) && <InviteCard dayId={dayId} token={day.invite_token} />}
-          <div className="card panel">
+          <div className="card panel room-fill">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
               <h2>Who's in</h2>
               <span className="muted" style={{ fontSize: 13 }}>
@@ -184,13 +191,13 @@ export default function Room() {
             </div>
           </div>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div className="room-col">
           <MyPhotos dayId={dayId} me={me} onUploaded={reload} />
-          <div className="card panel">
+          <div className="card panel room-fill">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
               <h2>Narrator</h2>
               <span className="muted" style={{ fontSize: 13 }}>
-                {narratorNote(day, amHost, genres)}
+                {narratorNote(shown, amHost)}
               </span>
             </div>
             {genres.length === 0 ? (
@@ -198,20 +205,21 @@ export default function Room() {
             ) : pickable ? (
               <div className="genres" role="radiogroup" aria-label="How the narrator tells the day">
                 {genres.map((g) => (
-                  <button key={g.id} type="button" className="genre" role="radio" aria-checked={g.id === day.genre} onClick={() => pickGenre(g.id)}>
-                    <b>{g.title}</b>
-                    <span>{g.blurb}</span>
+                  <button key={g.id} type="button" className="genre" role="radio" aria-checked={g.id === genre} onClick={() => pickGenre(g.id)}>
+                    {g.title}
+                    {/* after another pick: which one the episode you can watch has */}
+                    {switched(shown) && g.id === day.episode_genre && <span className="genre-tag">in your episode</span>}
                   </button>
                 ))}
               </div>
             ) : (
               chosen && (
-                <div className="genre chosen">
-                  <b>{chosen.title}</b>
-                  <span>{chosen.blurb}</span>
+                <div className="genres">
+                  <span className="genre chosen">{chosen.title}</span>
                 </div>
               )
             )}
+            {chosen && <p className="genre-blurb">{chosen.blurb}</p>}
           </div>
         </div>
       </div>
@@ -241,7 +249,7 @@ export default function Room() {
           </>
         )}
       </div>
-      {confirmBuild && <BuildConfirm day={day} photos={total} genre={chosen} onClose={() => setConfirmBuild(false)} onStarted={() => navigate(`/d/${dayId}/build`)} />}
+      {confirmBuild && <BuildConfirm day={shown} photos={total} genre={chosen} onClose={() => setConfirmBuild(false)} onStarted={() => navigate(`/d/${dayId}/build`)} />}
       {asking === 'delete' && <DeleteDay day={day} onClose={() => setAsking(null)} onDeleted={() => navigate('/')} />}
       {asking === 'leave' && (
         <Overlay onClose={() => setAsking(null)}>
@@ -486,23 +494,21 @@ function RemovePerson({ day, person, leaving, onCancel, onRemoved }: { day: Day;
   )
 }
 
+/** After "You are Ben, the host." / "You are Jonas.": who builds the day. */
 const hostNote = (day: Day, amHost: boolean) =>
   amHost
-    ? 'You are the host. Only you can build the day, when you think everyone is done.'
-    : `${day.people.find((p) => p.id === day.host_person)?.name ?? 'The host'} is the host and builds the day when everyone is done. You can keep adding photos until then.`
+    ? "You build the day when everyone's photos are in."
+    : `${day.people.find((p) => p.id === day.host_person)?.name ?? 'The host'} is the host and builds the day when everyone's photos are in.`
 
 const guestNote = (day: Day) => (day.has_episode ? 'The day is built. You can watch it now.' : "The host starts the build when everyone's in.")
 
 /** The narrator picked for the next build isn't the one the episode is told in (the host changed it after a build). */
 const switched = (day: Day) => !!day.episode_genre && day.episode_genre !== day.genre
 
-/** Beside "Narrator": what picking does, or that the episode still has the old narrator until the next build. */
-function narratorNote(day: Day, host: boolean, genres: Genre[]): string {
+/** Beside "Narrator": what picking does. After another pick, the chip of the episode's narrator says "in your episode". */
+function narratorNote(day: Day, host: boolean): string {
   if (!host) return day.built ? 'Picked by the host' : 'The host picks the narrator'
-  if (switched(day)) {
-    const was = genres.find((g) => g.id === day.episode_genre)?.title ?? 'the old one'
-    return `The episode is told as ${was.toLowerCase()} until you build again`
-  }
+  if (switched(day)) return 'Build again to hear it'
   return day.built ? 'Pick another one and build again' : 'Pick how the day is told'
 }
 
@@ -529,7 +535,8 @@ function shapeOf(day: Day): Omit<RoomShape, 'missing' | 'photoLine'> | null {
     people: day.people.length,
     myPhotos: me.photo_count,
     hostNote: hostNote(day, host),
-    narratorNote: narratorNote(day, host, savedGenres()),
+    narratorNote: narratorNote(day, host),
+    episodeGenre: switched(day) ? (day.episode_genre ?? '') : '',
     guestNote: guestNote(day),
   }
 }
