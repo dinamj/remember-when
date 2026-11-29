@@ -39,12 +39,12 @@ function Diorama() {
   return (
     <PreviewDiorama className="landing-stage" hint={false}>
       <p className="landing-caption">Example: Schlachtensee, rebuilt from a group's photos</p>
-      <div className="landing-sub" aria-hidden="true">
-        <span className="who">Narrator</span>
+      <p className="say landing-sub" aria-hidden="true">
+        <span className="cue" />
         <span className="line" key={line}>
           {LINES[line]}
         </span>
-      </div>
+      </p>
     </PreviewDiorama>
   )
 }

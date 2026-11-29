@@ -36,7 +36,6 @@
   /* dark: narrator boxes, the ceremony, toasts */
   --night: #1f2f40;
   --night-2: #2c4055;
-  --narrator: rgba(31, 47, 64, 0.92);
   --narrator-ink: #f4f1ea;
   --narrator-who: #ef9f7c;  /* soft orange label on dark */
   --award: #ef9f7c;         /* the ceremony's highlight (was gold; no yellow) */

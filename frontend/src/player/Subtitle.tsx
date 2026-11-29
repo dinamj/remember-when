@@ -8,7 +8,7 @@ export default function Subtitle({ who, text, seq }: { who: string; text: string
   const kind = who === 'Narrator' ? 'narrator' : who === 'Paused' ? 'paused' : 'other'
   const lead = kind === 'other' ? <><span className="who">{who}</span> </> : <span className="sr">{who}: </span>
   return (
-    <div className={'subtitle ' + kind} hidden={!text}>
+    <div className={'say subtitle ' + kind} hidden={!text}>
       {kind !== 'other' && <span className="cue" aria-hidden="true" />}
       <TypedLine key={seq} lead={lead} text={text} />
     </div>

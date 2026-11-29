@@ -32,10 +32,10 @@ export default function Create() {
     <div className="wrap">
       <div className="hero-grid">
         <PreviewDiorama className="hero-art">
-          <div className="quote">
-            <div className="eyebrow">Narrator</div>
-            <div style={{ fontSize: 16, lineHeight: 1.45 }}>“Everyone took photos. Nobody looked at them again. Until now.”</div>
-          </div>
+          <p className="say quote">
+            <span className="cue" aria-hidden="true" />
+            <span><span className="sr">Narrator: </span>Everyone took photos. Nobody looked at them again. Until now.</span>
+          </p>
         </PreviewDiorama>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <form className="card form" onSubmit={onCreate}>

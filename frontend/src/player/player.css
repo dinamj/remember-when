@@ -10,6 +10,11 @@
 .hud > * { pointer-events: auto; }
 .pill[hidden] { display: none; }
 .pill { background: rgba(255, 255, 255, 0.94); color: var(--ink); border-radius: 999px; min-height: 42px; padding: 0 16px; display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; border: 0; box-shadow: var(--shadow-sm); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+/* the back button, the place card and the clock share the row's height; the button takes the card's corners
+   (the round pill was shorter and looked odd) */
+.hud > .backtomap, .hud > .placecard { align-self: stretch; }
+.hud > .backtomap { border-radius: 16px; }
+.hud > .placecard { justify-content: center; }
 .placecard { background: rgba(255, 255, 255, 0.94); border-radius: 16px; padding: 9px 14px; display: flex; flex-direction: column; box-shadow: var(--shadow-sm); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .placecard b { font-family: var(--display); font-size: 17px; }
 .placecard span { font-size: 12px; color: var(--muted); }
@@ -17,18 +22,15 @@
 .clock b { font-family: var(--mono); font-size: 18px; font-variant-numeric: tabular-nums; }
 .clock span { font-size: 12px; color: var(--muted); }
 /* the narrator's line: a slim frosted pill in the HUD's white glass (design B of six; the dark box
-   didn't fit the look). It sits 28px up, clear of the attribution chip in the corner below it. */
-.subtitle { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); width: max-content; max-width: min(640px, calc(100% - 40px)); display: flex; align-items: center; gap: 11px; padding: 9px 18px 9px 14px; border-radius: 22px;
-  background: rgba(255, 253, 250, 0.76); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); border: 1px solid rgba(255, 255, 255, 0.7); box-shadow: var(--shadow-md);
-  color: var(--ink); font-size: 15.5px; font-weight: 500; line-height: 1.4; transition: opacity 0.3s; }
+   didn't fit the look; the look is base.css .say). It sits 28px up, clear of the attribution chip in the corner below it.
+   Here the dot stays centred: the pill is mostly one line and types out. */
+.subtitle { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); width: max-content; max-width: min(640px, calc(100% - 40px)); transition: opacity 0.3s; }
+.say.subtitle { align-items: center; }
 .subtitle[hidden] { display: none; }
-.subtitle.other { padding-left: 18px; }
-.subtitle .cue { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 4px rgba(200, 105, 63, 0.18); }
+.say.subtitle .cue { margin-top: 0; }
 /* paused: two small bars in the ink's muted blue instead of the narrator's dot */
 .subtitle.paused .cue { width: 8px; height: 10px; border-radius: 0; box-shadow: none; background: linear-gradient(90deg, var(--muted) 0 3px, transparent 3px 5px, var(--muted) 5px 8px); }
 .subtitle.paused { color: var(--muted); }
-.subtitle .who { font-weight: 600; color: var(--accent-deep); }
-.subtitle .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .subtitle .lines { margin: 0; display: grid; text-wrap: pretty; }
 .subtitle .lines > * { grid-area: 1 / 1; }
 .subtitle .ghost { visibility: hidden; }
@@ -63,7 +65,7 @@
   .player { transition: grid-template-columns var(--panel-ms) cubic-bezier(0.2, 0.8, 0.2, 1); }
   .player.photo-open { grid-template-columns: minmax(0, 1fr) 414px; }
 }
-.photo-panel header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.photo-panel header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .photo-panel h2 { font-size: 20px; }
 .iconbtn { width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--surface-2); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .iconbtn:hover { background: var(--accent-soft); color: var(--accent-deep); }
@@ -73,12 +75,6 @@
 .photo .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.92); display: flex; align-items: center; justify-content: center; }
 .photo .nav:disabled { display: none; }
 .photo .nav.prev { left: 8px; } .photo .nav.next { right: 8px; }
-.pthumbs { display: flex; gap: 8px; }
-.pthumbs button { width: 64px; height: 48px; border-radius: 8px; border: 2px solid transparent; padding: 0; overflow: hidden; background: var(--surface-2); }
-.pthumbs button[aria-current="true"] { border-color: var(--accent); }
-.pthumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.narr { background: var(--night); color: var(--narrator-ink); border-radius: 16px; padding: 12px 14px; }
-.narr .who { font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--narrator-who); margin-bottom: 3px; }
 
 .timeline { grid-column: 1 / -1; padding: 14px 18px 16px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: center; }
 .controls { display: flex; align-items: center; gap: 10px; }
@@ -144,8 +140,9 @@
   .stage { border-radius: 18px; }
   .hud { top: 8px; left: 8px; right: 8px; gap: 6px; flex-wrap: wrap; }
   .pill { min-height: 36px; padding: 0 12px; font-size: 13px; }
-  .backtomap { font-size: 0; gap: 0; width: 36px; padding: 0; justify-content: center; }
-  .placecard { padding: 6px 10px; border-radius: 12px; max-width: 58%; }
+  .backtomap { font-size: 0; gap: 0; width: 40px; padding: 0; justify-content: center; }
+  .hud > .backtomap { border-radius: 12px; }
+  .placecard { padding: 6px 10px; border-radius: 12px; flex: 1 1 0; min-width: 0; }
   .placecard b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .placecard span { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .clock { padding: 6px 10px; border-radius: 12px; gap: 6px; }

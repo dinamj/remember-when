@@ -29,14 +29,12 @@
   font-size: 12px; color: var(--muted);
   background: rgba(255, 255, 255, 0.82); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border-radius: 999px; padding: 5px 11px; box-shadow: var(--shadow-sm);
 }
+/* the narrator's line: the map's pill (base.css .say); a fixed width, so the lines taking turns don't resize it */
 .landing-sub {
   position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 1;
   width: min(620px, calc(100% - 40px));
-  display: flex; gap: 14px; align-items: baseline;
-  background: var(--narrator); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: var(--narrator-ink); border-radius: 18px; padding: 13px 18px; box-shadow: 0 12px 30px -12px rgba(31, 47, 64, 0.6);
 }
-.landing-sub .who { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--narrator-who); white-space: nowrap; }
-.landing-sub .line { font-size: 16px; line-height: 1.45; animation: landing-line 0.6s ease-out; }
+.landing-sub .line { animation: landing-line 0.6s ease-out; }
 @keyframes landing-line { from { opacity: 0; } to { opacity: 1; } }
 
 /* the sign-in column */
@@ -70,8 +68,7 @@
   .landing-brand .wordmark { font-size: 25px; }
   .landing-stage { min-height: 0; height: min(46vh, 420px); border-radius: 22px; touch-action: pan-y; }
   .landing-caption { top: 12px; left: 12px; font-size: 11px; padding: 4px 9px; }
-  .landing-sub { bottom: 12px; width: calc(100% - 24px); flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 14px; }
-  .landing-sub .line { font-size: 14px; }
+  .landing-sub { bottom: 12px; width: calc(100% - 24px); padding: 8px 14px 8px 12px; gap: 10px; border-radius: 18px; font-size: 14.5px; }
   .landing-main { padding: 26px 0 18px; gap: 16px; max-width: 560px; }
   .landing-main h1 { font-size: clamp(32px, 8.4vw, 42px); }
   .landing-lede { font-size: 15px; }

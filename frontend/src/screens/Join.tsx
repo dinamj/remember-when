@@ -77,12 +77,13 @@ export default function Join() {
 
   const art = (
     <PreviewDiorama className="hero-art">
-      <div className="quote">
-        <div className="eyebrow">Narrator</div>
-        <div style={{ fontSize: 16, lineHeight: 1.45 }}>
-          “{me ? `${me.name} is back. The narrator pretends not to have noticed.` : `${name.trim() || 'Someone new'} has been invited. The snack table has been warned.`}”
-        </div>
-      </div>
+      <p className="say quote">
+        <span className="cue" aria-hidden="true" />
+        <span>
+          <span className="sr">Narrator: </span>
+          {me ? `${me.name} is back. The narrator pretends not to have noticed.` : `${name.trim() || 'Someone new'} has been invited. The snack table has been warned.`}
+        </span>
+      </p>
     </PreviewDiorama>
   )
 
