@@ -1,8 +1,9 @@
 # Remember When's API on Cloud Run: FastAPI, the build jobs and the photo pipeline.
-# The web app is on Vercel (frontend/vercel.json), which forwards /api/... here.
+# The web app is on Cloudflare Pages (frontend/functions/api), which forwards /api/... here.
 # Settings are not in the image: Cloud Run mounts the secret remember-when-env (the .env lines the app needs) at
 # /secrets/env, and /app/.env points there, so store.py, gemini.py and gradium.py read it like the repo's .env.
-# Build and deploy: ./deploy.sh
+# Build and deploy: ./deploy.sh (builds on this Mac, linux/amd64). The layers go from rarely to often changing, so a
+# rebuild reuses Chromium, the face models and the pip and npm installs and only redoes the code layers.
 
 # ---- the scene renderer's page for the visual review (services/render.py): frontend/render.html, built on its own
 FROM node:22-slim AS render
@@ -18,15 +19,17 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_
 # the build's temporary day folders (dayfolder.Workdir); /app is read-only for the app user. In memory on Cloud Run.
 ENV REMEMBER_WHEN_DATA_DIR=/tmp/remember-when
 WORKDIR /app
-COPY backend/requirements.txt backend/requirements.txt
-RUN pip install -r backend/requirements.txt
 # headless Chromium for the visual review (render.py; WebGL in software, no GPU), with the system libraries it needs.
-# Shared with the app user, who runs it.
+# Shared with the app user, who runs it. Its own layer before requirements.txt, so a changed requirement doesn't
+# reinstall it; deploy.sh passes the version pinned in requirements.txt.
+ARG PLAYWRIGHT_VERSION=1.58.0
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN playwright install --with-deps --only-shell chromium && chmod -R a+rX /ms-playwright
-# the face models (backend/services/README.md), checked against the files the team uses
+RUN pip install "playwright==$PLAYWRIGHT_VERSION" && playwright install --with-deps --only-shell chromium && chmod -R a+rX /ms-playwright
+# the face models (backend/services/README.md), checked against the files the team uses (standard library only)
 COPY backend/tools/get_face_models.py backend/tools/get_face_models.py
 RUN python backend/tools/get_face_models.py
+COPY backend/requirements.txt backend/requirements.txt
+RUN pip install -r backend/requirements.txt
 # the pipeline reads the palettes from shared (services/catalog.py, export.py)
 COPY shared/ shared/
 COPY backend/ backend/
