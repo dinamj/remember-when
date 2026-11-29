@@ -100,14 +100,17 @@ export type Day = {
   name: string
   /** YYYY-MM-DD */
   date: string
-  /** the narrator: the host picks it until the first successful build, then it is fixed */
+  /** the narrator of the next build: the host picks it, also after a build */
   genre: GenreId
   host_person: string | null
   people: Person[]
-  /** a build finished: the genre can't change any more (the API answers 409) */
+  /** a build finished (or the day came with its episode) */
   built: boolean
-  /** the day's episode (out/episode-<genre>.json) is there, so the room can offer "Watch" */
+  /** the day's episode (out/episode-<episode_genre>.json) is there, so the room can offer "Watch" */
   has_episode: boolean
+  /** the narrator of the episode to watch (the last build's); differs from genre after the host picked another one.
+   *  null without an episode. Not sent by an older API. */
+  episode_genre?: GenreId | null
   /** Supabase backend: the caller's own person (null before joining); local backend: not sent (me.ts remembers it) */
   me?: string | null
   /** Supabase backend: the caller created the day, so they may change and build it */

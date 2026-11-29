@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { deleteDay, getPhotos, removePerson, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
 import { cachePhotos, cachedPhotos, fetchGenres, rememberRoomShape, roomShape, savedGenres, type RoomShape } from '../cache.ts'
 import InviteCard from '../components/InviteCard.tsx'
-import { GenresSkeleton, MissingWarning, RoomSkeleton, SkText, ThumbsSkeleton } from '../components/Skeletons.tsx'
+import { DotsIcon, GenresSkeleton, MissingWarning, RoomSkeleton, SkText, ThumbsSkeleton } from '../components/Skeletons.tsx'
 import { clock, formatDate, initials, plural } from '../format.ts'
 import { amHost as callerIsHost, clearMe, getMe, myPerson } from '../me.ts'
 import { supabaseMode } from '../session.ts'
@@ -44,6 +44,7 @@ export default function Room() {
   const [genres, setGenres] = useState<Genre[]>(savedGenres)
   const [removing, setRemoving] = useState<string | null>(null)   // the person whose "Remove" the host opened
   const [confirmBuild, setConfirmBuild] = useState(false)
+  const [asking, setAsking] = useState<'delete' | 'leave' | null>(null)   // the day menu's confirm that is open
 
   useEffect(() => {
     fetchGenres().then(setGenres).catch(() => {})
@@ -67,8 +68,8 @@ export default function Room() {
   const total = day.people.reduce((n, p) => n + p.photo_count, 0)
   const colorOf = (name: string) => palette.find((c) => c.name === name)
   const watchable = day.has_episode
-  // one narrator per episode: the host picks it until the first build, then it is fixed
-  const pickable = amHost && !day.built
+  // the host picks the narrator, also after a build: it's for the next build
+  const pickable = amHost
   const chosen = genres.find((g) => g.id === day.genre)
 
   function notMe() {
@@ -94,8 +95,11 @@ export default function Room() {
   return (
     <div className="wrap" style={{ paddingBottom: 0 }}>
       <div className="room-head">
-        <div>
-          <h1>{day.name}</h1>
+        <div style={{ minWidth: 0 }}>
+          <div className="room-title">
+            <h1>{day.name}</h1>
+            <DayMenu leave={!amHost && me.id !== day.host_person} onPick={setAsking} />
+          </div>
           <div className="muted">
             {formatDate(day.date)} · {plural(day.people.length, 'person', 'people')} · {plural(total, 'photo')}
           </div>
@@ -179,7 +183,6 @@ export default function Room() {
               })}
             </div>
           </div>
-          <Teaser day={day} />
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <MyPhotos dayId={dayId} me={me} onUploaded={reload} />
@@ -187,7 +190,7 @@ export default function Room() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
               <h2>Narrator</h2>
               <span className="muted" style={{ fontSize: 13 }}>
-                {pickable ? 'Pick how the day is told. It stays once the day is built.' : day.built ? 'Chosen for this episode' : 'The host picks the narrator'}
+                {narratorNote(day, amHost, genres)}
               </span>
             </div>
             {genres.length === 0 ? (
@@ -238,30 +241,26 @@ export default function Room() {
           </>
         )}
       </div>
-      {confirmBuild && <BuildConfirm day={day} photos={total} onClose={() => setConfirmBuild(false)} onStarted={() => navigate(`/d/${dayId}/build`)} />}
-      {amHost && <DeleteDay day={day} onDeleted={() => navigate('/')} />}
-      {!amHost && me.id !== day.host_person && <LeaveDay day={day} me={me} onLeft={left} />}
+      {confirmBuild && <BuildConfirm day={day} photos={total} genre={chosen} onClose={() => setConfirmBuild(false)} onStarted={() => navigate(`/d/${dayId}/build`)} />}
+      {asking === 'delete' && <DeleteDay day={day} onClose={() => setAsking(null)} onDeleted={() => navigate('/')} />}
+      {asking === 'leave' && (
+        <Overlay onClose={() => setAsking(null)}>
+          <RemovePerson day={day} person={me} leaving onCancel={() => setAsking(null)} onRemoved={left} />
+        </Overlay>
+      )}
     </div>
   )
 }
 
-/** The host's quiet "Delete day" at the bottom of the Room. It deletes everything of the day for everyone, so it asks
- *  for the day's name typed in first (suggestion, Claude: a second click is too easy on a phone for a step that can't
- *  be undone and takes other people's photos with it). */
 /** The host's "Build our day" / "Build again" asks once before it starts (a build takes minutes and
  *  can cost a paid build, but needs no screen of its own). Confirming starts it and opens the progress; a refusal from
  *  the API (e.g. no paid builds left) shows here. */
-function BuildConfirm({ day, photos, onClose, onStarted }: { day: Day; photos: number; onClose: () => void; onStarted: () => void }) {
+function BuildConfirm({ day, photos, genre, onClose, onStarted }: { day: Day; photos: number; genre?: Genre; onClose: () => void; onStarted: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const go = useRef<HTMLButtonElement>(null)
 
-  useEffect(() => {
-    go.current?.focus()
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEffect(() => go.current?.focus(), [])
 
   async function start() {
     setBusy(true)
@@ -276,12 +275,12 @@ function BuildConfirm({ day, photos, onClose, onStarted }: { day: Day; photos: n
   }
 
   return (
-    <div className="confirm-overlay" onPointerDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="card panel delete-card" role="dialog" aria-modal="true" aria-labelledby="buildConfirmTitle">
+    <Overlay onClose={() => !busy && onClose()} labelledBy="buildConfirmTitle">
+      <div className="card panel delete-card">
         <h2 id="buildConfirmTitle">{day.built ? 'Build the day again?' : 'Build your day now?'}</h2>
         <p>
           {day.built
-            ? `The narrator tells the day again from all ${plural(photos, 'photo')}. The new episode replaces the one you have now.`
+            ? `The narrator tells the day again${switched(day) && genre ? `, now as ${genre.title.toLowerCase()},` : ''} from all ${plural(photos, 'photo')}. The new episode replaces the one you have now.`
             : `The narrator gets everyone's ${plural(photos, 'photo')} and tells the day. Photos added later need another build.`}
         </p>
         {error && <div className="error" role="alert">{error}</div>}
@@ -294,22 +293,99 @@ function BuildConfirm({ day, photos, onClose, onStarted }: { day: Day; photos: n
           </button>
         </div>
       </div>
+    </Overlay>
+  )
+}
+
+/** A dialog over the Room: closes on Escape and on a tap outside. */
+function Overlay({ onClose, labelledBy, children }: { onClose: () => void; labelledBy?: string; children: ReactNode }) {
+  const close = useRef(onClose)
+  useEffect(() => {
+    close.current = onClose
+  })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current()
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+  return (
+    <div className="confirm-overlay" role="dialog" aria-modal="true" aria-labelledby={labelledBy} onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      {children}
     </div>
   )
 }
 
-function DeleteDay({ day, onDeleted }: { day: Day; onDeleted: () => void }) {
+/** The "⋯" beside the day's name: the host's "Delete day", a guest's "Leave this day" (a real button in
+ *  a place that makes sense, instead of a lone link under the build bar). Each opens its confirm over the Room. */
+function DayMenu({ leave, onPick }: { leave: boolean; onPick: (what: 'delete' | 'leave') => void }) {
   const [open, setOpen] = useState(false)
+  const [flip, setFlip] = useState(false)   // no room on the right: the menu opens to the left
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false)
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  function toggle() {
+    const r = box.current?.getBoundingClientRect()
+    setFlip(!!r && r.left + 220 > window.innerWidth - 16)
+    setOpen(!open)
+  }
+
+  function pick() {
+    setOpen(false)
+    onPick(leave ? 'leave' : 'delete')
+  }
+
+  return (
+    <div className="day-menu" ref={box}>
+      <button className="day-menu-btn" type="button" aria-haspopup="menu" aria-expanded={open} aria-label="Day options" title="Day options" onClick={toggle}>
+        <DotsIcon />
+      </button>
+      {open && (
+        <div className={flip ? 'day-menu-list card flip' : 'day-menu-list card'} role="menu">
+          <button className="day-menu-item danger" type="button" role="menuitem" onClick={pick} autoFocus>
+            {leave ? <LeaveIcon /> : <TrashIcon />}
+            {leave ? 'Leave this day' : 'Delete day'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TrashIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+    </svg>
+  )
+}
+
+function LeaveIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+    </svg>
+  )
+}
+
+/** The host's "Delete day", from the day menu. It deletes everything of the day for everyone, so it asks for the day's
+ *  name typed in first (suggestion, Claude: a second click is too easy on a phone for a step that can't be undone and
+ *  takes other people's photos with it). */
+function DeleteDay({ day, onClose, onDeleted }: { day: Day; onClose: () => void; onDeleted: () => void }) {
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const matches = typed.trim() === day.name.trim()
-
-  function close() {
-    setOpen(false)
-    setTyped('')
-    setError(null)
-  }
 
   async function onDelete() {
     if (!matches || busy) return
@@ -324,16 +400,9 @@ function DeleteDay({ day, onDeleted }: { day: Day; onDeleted: () => void }) {
     }
   }
 
-  if (!open)
-    return (
-      <div className="room-delete">
-        <button className="linkbtn danger" type="button" onClick={() => setOpen(true)}>
-          Delete day
-        </button>
-      </div>
-    )
+  const close = () => !busy && onClose()
   return (
-    <div className="room-delete">
+    <Overlay onClose={close} labelledBy="deleteTitle">
       <form
         className="card panel delete-card"
         onSubmit={(e) => {
@@ -341,7 +410,7 @@ function DeleteDay({ day, onDeleted }: { day: Day; onDeleted: () => void }) {
           void onDelete()
         }}
       >
-        <h2>Delete “{day.name}”?</h2>
+        <h2 id="deleteTitle">Delete “{day.name}”?</h2>
         <p>This deletes the day for everyone: everyone's photos and selfies, and the episode. It can't be undone.</p>
         <label className="label" htmlFor="deleteName">
           Type the day's name to confirm
@@ -361,23 +430,7 @@ function DeleteDay({ day, onDeleted }: { day: Day; onDeleted: () => void }) {
           </button>
         </div>
       </form>
-    </div>
-  )
-}
-
-/** A guest's quiet "Leave this day" at the bottom of the Room, opened like the host's "Delete day". */
-function LeaveDay({ day, me, onLeft }: { day: Day; me: Person; onLeft: () => void }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="room-delete">
-      {open ? (
-        <RemovePerson day={day} person={me} leaving onCancel={() => setOpen(false)} onRemoved={onLeft} />
-      ) : (
-        <button className="linkbtn danger" type="button" onClick={() => setOpen(true)}>
-          Leave this day
-        </button>
-      )}
-    </div>
+    </Overlay>
   )
 }
 
@@ -440,13 +493,17 @@ const hostNote = (day: Day, amHost: boolean) =>
 
 const guestNote = (day: Day) => (day.has_episode ? 'The day is built. You can watch it now.' : "The host starts the build when everyone's in.")
 
-/** The narrator's line, from the real counts. */
-function teaserLine(day: Day): string {
-  const top = [...day.people].sort((a, b) => b.photo_count - a.photo_count)[0]
-  const everyone = day.people.length > 1 && day.people.every((p) => p.photo_count > 0)
-  if (!top || top.photo_count === 0) return 'Nobody has added photos yet. The narrator waits, notebook open.'
-  if (everyone) return `Everyone has added photos. ${top.name} added the most: ${top.photo_count}. Noted.`
-  return `${top.name} added ${plural(top.photo_count, 'photo')}. The narrator is taking notes.`
+/** The narrator picked for the next build isn't the one the episode is told in (the host changed it after a build). */
+const switched = (day: Day) => !!day.episode_genre && day.episode_genre !== day.genre
+
+/** Beside "Narrator": what picking does, or that the episode still has the old narrator until the next build. */
+function narratorNote(day: Day, host: boolean, genres: Genre[]): string {
+  if (!host) return day.built ? 'Picked by the host' : 'The host picks the narrator'
+  if (switched(day)) {
+    const was = genres.find((g) => g.id === day.episode_genre)?.title ?? 'the old one'
+    return `The episode is told as ${was.toLowerCase()} until you build again`
+  }
+  return day.built ? 'Pick another one and build again' : 'Pick how the day is told'
 }
 
 /** "7 photos · 09:20 to 21:04": how many, and from when to when */
@@ -468,31 +525,13 @@ function shapeOf(day: Day): Omit<RoomShape, 'missing' | 'photoLine'> | null {
     host,
     built: day.has_episode,
     invite: !supabaseMode() || !!day.invite_token,
-    pickable: host && !day.built,
     genre: day.genre,
     people: day.people.length,
     myPhotos: me.photo_count,
     hostNote: hostNote(day, host),
-    teaser: teaserLine(day),
+    narratorNote: narratorNote(day, host, savedGenres()),
     guestNote: guestNote(day),
   }
-}
-
-/** The narrator warming up, with a line from the real counts. */
-function Teaser({ day }: { day: Day }) {
-  const line = teaserLine(day)
-  return (
-    <div className="teaser">
-      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-        <rect x="9" y="3" width="6" height="11" rx="3" />
-        <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-      </svg>
-      <div>
-        <div className="who">Narrator, warming up</div>
-        <div style={{ lineHeight: 1.5 }}>“{line}”</div>
-      </div>
-    </div>
-  )
 }
 
 /** Your photos: the drop zone, upload progress, thumbnails and the "no time or place" warning. */

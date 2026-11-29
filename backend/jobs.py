@@ -48,7 +48,7 @@ import files as storage
 import store
 from auth import Caller, caller
 from dayfolder import Workdir
-from days import GENRES, only_host, open_day
+from days import GENRES, episode_genre, only_host, open_day
 from services import build, gemini, voice
 from services.build import STEPS
 
@@ -339,7 +339,8 @@ def build_progress(day_id: str, who: Caller = Depends(caller)):
 
 @router.get("/days/{day_id}/episode")
 def episode(day_id: str, who: Caller = Depends(caller)):
-    """The day's episode (out/episode-<the day's genre>.json, services/export.py) with
+    """The day's episode (out/episode-<genre>.json in the last build's genre, days.episode_genre: the host may have
+    picked another narrator since; services/export.py) with
     a url on every photo. Other genres' files in out/ (CLI comparisons) aren't served. Local backend: the file route,
     and the file has no thumbnails (export.add_thumbs only feeds the --app-js file), so the url is the full photo
     and the player asks for ?w= copies. Supabase backend: signed URLs, plus a signed thumb (the 640 px copy made on
@@ -351,7 +352,7 @@ def episode(day_id: str, who: Caller = Depends(caller)):
 
     Voiced lines (services/voice.py) get an audio_url next to their audio path: signed (Supabase) or the file route."""
     with store.repo() as r:
-        g = checked_genre(open_day(r, day_id, who).day)
+        g = checked_genre({"genre": episode_genre(r, open_day(r, day_id, who).day)})
         people = {p["id"] for p in r.people(day_id)}
     fs = storage.files()
     raw = fs.read(day_id, f"out/episode-{g}.json")

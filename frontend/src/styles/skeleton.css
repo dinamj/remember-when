@@ -5,10 +5,7 @@
 .sk { display: block; position: relative; overflow: hidden; background: var(--line); border-radius: 8px; }
 /* on the page background (headings above the cards): one step darker, or it disappears into --bg */
 .sk.on-bg { background: var(--line-2); }
-/* on the night-blue narrator box */
-.sk.on-night { background: var(--night-2); }
 .sk::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent); animation: sk-shimmer 1.5s ease-in-out infinite; }
-.sk.on-night::after { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), transparent); }
 @keyframes sk-shimmer { to { transform: translateX(100%); } }
 .sk-t { display: inline-block; vertical-align: middle; height: 0.72em; max-width: 100%; border-radius: 6px; }
 .sk-round { border-radius: 50%; }

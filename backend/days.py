@@ -135,8 +135,7 @@ def people_of(r, day_id: str, selfies: bool) -> list[dict]:
 
 
 def built_genre(r, day_id: str) -> str | None:
-    """The genre of the day's last successful build in the app (the jobs table), or None before one. A built day keeps
-    its genre: another one would need a new script and awards, which cost money."""
+    """The genre of the day's last successful build in the app (the jobs table), or None before one."""
     job = r.latest_job(day_id, status="done")
     return None if job is None else job["progress"].get("genre") or DEFAULT_GENRE
 
@@ -148,26 +147,29 @@ def has_episode(day_id: str, genre: str) -> bool:
     return storage.files().exists(day_id, f"out/episode-{genre}.json")
 
 
-def is_built(r, day_id: str, genre: str) -> bool:
-    """The day's genre is fixed: an app build finished, or its episode file exists (a day built with the CLI, such
-    as the New York day, or one moved in with its episodes by tools/move_day.py, such as the Berlin test days)."""
-    return built_genre(r, day_id) is not None or has_episode(day_id, genre)
+def episode_genre(r, day: dict) -> str:
+    """The genre of the episode people watch: the last app build's. The host may pick another narrator after a build; the episode keeps the old one until a build in the new one finishes. Before any app build (a day
+    built with the CLI, such as the New York day, or moved in by tools/move_day.py): the day's genre."""
+    return built_genre(r, day["id"]) or day["genre"]
 
 
 def day_out(r, day_id: str, acc: Access) -> dict:
     d = r.day(day_id)
     if d is None:
         raise no_day(day_id)
-    episode = has_episode(day_id, d["genre"])
+    built = built_genre(r, day_id)
+    told_as = built or d["genre"]
+    episode = has_episode(day_id, told_as)
     out = {
         "id": d["id"],
         "name": d["name"],
         "date": d["date"],
-        "genre": d["genre"],
+        "genre": d["genre"],   # the narrator of the next build
         "host_person": d["host_person"],
         "people": people_of(r, day_id, selfies=not store.supabase() or acc.host or acc.me is not None),
-        "built": episode or built_genre(r, day_id) is not None,   # the genre is fixed from the first build on (is_built)
+        "built": episode or built is not None,
         "has_episode": episode,
+        "episode_genre": told_as if episode else None,   # the narrator of the episode to watch (episode_genre)
     }
     if store.supabase():
         # who the caller is, from the login (local mode: the browser remembers it, frontend/src/me.ts)
@@ -313,9 +315,11 @@ def patch_day(day_id: str, body: DayPatch, who: Caller = Depends(caller)):
         if body.genre is not None and body.genre != day["genre"]:
             if body.genre not in GENRES:
                 raise HTTPException(422, f"Unknown narrator style {body.genre!r}. Pick one of: {', '.join(GENRES)}.")
-            if is_built(r, day_id, day["genre"]):
-                raise HTTPException(409, f"This day is already built as {GENRES[day['genre']][0].lower()}. The narrator "
-                                         "can't be changed after the build.")
+            # also after a build: the next build tells it in the new genre. Not during one: the
+            # running build already read the old genre
+            last = r.latest_job(day_id)
+            if last is not None and last["status"] in ("queued", "running"):
+                raise HTTPException(409, "The day is being built. Pick the narrator again once the build is done.")
             changes["genre"] = body.genre
         if changes:
             with r.tx():
@@ -373,7 +377,7 @@ def my_days(who: Caller = Depends(caller)):
     is_host is None there (the browser remembers it, frontend/src/me.ts)."""
     with store.repo() as r:
         rows = r.user_days(who.user_id) if store.supabase() else r.all_days()
-    # a day counts as built after an app build, or with its episode file (CLI-built or imported days: is_built);
+    # a day counts as built after an app build, or with its episode file (CLI-built or imported days: episode_genre);
     # the file check is one Storage request per day, so only for days without a finished build, side by side
     unknown = [d for d in rows if not d["built_job"]]
     with ThreadPoolExecutor(max_workers=8) as pool:

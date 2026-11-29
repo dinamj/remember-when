@@ -9,7 +9,7 @@ import { lastDayCount } from './dayCount.ts'
  *  titles) stay real text. */
 
 /** A grey text line inside a real text element (it takes that element's font size and line height). */
-export function SkText({ w, tone }: { w: number | string; tone?: 'on-bg' | 'on-night' }) {
+export function SkText({ w, tone }: { w: number | string; tone?: 'on-bg' }) {
   return <span className={'sk sk-t' + (tone ? ' ' + tone : '')} style={{ width: w }} />
 }
 
@@ -124,14 +124,19 @@ export function RoomSkeleton() {
   const genres = savedGenres()
   const host = shape?.host ?? true
   const built = shape?.built ?? false
-  const pickable = shape?.pickable ?? true
+  const pickable = host   // the host picks the narrator, also after a build
   const chosen = genres.find((g) => g.id === shape?.genre)
   return (
     <Loading label="Loading the room…">
       <div className="wrap" style={{ paddingBottom: 0 }}>
         <div className="room-head">
           <div style={{ minWidth: 0 }}>
-            <h1>{shape ? shape.title : <SkText w={300} tone="on-bg" />}</h1>
+            <div className="room-title">
+              <h1>{shape ? shape.title : <SkText w={300} tone="on-bg" />}</h1>
+              <div className="day-menu">
+                <span className="day-menu-btn"><DotsIcon /></span>
+              </div>
+            </div>
             <div className="muted"><SkText w={250} tone="on-bg" /></div>
             <div className="whoami muted">
               {shape ? <>You are <b style={{ color: 'var(--ink)' }}>{shape.me}</b></> : <span><SkText w={110} tone="on-bg" /></span>}
@@ -176,15 +181,6 @@ export function RoomSkeleton() {
                 ))}
               </div>
             </div>
-            <div className="teaser">
-              <SkBlock className="on-night" style={{ width: 28, height: 28, borderRadius: 10, flexShrink: 0 }} />
-              <div style={{ flex: 1 }}>
-                <div className="who">Narrator, warming up</div>
-                <div style={{ lineHeight: 1.5 }}>
-                  {shape ? `“${shape.teaser}”` : <><SkText w="90%" tone="on-night" /> <SkText w="55%" tone="on-night" /></>}
-                </div>
-              </div>
-            </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             <div className="card panel">
@@ -211,7 +207,7 @@ export function RoomSkeleton() {
             <div className="card panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
                 <h2>Narrator</h2>
-                <span className="muted" style={{ fontSize: 13 }}><SkText w={200} /></span>
+                <span className="muted" style={{ fontSize: 13 }}>{shape?.narratorNote ?? <SkText w={200} />}</span>
               </div>
               {pickable && genres.length ? (
                 <div className="genres">
@@ -246,6 +242,17 @@ export function RoomSkeleton() {
 }
 
 /** The Room's warning about photos without time or place (Room.tsx shows the same words). */
+/** The day menu's "⋯" (Room.tsx DayMenu), drawn in the skeleton too so the title line doesn't move. */
+export function DotsIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="5" cy="12" r="1.9" />
+      <circle cx="12" cy="12" r="1.9" />
+      <circle cx="19" cy="12" r="1.9" />
+    </svg>
+  )
+}
+
 export function MissingWarning({ count }: { count: number }) {
   return (
     <div className="warnbox">

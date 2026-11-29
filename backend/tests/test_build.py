@@ -110,8 +110,10 @@ def test_cached_build_of_berlin(client, no_network):
     assert client.get(p["url"]).status_code == 200
     after = client.get(f"/api/days/{day_id}").json()
     assert after["built"] is True and after["has_episode"] is True
-    # the genre is fixed now: another one would need a new (paid) script and awards
-    assert client.patch(f"/api/days/{day_id}", json={"genre": "sports"}).status_code == 409
+    # another narrator after the build is for the next build: the episode stays the built one until then
+    changed = client.patch(f"/api/days/{day_id}", json={"genre": "sports"}).json()
+    assert changed["genre"] == "sports" and changed["episode_genre"] == "nature" and changed["has_episode"] is True
+    assert client.get(f"/api/days/{day_id}/episode").json()["day"]["genre"] == "nature"
 
 
 @needs_berlin_cache
@@ -373,19 +375,22 @@ def add_job(day_id, job_id, status, genre="nature"):
     conn.close()
 
 
-def test_built_day_keeps_its_genre(client):
-    """The host picks the narrator until the first successful build; after it, changing it is refused (regenerating
-    the script and awards in another genre costs money, and isn't offered in this version)."""
+def test_narrator_changes_between_builds(client):
+    """The host may pick another narrator after a build too: it's for the next build, and the built
+    one stays the episode's until that build is done (days.episode_genre). Not while a build runs: it read the old one."""
     day = client.post("/api/days", json={"name": "Picnic", "date": "2026-07-18"}).json()
     url = f"/api/days/{day['id']}"
     assert client.patch(url, json={"genre": "sports"}).json()["genre"] == "sports"
-    add_job(day["id"], "j3", "error", "sports")   # a failed build doesn't fix the genre
-    assert client.patch(url, json={"genre": "reality"}).json()["genre"] == "reality"
-    add_job(day["id"], "j4", "done", "reality")
-    r = client.patch(url, json={"genre": "nature"})
-    assert r.status_code == 409 and "can't be changed" in r.json()["detail"]
-    got = client.get(url).json()
+    add_job(day["id"], "j3", "done", "sports")
+    got = client.patch(url, json={"genre": "reality"}).json()
     assert got["genre"] == "reality" and got["built"] is True
+    import days
+    with store.repo() as r:
+        assert days.episode_genre(r, r.day(day["id"])) == "sports"   # the episode the player asks for
+    add_job(day["id"], "j4", "running", "reality")
+    r = client.patch(url, json={"genre": "nature"})
+    assert r.status_code == 409 and "being built" in r.json()["detail"]
+    assert client.get(url).json()["genre"] == "reality"
     # the name can still change, and sending the same genre along is fine
     assert client.patch(url, json={"name": "Picnic 2", "genre": "reality"}).json()["name"] == "Picnic 2"
 

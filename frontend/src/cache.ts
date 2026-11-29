@@ -87,8 +87,6 @@ export type RoomShape = {
   built: boolean
   /** the host's invite card is there */
   invite: boolean
-  /** the host can still pick the narrator: all tiles, else the one chosen */
-  pickable: boolean
   genre: string
   people: number
   myPhotos: number
@@ -98,7 +96,8 @@ export type RoomShape = {
   photoLine: string
   /** the texts whose length sets their height */
   hostNote: string
-  teaser: string
+  /** beside "Narrator" */
+  narratorNote: string
   guestNote: string
 }
 
