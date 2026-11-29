@@ -43,18 +43,21 @@
 .maponly[hidden] { display: none; }
 .tip { position: absolute; pointer-events: none; background: var(--night); color: var(--narrator-ink); font-size: 12px; font-weight: 600; border-radius: 8px; padding: 5px 8px; transform: translate(-50%, -140%); white-space: nowrap; }
 /* the award ceremony's card */
-.awcard { position: absolute; top: 76px; right: 16px; width: min(330px, calc(100% - 32px)); background: rgba(31, 47, 64, 0.95); color: var(--narrator-ink); border: 1px solid rgba(239, 159, 124, 0.22); border-radius: 22px; padding: 16px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 14px 34px -10px rgba(31, 47, 64, 0.55); }
+/* the award card: the photo panel's look (it was a dark box): the light card (.card), ink text, the
+   award's name in orange like an eyebrow, the winner's colour as a dot */
+.awcard { position: absolute; top: 76px; right: 16px; width: min(340px, calc(100% - 32px)); border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
 .awcard .awtop { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.awcard .awtop .linkbtn { color: var(--narrator-who); padding: 4px; }
-.awkind { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--award); }
-.awcard h3 { font-size: 34px; line-height: 1; }
-.awcard .why { font-size: 14px; line-height: 1.5; color: #d9e2ea; }
-.awcard img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; display: block; }
-.awcard .rank { display: grid; grid-template-columns: 12px auto 1fr auto; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid rgba(244, 241, 234, 0.12); font-weight: 600; }
+.awcard .awtop .linkbtn { padding: 4px; }
+.awkind { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--orange-deep); }
+.awcard h3 { display: flex; align-items: center; gap: 10px; font-size: 30px; line-height: 1.05; color: var(--ink); }
+.awcard h3 i { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: 0 0 0 3px var(--surface), 0 0 0 4px var(--line-2); }
+.awcard .why { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--ink); }
+.awcard img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 16px; display: block; background: var(--surface-2); }
+.awcard .rank { display: grid; grid-template-columns: 12px auto 1fr auto; gap: 8px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-weight: 600; }
 .awcard .rank i { width: 12px; height: 12px; border-radius: 50%; align-self: center; }
-.awcard .rank .aw { font-size: 12px; font-weight: 500; color: #a9b9c7; min-width: 0; }
-.awcard .rank .st { color: var(--award); }
-.awcard .rank.top .nm { color: var(--award); }
+.awcard .rank .aw { font-size: 12px; font-weight: 500; color: var(--muted); min-width: 0; }
+.awcard .rank .st { color: var(--orange); }
+.awcard .rank.top .nm { color: var(--orange-deep); }
 
 /* The photo panel slides in from the right: its grid column grows from 0 to 414 px (the panel and the gap
    before it) over panelSlideMs, so the stage narrows smoothly and the engine redraws the scene at each frame's size; the
@@ -140,7 +143,7 @@
   .stage { border-radius: 18px; }
   .hud { top: 8px; left: 8px; right: 8px; gap: 6px; flex-wrap: wrap; }
   .pill { min-height: 36px; padding: 0 12px; font-size: 13px; }
-  .backtomap { font-size: 0; gap: 0; width: 40px; padding: 0; justify-content: center; }
+  .backtomap { gap: 4px; padding: 0 10px 0 8px; }
   .hud > .backtomap { border-radius: 12px; }
   .placecard { padding: 6px 10px; border-radius: 12px; flex: 1 1 0; min-width: 0; }
   .placecard b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -170,6 +173,7 @@
   .cerblock span { display: none; }
   .awcard { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 62%; overflow: auto; padding: 12px 14px; gap: 8px; border-radius: 16px; }
   .awcard h3 { font-size: 24px; }
+  .awcard h3 i { width: 12px; height: 12px; }
   .awcard .why { font-size: 13px; }
   .awcard img { aspect-ratio: 16 / 9; max-height: 110px; }
   .stage:has(.awcard) .subtitle { bottom: auto; top: 56px; }

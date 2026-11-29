@@ -31,9 +31,10 @@ export default function Hud({ M, ui, ctl }: { M: EpisodeModel; ui: PlayerUi; ctl
   const longer = !!pl && pl.label.toLowerCase() !== pl.name.toLowerCase()
   return (
     <div className="hud">
-      <button className="pill backtomap" type="button" hidden={isMap} onClick={() => ctl?.backToMap()}>
+      {/* back, then a folded map instead of the words "Map of the day"; the words stay as its name */}
+      <button className="pill backtomap" type="button" hidden={isMap} aria-label="Map of the day" title="Map of the day" onClick={() => ctl?.backToMap()}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
-        Map of the day
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5L9 4z" /><path d="M9 4v13.5M15 6.5V20" /></svg>
       </button>
       <div className="placecard" title={pl && longer ? pl.label : undefined}>
         <b>{isCer ? 'Award ceremony' : pl ? pl.name : M.dayName}</b>
