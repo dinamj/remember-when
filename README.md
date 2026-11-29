@@ -4,7 +4,7 @@ Everyone who spent the day together adds their photos to one shared pool. A narr
 
 **Try it:** https://remember-when-app.pages.dev (sign in with Google, or press "Try the demo")
 
-**Demo video:** _TODO: link_
+**Demo video:** https://youtu.be/9_4BMYxRdDY
 
 ## The problem
 
