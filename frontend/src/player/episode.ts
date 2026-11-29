@@ -90,6 +90,9 @@ export interface EpisodeTravel {
   pts: [number, number][];
   /** the narrator's line for the trip (the build's trips step; older episodes have none) */
   line?: Line;
+  /** how long the map's trip takes in ms, instead of the length from its distance (rules.ts tripMs); set by hand (the
+   *  demo day), the build doesn't write it */
+  ms?: number;
 }
 
 export interface EpisodePhoto {
@@ -346,6 +349,8 @@ export interface RouteLeg {
   label: string;
   m: number;
   min: number;
+  /** the trip's length on the map in ms when the episode sets it (EpisodeTravel.ms) */
+  ms?: number;
 }
 
 export interface Travel {
@@ -512,7 +517,7 @@ export function adaptEpisode(loaded: LoadedEpisode, map: DayMap): EpisodeModel {
   (ep.travels || []).forEach((tr, gi) => {
     const a = placeById[tr.from], b = placeById[tr.to], to = b.name.replace(/^The /, 'the ');
     const pts = tr.pts.flatMap(metresOf), t0 = T(tr.depart), t1 = T(tr.arrive);
-    routes.push({ mode: 'route', pts, label: 'On the way to ' + to, m: tr.m, min: Math.round(t1 - t0) });
+    routes.push({ mode: 'route', pts, label: 'On the way to ' + to, m: tr.m, min: Math.round(t1 - t0), ms: tr.ms });
     legT.push([t0, t1]);
     legLines.push(tr.line?.text || fmt(t0) + '. On to ' + b.label.replace(/^The /, 'the ') + '.');   // older episodes: the long label
     // photos taken on the way (the pipeline's on_the_way, with their GPS): passed where the route comes nearest to them

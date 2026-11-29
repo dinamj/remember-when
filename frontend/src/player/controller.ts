@@ -465,7 +465,7 @@ export class PlayerController {
       this.setSubtitle('Narrator', this.M.legLines[i]);
       // longer routes take a bit longer; a trip line that speaks longer than the trip stretches it just enough to end
       // during the settle after arriving (the voice mustn't make trips much longer)
-      const ms = Math.max(tripMs(this.M.routes[i].m), this.speechMs() - RULES.tripSettleMs);
+      const ms = Math.max(this.M.routes[i].ms ?? tripMs(this.M.routes[i].m), this.speechMs() - RULES.tripSettleMs);
       if (!await this.animateTime(this.M.legT[i][1], ms, tok)) return false;
     }
     if (!await this.animateTime(G.to, RULES.tripSettleMs, tok)) return false;
