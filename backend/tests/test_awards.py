@@ -62,3 +62,31 @@ def test_big_group_never_two_stars_of_the_day():
     given, star = awards.select(awards.eligible(rows, people, [], places), people, ps[0]["time"])
     stars = collections.Counter(e["winner"] for e in given)
     assert len(given) == 6 and stars[star] == 2 and max(v for k, v in stars.items() if k != star) == 1
+
+
+def test_host_awards_replace_the_code_pick(tmp_path):
+    """out/host-awards.json is the set, in its order: a catalog id takes name, why and proof from the code, your own id needs
+    name, for and why, a proof can be a file name. Without the file nothing changes (None: select picks)."""
+    import json
+    import pytest
+
+    people, ps, places = day()
+    for i, p in enumerate(ps, 1):
+        p["file"] = f"photos/{p['uploader']}/IMG_{i:02d}.jpg"
+    d = {"people": people, "photos": ps}
+    rows = awards.facts(d)
+    assert awards.host_awards(tmp_path, d, rows, people, places) is None
+
+    (tmp_path / "out").mkdir()
+    f = tmp_path / "out" / awards.HOST_FILE
+    f.write_text(json.dumps({"awards": [
+        {"id": "paparazzi", "winner": "robin"},
+        {"id": "charger", "winner": "michi", "name": "Charger Hero Star", "for": "lending a charger", "why": "lent it", "proof": ["IMG_02.jpg", "p03"]}]}))
+    given, star = awards.host_awards(tmp_path, d, rows, people, places)
+    assert star is None and [e["id"] for e in given] == ["paparazzi", "charger"]   # the file's order, nobody crowned
+    assert given[0]["name"] == "Paparazzi Star" and "took 7 of 15" in given[0]["why"] and given[0]["proof"]
+    assert given[1]["name"] == "Charger Hero Star" and given[1]["proof"] == ["p02", "p03"]
+
+    f.write_text(json.dumps({"awards": [{"id": "charger", "winner": "michi"}]}))
+    with pytest.raises(ValueError):   # an id the catalog doesn't know needs its own words
+        awards.host_awards(tmp_path, d, rows, people, places)

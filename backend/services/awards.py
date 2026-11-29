@@ -204,6 +204,48 @@ def eligible(rows, people, gags=(), places=()):
     return out
 
 
+HOST_FILE = "host-awards.json"
+
+
+def host_awards(day, d, rows, people, places=()):
+    """The host's own set of awards, from <day>/out/host-awards.json, or None when the file isn't there (then code picks:
+    select). Stage 1 of the planned "tell us more" feature, for a day whose facts the photos can't show (a borrowed charger).
+
+        {"star": "mia",           # optional: the star of the day (two awards); without it nobody is crowned
+         "awards": [{"id": "caffeine", "winner": "ben"},                    # a catalog id: name, for, why and proof come from the code
+                    {"id": "charger", "winner": "lea", "name": "Charger Hero Star", "for": "...", "why": "...",
+                     "proof": ["IMG_4161.jpg"]}]}                           # your own id: name, for and why are required
+
+    Any field can override the catalog's. proof: photo ids or file names; a catalog award without proof takes its own. The set,
+    its order and the winners are exactly what the file says: the code doesn't check that the winner really tops the award.
+    Returns (awards in reveal order, star id or None); raises ValueError for a file that doesn't fit the day."""
+    f = pathlib.Path(day) / "out" / HOST_FILE
+    if not f.is_file():
+        return None
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    cat = {a["id"]: a for a in catalog(rows, people, places)}
+    ids = {p["id"] for p in d["photos"]}
+    by_file = {pathlib.PurePosixPath(p["file"]).name: p["id"] for p in d["photos"]}
+    out = []
+    for s in spec["awards"]:
+        k, aw = s["winner"], cat.get(s["id"])
+        if k not in people:
+            raise ValueError(f"{HOST_FILE}: unknown person {k!r}")
+        if aw is None and not all(s.get(x) for x in ("name", "for", "why")):
+            raise ValueError(f"{HOST_FILE}: {s['id']!r} isn't in the catalog, so it needs a name, for and why")
+        proof = [i if i in ids else by_file[i] for i in s.get("proof", [])]   # KeyError: a photo the day doesn't have
+        if not proof and aw:
+            proof = [r["id"] for r in sorted(aw["proof"](k), key=lambda r: (-r["funny"], r["time"]))][:4]
+        score = aw["score"](k) if aw else 0
+        out.append({"id": s["id"], "name": s.get("name") or aw["name"], "for": s.get("for") or aw["for"], "winner": k,
+                    "why": s.get("why") or aw["why"](k, score), "runner_up": None, "proof": proof, "extra": False, "same": None,
+                    "strength": 1.0})
+    star = spec.get("star")
+    if star is not None and star not in people:
+        raise ValueError(f"{HOST_FILE}: unknown star {star!r}")
+    return out, star
+
+
 def how_many(n_people):
     """Stars to give: one more than people, between 3 and 6 (4 people: 5 stars)."""
     return max(3, min(6, n_people + 1))
@@ -306,7 +348,8 @@ def inputs(day, genre, text=None):
     sf = script.cache_file(day, genre, "neon", text)
     gags = json.loads(sf.read_text())["data"]["running_gags"] if sf.exists() else []
     el = eligible(rows, people, gags, d.get("places", []))
-    chosen, star = select(el, people, d["photos"][0]["time"])
+    host = host_awards(day, d, rows, people, d.get("places", []))
+    chosen, star = host or select(el, people, d["photos"][0]["time"])
     n = len(chosen)
     lines = [f"People: " + ", ".join(f"{v} ({pron[k]})" if k in pron else v for k, v in people.items()) + ".",
              f"The ceremony: {n} awards, in this order (code chose them and decided each winner):"]
@@ -317,6 +360,8 @@ def inputs(day, genre, text=None):
         theirs = [e["name"] for e in chosen if e["winner"] == star]
         lines.append(f"Star of the day: {people[star]}, the only one with {len(theirs)} star{'s' if len(theirs) != 1 else ''} "
                      f"({', '.join(theirs)}). The last award decides it.")
+    elif host:
+        lines.append("There is no star of the day: the host chose these awards. The outro doesn't crown anyone; it sends the group off warmly.")
     captions = {p["id"]: (p.get("description") or {}).get("caption") for p in d["photos"]}
     proof_ids = sorted({i for e in chosen for i in e["proof"]})
     lines.append("Proof photos: " + " ".join(f"{i}: {captions.get(i) or '(no description)'}" for i in proof_ids))

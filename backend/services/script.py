@@ -102,8 +102,22 @@ def schema(photo_ids, place_ids, names):
     }, "required": ["notes", "title", "running_gags", "cold_open", "chapters", "closing"]}
 
 
+NOTES_FILE = "notes.txt"
+
+
+def group_notes(day):
+    """Facts the group told us about their day: the lines of <day>/out/notes.txt (blank lines and lines starting with # are
+    skipped), or [] when the file isn't there. Stage 1 of the planned "tell us more" feature: the host writes the file by hand
+    (cli pull, edit, push); out/ is what travels between the app, Storage and the CLI, and the builds bucket takes .txt."""
+    f = pathlib.Path(day) / "out" / NOTES_FILE
+    if not f.is_file():
+        return []
+    return [x.strip() for x in f.read_text(encoding="utf-8").splitlines() if x.strip() and not x.lstrip().startswith("#")]
+
+
 def day_text(day):
     """The day as compact text for the prompt: people, stats, then each place with its scene and photos."""
+    day = pathlib.Path(day)
     out_dir = day / "out"
     d = json.loads((out_dir / "day.json").read_text())
     names = d["people"]
@@ -125,6 +139,9 @@ def day_text(day):
             eating[pid] += bool(q.get("eating")); drinking[pid] += bool(q.get("drinking"))
         for pid in who - {None}:
             seen[pid] += 1
+    if notes := group_notes(day):   # only for a day with a notes file: other days' text, and so their cached scripts, stay as they were
+        lines += ["Facts from the group (the people themselves told us; they are true and beat any guess from the photos; "
+                  "use them for running gags, who is who and how they know each other):", *(f"- {n}" for n in notes)]
     lines.append("Stats over all photos: " + "; ".join(
         f"{n}: took {took[k]}, is in {seen[k]}, eating in {eating[k]}, drinking in {drinking[k]}" for k, n in names.items()) + ".")
     bursts = collections.Counter(p["burst"] for p in photos if p.get("burst"))

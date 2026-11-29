@@ -126,7 +126,8 @@ def print_plan(p):
     left = [n for k, n in names.items() if k not in given]
     if left:
         print("  no award:", ", ".join(left))
-    others = [e for e in p["eligible"] if e not in p["awards"]]
+    given_ids = {e["id"] for e in p["awards"]}
+    others = [e for e in p["eligible"] if e["id"] not in given_ids]
     if others:
         print("  not given:", "; ".join(f"{e['name']} ({names[e['winner']]})" for e in others))
 
