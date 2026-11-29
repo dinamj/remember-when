@@ -17,7 +17,7 @@ import { clearCache } from './cache.ts'
 
 export type Config =
   | { backend: 'local' }
-  | { backend: 'supabase'; supabaseUrl: string | null; publishableKey: string | null; testLogin?: boolean }
+  | { backend: 'supabase'; supabaseUrl: string | null; publishableKey: string | null }
 
 let config: Config = { backend: 'local' }
 let client: SupabaseClient | null = null
@@ -107,7 +107,7 @@ export async function sessionRefused(): Promise<void> {
 
 /** Who is signed in, for the landing page and the top bar only (never for a decision: the API decides from the
  *  token). An anonymous account is an old session from when everyone signed in anonymously: signed out, but kept for linking Google. */
-export type Account = { userId: string; anonymous: boolean; email: string | null; name: string | null }
+export type Account = { userId: string; anonymous: boolean; email: string | null; name: string | null; demo: boolean }
 type AccountState = { account: Account | null; notice: string | null }
 
 let state: AccountState = { account: null, notice: null }
@@ -122,9 +122,11 @@ function setAccount(session: Session | null): void {
   const u = session?.user
   const meta = (u?.user_metadata ?? {}) as Record<string, unknown>
   const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
-  const account = u ? { userId: u.id, anonymous: !!u.is_anonymous, email: text(u.email), name: text(meta.full_name) ?? text(meta.name) } : null
+  // the shared demo account (backend/demo.py): app_metadata, which only the server can set
+  const demo = (u?.app_metadata as Record<string, unknown> | undefined)?.demo === true
+  const account = u ? { userId: u.id, anonymous: !!u.is_anonymous, email: text(u.email), name: text(meta.full_name) ?? text(meta.name), demo } : null
   const had = state.account
-  if (had && account && had.userId === account.userId && had.anonymous === account.anonymous && had.email === account.email && had.name === account.name) return
+  if (had && account && had.userId === account.userId && had.anonymous === account.anonymous && had.email === account.email && had.name === account.name && had.demo === account.demo) return
   update({ account })
 }
 
@@ -270,36 +272,32 @@ async function mergeEarlierLogin(c: SupabaseClient): Promise<void> {
   else if (moved.days.length) update({ notice: 'The days of this browser are in your Google account now.' })
 }
 
-// ------------------------------------------------------------------ the team's test login
+// ------------------------------------------------------------------ the demo login
 
-/** The server offers the one-click test login (TEST_LOGIN=1 on `lore`, the team's dev project; never a release). */
-export const testLoginOffered = (): boolean => config.backend === 'supabase' && !!config.testLogin
+/** The signed-in account is the shared demo account: the app shows the demo day and explains, instead of doing, every
+ *  change (components/NotInDemo.tsx). Display only: the API refuses every change for it anyway (backend/demo.py). */
+export const isDemo = (): boolean => !!state.account?.demo
 
-/** "Continue as test user": the API makes the session (backend/testlogin.py: a magic link it redeems itself, so no
- *  password exists anywhere) and supabase-js takes it over, refreshing it like any other. A normal login: the API
- *  applies every rule to it, and Sign out works as for Google. Returns an error sentence, or null when signed in. */
-export async function continueAsTestUser(user: 1 | 2): Promise<string | null> {
-  if (!client) return "The test login isn't available here."
+/** "Try the demo": the API makes the demo account's session (backend/demo.py: a magic link it redeems itself, so no
+ *  password exists anywhere) and supabase-js takes it over, refreshing it like any other. Log out works as for
+ *  Google. Returns an error sentence, or null when signed in. */
+export async function continueAsDemo(): Promise<string | null> {
+  if (!client) return "The demo isn't available here."
   let tokens: { access_token: string; refresh_token: string }
   try {
-    const res = await fetch('/api/test-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ user }),
-    })
-    if (res.status === 404) return "The test login isn't switched on for this server."
-    if (!res.ok) return "The test login didn't work. Try again in a moment."
+    const res = await fetch('/api/demo-login', { method: 'POST', headers: { Accept: 'application/json' } })
+    if (!res.ok) return "The demo didn't open. Try again in a moment."
     tokens = await res.json()
   } catch {
     return "Can't reach the app's server right now."
   }
   const { data, error } = await client.auth.setSession(tokens)
-  if (error) return "The test login didn't work. Try again in a moment."
+  if (error) return "The demo didn't open. Try again in a moment."
   setAccount(data.session)
   return null
 }
 
-/** Sign out on this browser only; the landing page follows. Returns an error sentence, or null. */
+/** Log out on this browser only; the landing page follows. Returns an error sentence, or null. */
 export async function signOut(): Promise<string | null> {
   if (!client) return null
   const { error } = await client.auth.signOut({ scope: 'local' })   // 'global' (the default) would sign out every phone

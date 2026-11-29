@@ -7,8 +7,7 @@ REMEMBER_WHEN_BACKEND picks where they live (read on every call, so tests can fl
   (auth.py).
 - not set: "supabase" when SUPABASE_URL and DATABASE_URL are set, else "local" (step 5).
 
-The settings (REMEMBER_WHEN_BACKEND, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, DATABASE_URL, and the
-switch TEST_LOGIN) come from the environment, and from the repo's .env for those the environment doesn't set
+The settings (REMEMBER_WHEN_BACKEND, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, DATABASE_URL) come from the environment, and from the repo's .env for those the environment doesn't set
 (load_env_file, at import). So with `lore`'s settings in .env the app runs on `lore` by default.
 
 The routes talk to the database only through a repository: `with store.repo() as r:` gives a SqliteRepo or a
@@ -27,8 +26,7 @@ BACKEND = Path(__file__).resolve().parent
 MODES = ("local", "supabase")
 ENV_FILE = BACKEND.parent / ".env"
 SUPABASE_SETTINGS = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "DATABASE_URL")
-# TEST_LOGIN=1: the team's one-click test login (testlogin.py); a switch, not a key, so outside the Supabase group
-SETTINGS = ("REMEMBER_WHEN_BACKEND", "RELIVE_BACKEND", *SUPABASE_SETTINGS, "TEST_LOGIN")
+SETTINGS = ("REMEMBER_WHEN_BACKEND", "RELIVE_BACKEND", *SUPABASE_SETTINGS)
 
 
 def setting(name: str, environ=os.environ) -> str | None:

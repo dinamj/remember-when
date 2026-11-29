@@ -12,9 +12,9 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 
 import days
+import demo
 import jobs
 import store
-import testlogin
 
 VERSION = "0.1"
 
@@ -22,8 +22,6 @@ VERSION = "0.1"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     print(f"Backend: {store.describe()}", flush=True)
-    if testlogin.enabled():
-        print("Test login: on (TEST_LOGIN=1): anyone who reaches this API can sign in as the test users", flush=True)
     store.init()
     jobs.recover()   # Supabase: only jobs without a heartbeat for a while (another instance may run the others)
     yield
@@ -47,18 +45,14 @@ def health():
 @api.get("/config")
 def config():
     """What the web app needs before its first call (public, no login): which backend runs and, for Supabase, where
-    to sign in. Only the project URL and the publishable key, which are meant for browsers; never the secret key.
-    testLogin: only when the test login is on (testlogin.py), so the landing page shows its buttons."""
+    to sign in. Only the project URL and the publishable key, which are meant for browsers; never the secret key."""
     if not store.supabase():
         return {"backend": "local"}
-    out = {"backend": "supabase", "supabaseUrl": os.environ.get("SUPABASE_URL", "").rstrip("/") or None,
-           "publishableKey": os.environ.get("SUPABASE_PUBLISHABLE_KEY") or None}
-    if testlogin.enabled():
-        out["testLogin"] = True
-    return out
+    return {"backend": "supabase", "supabaseUrl": os.environ.get("SUPABASE_URL", "").rstrip("/") or None,
+            "publishableKey": os.environ.get("SUPABASE_PUBLISHABLE_KEY") or None}
 
 
 api.include_router(days.router)
 api.include_router(jobs.router)
-api.include_router(testlogin.router)
+api.include_router(demo.router)
 app.include_router(api)

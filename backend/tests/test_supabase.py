@@ -291,7 +291,6 @@ def test_config_never_gives_the_secret_key(monkeypatch):
     import main
 
     monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "supabase")
-    monkeypatch.delenv("TEST_LOGIN", raising=False)
     monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:54321/")
     monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
     monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_secret_must_not_leak")
@@ -907,50 +906,68 @@ def test_move_a_local_day_keeps_it_free(supa_env, supa, users, monkeypatch, no_n
     assert "already has a day" in capsys.readouterr().err
 
 
-# ------------------------------------------------------------------ test login, delete day, give-day
-def test_test_login_only_when_switched_on(api, supa, monkeypatch):
-    """Without TEST_LOGIN=1 the route doesn't exist (404) and the landing page offers nothing; with it, one call gives
-    a normal, non-anonymous session that the API accepts, always for the same user, and never a password."""
+# ------------------------------------------------------------------ demo login, delete day, give-day
+def test_demo_account_reads_one_day_and_changes_nothing(api, users, supa, monkeypatch):
+    """The demo login gives a normal, non-anonymous session marked demo (app_metadata, which only the secret key sets),
+    always the same user. That login sees exactly the demo day, as its host but without the invite token, and every
+    change or paid call answers 403: no new day, no build or estimate, no upload, join, rename, narrator pick, delete
+    or merge. Other days are missing for it, also with their invite token. Local mode has no demo login."""
     import jwt
     from fastapi.testclient import TestClient
 
+    import demo
     import main
-    import testlogin
 
-    monkeypatch.delenv("TEST_LOGIN", raising=False)
-    assert api.post("/api/test-login", json={"user": 1}).status_code == 404
-    assert "testLogin" not in api.get("/api/config").json()
-    monkeypatch.setenv("TEST_LOGIN", "yes")   # only exactly 1 switches it on
-    assert api.post("/api/test-login", json={"user": 1}).status_code == 404
-
-    monkeypatch.setenv("TEST_LOGIN", "1")
-    emails = [e for e, _ in testlogin.TEST_USERS.values()]
+    host = users["host"]
+    day = make_day(api, host, "Demo day")
+    other = make_day(api, host, "Someone's day")
+    assert join(api, day, host, "Mia", "fuchsia", host="true").status_code == 201
+    monkeypatch.setattr(demo, "DEMO_DAY", day["id"])
     try:
-        assert api.get("/api/config").json()["testLogin"] is True
-        assert api.post("/api/test-login", json={"user": 3}).status_code == 422
-        r = api.post("/api/test-login", json={"user": 1})
+        r = api.post("/api/demo-login")
         assert r.status_code == 200, r.text
         s = r.json()
         assert set(s) == {"access_token", "refresh_token", "expires_in", "expires_at", "token_type"}
         claims = jwt.decode(s["access_token"], options={"verify_signature": False})
-        assert claims["is_anonymous"] is False and claims["email"] == emails[0]
+        assert claims["is_anonymous"] is False and claims["app_metadata"]["demo"] is True
+        again = jwt.decode(api.post("/api/demo-login").json()["access_token"], options={"verify_signature": False})
+        assert again["sub"] == claims["sub"]
         me = {"Authorization": f"Bearer {s['access_token']}"}
-        assert api.get("/api/days", headers=me).status_code == 200   # a login every route accepts
-        day = make_day(api, {"token": s["access_token"]}, "Test user's day")
-        again = jwt.decode(api.post("/api/test-login", json={"user": 1}).json()["access_token"], options={"verify_signature": False})
-        two = jwt.decode(api.post("/api/test-login", json={"user": 2}).json()["access_token"], options={"verify_signature": False})
-        assert again["sub"] == claims["sub"] and two["sub"] != claims["sub"] and two["email"] == emails[1]
-        assert db(supa, "SELECT host_user::text FROM days WHERE id = %s", (day["id"],))[0][0] == claims["sub"]
-        # local mode never offers it, whatever TEST_LOGIN says
+
+        mine = api.get("/api/days", headers=me).json()
+        assert [(d["id"], d["is_host"]) for d in mine] == [(day["id"], True)]
+        base = f"/api/days/{day['id']}"
+        got = api.get(base, headers=me).json()
+        assert (got["me"], got["is_host"]) == ("mia", True) and "invite_token" not in got
+        assert api.get(base + "/photos", headers=me).status_code == 200
+        assert api.get(base + "/build", headers=me).status_code == 200
+        for url in (f"/api/days/{other['id']}", f"/api/days/{other['id']}?t={other['invite_token']}"):
+            assert api.get(url, headers=me).status_code == 404
+
+        refused = [
+            api.post("/api/days", json={"name": "Mine", "date": "2026-07-18"}, headers=me),
+            api.patch(base, json={"name": "Renamed", "genre": "sports"}, headers=me),
+            api.delete(base, headers=me),
+            api.post(base + "/build/estimate", headers=me),
+            api.post(base + "/build", json={"confirm_paid": True}, headers=me),
+            api.post(base + "/people", data={"name": "Ben", "color": "tangerine", "t": other["invite_token"]}, headers=me),
+            api.post(f"/api/days/{other['id']}/people", data={"name": "Ben", "color": "tangerine", "t": other["invite_token"]}, headers=me),
+            api.delete(base + "/people/mia", headers=me),
+            api.post(base + "/people/mia/photos", headers=me, files=[("files", ("a.jpg", BEN_PHOTO.read_bytes(), "image/jpeg"))]),
+            api.post("/api/me/merge", json={"from_token": users["anon"]["token"]}, headers=me),
+        ]
+        assert [x.status_code for x in refused] == [403] * len(refused)
+        after = api.get(base, headers=h(host)).json()
+        assert (after["name"], after["genre"], len(after["people"])) == ("Demo day", "nature", 1)
+        assert db(supa, "SELECT count(*) FROM days WHERE host_user = %s", (claims["sub"],))[0][0] == 0
+        assert db(supa, "SELECT count(*) FROM jobs WHERE day_id = %s", (day["id"],))[0][0] == 0
+        assert db(supa, "SELECT count(*) FROM people WHERE user_id = %s", (claims["sub"],))[0][0] == 0
+
         monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "local")
-        assert TestClient(main.app).post("/api/test-login", json={"user": 1}).status_code == 404
+        assert TestClient(main.app).post("/api/demo-login").status_code == 404
     finally:
         monkeypatch.setenv("REMEMBER_WHEN_BACKEND", "supabase")
-        import files
-
-        for user_id, in db(supa, "SELECT id::text FROM auth.users WHERE email = ANY(%s)", (emails,)):
-            for day_id, in db(supa, "DELETE FROM days WHERE host_user = %s RETURNING id", (user_id,)):
-                files.SupabaseFiles().delete_day(day_id)
+        for user_id, in db(supa, "SELECT id::text FROM auth.users WHERE email = %s", (demo.DEMO_EMAIL,)):
             delete_user(supa, user_id)
 
 

@@ -3,11 +3,13 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { deleteDay, getPhotos, removePerson, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
 import { cachePhotos, cachedPhotos, fetchGenres, rememberRoomShape, roomShape, savedGenres, type RoomShape } from '../cache.ts'
 import InviteCard from '../components/InviteCard.tsx'
+import { notInDemo } from '../demo.ts'
 import { DotsIcon, GenresSkeleton, MissingWarning, RoomSkeleton, SkText, ThumbsSkeleton } from '../components/Skeletons.tsx'
 import { clock, formatDate, initials, plural } from '../format.ts'
 import { amHost as callerIsHost, clearMe, getMe, myPerson } from '../me.ts'
 import { supabaseMode } from '../session.ts'
 import { beginBuild } from '../startBuild.ts'
+import { useAccount } from '../useAccount.ts'
 import { useDay, usePalette } from '../useDay.ts'
 import DayMissing from './DayMissing.tsx'
 
@@ -45,6 +47,8 @@ export default function Room() {
   const [removing, setRemoving] = useState<string | null>(null)   // the person whose "Remove" the host opened
   const [confirmBuild, setConfirmBuild] = useState(false)
   const [asking, setAsking] = useState<'delete' | 'leave' | null>(null)   // the day menu's confirm that is open
+  // the demo account (backend/demo.py) sees the demo day as its host, but every change opens components/NotInDemo.tsx
+  const demo = !!useAccount().account?.demo
   const [picked, setPicked] = useState<GenreId | null>(null)   // the host's narrator pick, ahead of the day's answer
   const picks = useRef(0)
 
@@ -90,6 +94,7 @@ export default function Room() {
   // flip the tiles back and forth. Only the answer to the last pick counts.
   async function pickGenre(id: GenreId) {
     if (!pickable || !day || id === genre) return
+    if (demo) return notInDemo('Changing the narrator')
     const n = ++picks.current
     setPicked(id)
     try {
@@ -109,7 +114,7 @@ export default function Room() {
           <div className="room-head">
             <div className="room-title">
               <h1>{day.name}</h1>
-              <DayMenu leave={!amHost && me.id !== day.host_person} onPick={setAsking} />
+              <DayMenu leave={!amHost && me.id !== day.host_person} onPick={(what) => (demo ? notInDemo('Deleting the day') : setAsking(what))} />
             </div>
             <div className="muted">
               {formatDate(day.date)} · {plural(day.people.length, 'person', 'people')} · {plural(total, 'photo')}
@@ -142,7 +147,7 @@ export default function Room() {
                 const c = colorOf(p.color)
                 const selfie = steadyUrl(`${dayId}/selfie/${p.id}`, p.selfie_url)
                 // the host removes anyone but their own person (they delete the day instead)
-                const removable = amHost && p.id !== day.host_person && p.id !== me.id
+                const removable = amHost && !demo && p.id !== day.host_person && p.id !== me.id
                 return (
                   <div className={removable ? 'person removable' : 'person'} key={p.id}>
                     <span
@@ -192,7 +197,7 @@ export default function Room() {
           </div>
         </div>
         <div className="room-col">
-          <MyPhotos dayId={dayId} me={me} onUploaded={reload} />
+          <MyPhotos dayId={dayId} me={me} demo={demo} onUploaded={reload} />
           <div className="card panel room-fill">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
               <h2>Narrator</h2>
@@ -233,7 +238,7 @@ export default function Room() {
         {amHost ? (
           <>
             {/* built: watching is the main action, building again (paid) the quieter one */}
-            <button className={watchable ? 'btn big' : 'btn primary big'} type="button" onClick={() => setConfirmBuild(true)} disabled={total === 0}>
+            <button className={watchable ? 'btn big' : 'btn primary big'} type="button" onClick={() => (demo ? notInDemo(day.built ? 'Building the day again' : 'Building the day') : setConfirmBuild(true))} disabled={total === 0}>
               {day.built ? 'Build again' : 'Build our day'}
             </button>
             {watchable && (
@@ -553,7 +558,7 @@ function shapeOf(day: Day): Omit<RoomShape, 'missing' | 'photoLine'> | null {
 }
 
 /** Your photos: the drop zone, upload progress, thumbnails and the "no time or place" warning. */
-function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUploaded: () => Promise<void> }) {
+function MyPhotos({ dayId, me, demo, onUploaded }: { dayId: string; me: Person; demo: boolean; onUploaded: () => Promise<void> }) {
   // this page load's copy at once (cache.ts); until the first answer, the warning box as it was last time
   const [photos, setPhotos] = useState<Photo[] | null>(() => cachedPhotos(dayId, me.id))
   const [lastMissing] = useState(() => roomShape(dayId)?.missing ?? 0)
@@ -581,6 +586,7 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
 
   async function upload(files: File[]) {
     if (!files.length || progress) return
+    if (demo) return notInDemo('Adding photos')
     setError(null)
     setSkipped([])
     setProgress({ done: 0, total: files.length })
@@ -628,6 +634,11 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
         }}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
+        onClick={(e) => {
+          if (!demo) return
+          e.preventDefault()   // no file chooser for the demo account
+          notInDemo('Adding photos')
+        }}
         aria-busy={!!progress}
       >
         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

@@ -44,10 +44,9 @@
 .landing-signin { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; max-width: 360px; }
 .landing-reason { margin: 0; font-weight: 600; color: var(--accent-deep); }
 .landing-google { width: 100%; gap: 12px; }
-/* the team's test login (TEST_LOGIN=1): under Google, plainer, with a quiet second account */
-.landing-test { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.landing-test .btn { width: 100%; }
-.landing-test .linkbtn { padding-left: 0; padding-right: 0; }
+/* the demo login (backend/demo.py): right under Google, plainer, with one quiet line */
+.landing-demo { width: 100%; }
+.landing-demo-note { margin: -4px 0 0; font-size: 13px; line-height: 1.5; }
 .landing-notice { margin: 0; background: var(--accent-soft); color: var(--accent-deep); border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.5; }
 .landing-foot { grid-area: foot; margin: 0; padding-bottom: 18px; font-size: 13px; }
 

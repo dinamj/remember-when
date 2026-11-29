@@ -4,7 +4,7 @@ import { initials } from '../format.ts'
 import { clearNotice, signedIn, signOut } from '../session.ts'
 import { useAccount } from '../useAccount.ts'
 
-/** Top bar, Supabase backend only: the Google account's initials, a card with name, email and "Sign out", and once a
+/** Top bar, Supabase backend only: the Google account's initials, a card with name, email and "Log out", and once a
  *  notice after coming back from Google. Small on purpose: the app is not about accounts. Signing in happens on the
  *  landing page (screens/Landing.tsx). */
 const AVATAR_KEY = 'rw.avatar'
@@ -52,10 +52,10 @@ export default function AccountMenu({ starting = false }: { starting?: boolean }
     setBusy(false)
     if (err) return setError(err)
     setOpen(false)
-    navigate('/')   // signing in again starts at Home, not at the day that was open
+    navigate('/')   // signing in again (Google or the demo) starts at Home, not at the day that was open
   }
 
-  const label = account.name ?? account.email ?? 'Google account'
+  const label = account.demo ? 'Demo' : (account.name ?? account.email ?? 'Google account')
   saveAvatar(initials(label) || 'G')
   return (
     <div className="acct" ref={box}>
@@ -65,13 +65,21 @@ export default function AccountMenu({ starting = false }: { starting?: boolean }
       {shown && (
         <div className="acct-card card" role="dialog" aria-label="Your account">
           {notice && <p className="acct-notice">{notice}</p>}
-          <p>
-            {account.name && <b>{account.name}</b>}
-            {account.name && account.email && <br />}
-            {account.email && <span className="muted">{account.email}</span>}
-          </p>
+          {account.demo ? (
+            <p>
+              <b>Demo</b>
+              <br />
+              <span className="muted">A shared account to try the app. Log out to sign in with Google.</span>
+            </p>
+          ) : (
+            <p>
+              {account.name && <b>{account.name}</b>}
+              {account.name && account.email && <br />}
+              {account.email && <span className="muted">{account.email}</span>}
+            </p>
+          )}
           <button className="btn" type="button" onClick={onSignOut} disabled={busy}>
-            {busy ? 'Signing out…' : 'Sign out'}
+            {busy ? 'Logging out…' : 'Log out'}
           </button>
           {error && <div className="error" role="alert">{error}</div>}
         </div>

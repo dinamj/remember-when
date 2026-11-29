@@ -1,5 +1,7 @@
 import { Link, useLocation } from 'react-router-dom'
+import { useAccount } from '../useAccount.ts'
 import AccountMenu from './AccountMenu.tsx'
+import { notInDemo } from '../demo.ts'
 
 /** The app's mark: the lake diorama with the houses, Mia and Ben (also on the landing page). */
 export function BrandMark({ size = 40 }: { size?: number }) {
@@ -25,6 +27,7 @@ export default function TopBar({ starting = false }: { starting?: boolean }) {
   const { pathname } = useLocation()
   const onCreate = pathname === '/'
   const onDays = pathname === '/days'
+  const demo = !!useAccount().account?.demo
 
   return (
     <header className="topbar">
@@ -34,7 +37,17 @@ export default function TopBar({ starting = false }: { starting?: boolean }) {
       </Link>
       <span className="spacer" />
       <nav className="topnav" aria-label="Main">
-        <Link className={`yourdays${onCreate ? ' on' : ''}`} to="/" aria-label="Create" aria-current={onCreate ? 'page' : undefined}>
+        <Link
+          className={`yourdays${onCreate ? ' on' : ''}`}
+          to="/"
+          aria-label="Create"
+          aria-current={onCreate ? 'page' : undefined}
+          onClick={(e) => {
+            if (!demo) return
+            e.preventDefault()   // the demo account makes no days
+            notInDemo('Creating a day')
+          }}
+        >
           <svg {...ICON}>
             <path d="M12 5v14M5 12h14" />
           </svg>

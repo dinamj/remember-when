@@ -15,6 +15,8 @@ route but palette and genres needs a real login (auth.py: Google; an anonymous o
 - remove a person: the host, anyone but the host's own person; a guest, only their own person (leaving the day);
 - list "your days" (GET /days): only the caller's own, as host or person;
 - move an old anonymous login's days to the caller (POST /me/merge): with that login's token (merge_logins).
+- the demo account (demo.py): sees only demo.DEMO_DAY, as its host would, without the invite token; changes
+  nothing (auth.caller refuses everything but GET and HEAD).
 No people.json in Storage: the build writes it from the rows (step 3).
 """
 import datetime as dt
@@ -35,6 +37,7 @@ from pydantic import BaseModel
 
 import auth
 import dayfolder
+import demo
 import files as storage
 import store
 from auth import Caller, caller
@@ -85,6 +88,7 @@ class Access:
     day: dict
     me: dict | None   # the caller's own person in the day (Supabase backend), if they joined
     host: bool        # may change and build the day: the host (Supabase), everyone (local, no logins)
+    demo: bool = False   # the demo account's view of the demo day: as the host, but no invite token
 
 
 def open_day(r, day_id: str, who: Caller, token: str | None = None) -> Access:
@@ -98,6 +102,13 @@ def open_day(r, day_id: str, who: Caller, token: str | None = None) -> Access:
         return Access(d, None, True)
     if not who.user_id:
         raise HTTPException(401, "Sign in first: this needs a login.")
+    if who.demo:
+        # the demo day only, as its host sees it (auth.caller already refused every change); every other day is
+        # missing for it, invite token or not
+        if day_id != demo.DEMO_DAY:
+            raise no_day(day_id)
+        me = r.person(day_id, d["host_person"]) if d["host_person"] else None
+        return Access(d, me, True, demo=True)
     host = d["host_user"] == who.user_id
     me = r.person_of_user(day_id, who.user_id)
     invited = bool(token) and secrets.compare_digest(token.encode(), (d["invite_token"] or "").encode())
@@ -180,7 +191,7 @@ def day_out(r, day_id: str, acc: Access) -> dict:
         # who the caller is, from the login (local mode: the browser remembers it, frontend/src/me.ts)
         out["me"] = acc.me["id"] if acc.me else None   # the caller's person; None before joining
         out["is_host"] = acc.host                      # the caller created the day (may change and build it)
-        if acc.host:
+        if acc.host and not acc.demo:
             out["invite_token"] = d["invite_token"]    # for the Room's invite link (/d/<id>/join?t=...); the host only
     return out
 
@@ -385,7 +396,11 @@ def my_days(who: Caller = Depends(caller)):
     else's. Local backend (suggestion, Claude): every day, since without logins everyone may open every day anyway;
     is_host is None there (the browser remembers it, frontend/src/me.ts)."""
     with store.repo() as r:
-        rows = r.user_days(who.user_id) if store.supabase() else r.all_days()
+        if who.demo:   # the demo account: only the demo day (demo.py), as its host
+            d = r.day(demo.DEMO_DAY)
+            rows = [{**d, "is_host": True, "built_job": r.latest_job(d["id"], status="done") is not None}] if d else []
+        else:
+            rows = r.user_days(who.user_id) if store.supabase() else r.all_days()
     # a day counts as built after an app build, or with its episode file (CLI-built or imported days: episode_genre);
     # the file check is one Storage request per day, so only for days without a finished build, side by side
     unknown = [d for d in rows if not d["built_job"]]

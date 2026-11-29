@@ -7,7 +7,7 @@
 #   ./deploy.sh setup      once per project: the image repository, the secret and its access (then secrets, deploy)
 #   ./deploy.sh url        print the service's URL
 # Needs Docker running and gcloud signed in with access to the project (gcloud auth login; ACCOUNT picks the login).
-# Defaults below; override with the environment, e.g. TEST_LOGIN=0 ./deploy.sh turns the test-login buttons off.
+# Defaults below; override with the environment, e.g. CPU=1 ./deploy.sh.
 # If gcloud says "No module named 'grpc'" or "reinstall the Google Cloud CLI": it needs a Python 3.13 venv with grpcio
 # (python3.13 -m venv ~/.gcloud-py && ~/.gcloud-py/bin/pip install grpcio); this script uses ~/.gcloud-py when it's there.
 set -euo pipefail
@@ -17,7 +17,6 @@ PROJECT=${PROJECT:-lore-516015}
 REGION=${REGION:-europe-west1}        # next to lore's database (eu-west-1, Ireland)
 SERVICE=${SERVICE:-remember-when}
 SECRET=${SECRET:-remember-when-env}
-TEST_LOGIN=${TEST_LOGIN:-1}           # on for the group test and the demo
 ACCOUNT=${ACCOUNT:?set ACCOUNT to the gcloud login with access to the project}
 CPU=${CPU:-2}                         # 2 vCPUs: the visual review renders about 2.3x faster
 IMAGE="$REGION-docker.pkg.dev/$PROJECT/$SERVICE/app"
@@ -69,7 +68,7 @@ case "${1:-deploy}" in
       --execution-environment gen2 --cpu "$CPU" --memory 2Gi --no-cpu-throttling --cpu-boost \
       --min-instances 1 --max-instances 1 --timeout 3600 --allow-unauthenticated \
       --set-secrets "/secrets/env=$SECRET:latest" \
-      --set-env-vars "REMEMBER_WHEN_BACKEND=supabase,TEST_LOGIN=$TEST_LOGIN"
+      --set-env-vars "REMEMBER_WHEN_BACKEND=supabase"
     ;;
   *) sed -n 2,12p "$0" >&2; exit 2 ;;
 esac

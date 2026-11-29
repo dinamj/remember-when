@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import PreviewDiorama from '../components/PreviewDiorama.tsx'
 import { BrandMark, Wordmark } from '../components/TopBar.tsx'
-import { clearNotice, continueAsTestUser, continueWithGoogle, testLoginOffered } from '../session.ts'
+import { clearNotice, continueAsDemo, continueWithGoogle } from '../session.ts'
 import { useAccount } from '../useAccount.ts'
 import './landing.css'
 
@@ -64,30 +64,30 @@ function GoogleG() {
 export default function Landing() {
   const { pathname } = useLocation()
   const { notice } = useAccount()
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'google' | 'demo' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const reason = reasonFor(pathname)
-  const testLogin = testLoginOffered()
 
   async function onGoogle() {
-    setBusy(true)
+    setBusy('google')
     setError(null)
     clearNotice()
     const err = await continueWithGoogle()   // on success the browser leaves for Google
     if (err) {
       setError(err)
-      setBusy(false)
+      setBusy(null)
     }
   }
 
-  // the team's test login (TEST_LOGIN=1 on the server only): signed in, the app replaces this page on the same URL
-  async function onTestUser(user: 1 | 2) {
-    setBusy(true)
+  // the shared demo account (backend/demo.py): one ready day to open and watch, nothing to change. Signed in, the
+  // app replaces this page and opens Your days
+  async function onDemo() {
+    setBusy('demo')
     setError(null)
     clearNotice()
-    const err = await continueAsTestUser(user)
+    const err = await continueAsDemo()
     if (err) setError(err)
-    setBusy(false)
+    setBusy(null)
   }
 
   return (
@@ -104,20 +104,14 @@ export default function Landing() {
         </p>
         <div className="landing-signin">
           {reason && <p className="landing-reason">{reason}</p>}
-          <button className="btn big landing-google" type="button" onClick={onGoogle} disabled={busy}>
+          <button className="btn big landing-google" type="button" onClick={onGoogle} disabled={!!busy}>
             <GoogleG />
-            {busy ? 'Opening Google…' : 'Continue with Google'}
+            {busy === 'google' ? 'Opening Google…' : 'Continue with Google'}
           </button>
-          {testLogin && (
-            <div className="landing-test">
-              <button className="btn big" type="button" onClick={() => onTestUser(1)} disabled={busy}>
-                Continue as Ben (test user)
-              </button>
-              <button className="linkbtn" type="button" onClick={() => onTestUser(2)} disabled={busy}>
-                or as Mia (test user 2)
-              </button>
-            </div>
-          )}
+          <button className="btn big landing-demo" type="button" onClick={onDemo} disabled={!!busy}>
+            {busy === 'demo' ? 'Opening the demo…' : 'Try the demo'}
+          </button>
+          <p className="landing-demo-note muted">No account needed: watch a day we made, in a shared demo account.</p>
           {notice && (
             <p className="landing-notice" role="status">
               {notice}

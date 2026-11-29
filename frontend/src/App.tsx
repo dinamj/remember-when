@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Route, Routes, useLocation, useParams } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import './App.css'
 import { RouteSkeleton } from './components/Skeletons.tsx'
+import NotInDemo from './components/NotInDemo.tsx'
 import TopBar from './components/TopBar.tsx'
 import Build from './screens/Build.tsx'
 import Create from './screens/Create.tsx'
@@ -48,7 +49,8 @@ export default function App() {
       <main className="main screen">
         {start.ready ? (
           <Routes>
-            <Route path="/" element={<Create />} />
+            {/* the demo account makes no days: its start page is Your days, with the demo day */}
+            <Route path="/" element={account?.demo ? <Navigate to="/days" replace /> : <Create />} />
             <Route path="/days" element={<Days />} />
             <Route path="/d/:dayId" element={<PerDay screen={Room} />} />
             <Route path="/d/:dayId/join" element={<PerDay screen={Join} />} />
@@ -75,6 +77,7 @@ export default function App() {
           <RouteSkeleton />
         )}
       </main>
+      {account?.demo && <NotInDemo />}
     </div>
   )
 }

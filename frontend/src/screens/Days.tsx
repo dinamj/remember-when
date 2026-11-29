@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { getDay, listMyDays, steadyUrl, type Day, type MyDay, type PaletteColor } from '../api.ts'
 import { cacheDay, cacheDayList, cachedDay, cachedDayList } from '../cache.ts'
 import { rememberDayCount } from '../components/dayCount.ts'
+import { notInDemo } from '../demo.ts'
 import { DayCardFootSkeleton, DaysGridSkeleton } from '../components/Skeletons.tsx'
 import { coverFor, lastCover, type Cover } from '../dayCovers.ts'
 import { formatDate, initials, plural } from '../format.ts'
@@ -19,7 +20,14 @@ const FACES = 4
  *  every day on this computer (local), as cards: a cover (dayCovers.ts), the name, the date, who was there and a few
  *  quiet counts. The card opens the day's Room; a built day also offers "Watch". */
 export default function Days() {
-  const userId = useAccount().account?.userId
+  const { account } = useAccount()
+  const userId = account?.userId
+  // the demo account makes no days: New day explains that instead (components/NotInDemo.tsx)
+  const onNew = (e: { preventDefault: () => void }) => {
+    if (!account?.demo) return
+    e.preventDefault()
+    notInDemo('Creating a day')
+  }
   const palette = usePalette()
   // the list and details from earlier in this page load at once (cache.ts), refreshed below
   const [days, setDays] = useState<MyDay[] | null>(cachedDayList)
@@ -76,7 +84,7 @@ export default function Days() {
         </div>
         {!!days?.length && (
           // phone: a round floating button at the bottom right, only the plus (App.css .days-new)
-          <Link className="btn days-new" to="/" aria-label="New day">
+          <Link className="btn days-new" to="/" aria-label="New day" onClick={onNew}>
             <PlusIcon />
             <span className="days-new-label">New day</span>
           </Link>
@@ -91,7 +99,7 @@ export default function Days() {
           <h2>No days yet</h2>
           <p className="muted">Start one, invite your friends, and the day you spent together turns into an episode.</p>
           <div>
-            <Link className="btn primary" to="/">
+            <Link className="btn primary" to="/" onClick={onNew}>
               <PlusIcon />
               Create a day
             </Link>
