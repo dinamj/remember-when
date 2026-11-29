@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import './App.css'
+import { RouteSkeleton } from './components/Skeletons.tsx'
 import TopBar from './components/TopBar.tsx'
 import Build from './screens/Build.tsx'
 import Create from './screens/Create.tsx'
@@ -65,7 +66,7 @@ export default function App() {
             </div>
           </div>
         ) : (
-          <div className="wrap muted">Loading…</div>
+          <RouteSkeleton />
         )}
       </main>
     </div>

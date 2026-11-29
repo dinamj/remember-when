@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, estimateBuild, getBuild, getGenres, startBuild, type BuildEstimate, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
 import PreviewDiorama from '../components/PreviewDiorama.tsx'
+import { BuildSkeleton } from '../components/Skeletons.tsx'
 import TravelMap from '../components/TravelMap.tsx'
 import { plural } from '../format.ts'
 import { amHost as callerIsHost } from '../me.ts'
@@ -95,7 +96,10 @@ export default function Build() {
   }, [poll, keepPolling])
 
   if (notFound) return <DayMissing />
-  if (!day || job === undefined) return <div className="wrap muted">{dayError ?? 'Loading…'}</div>
+  const loadError = (!day && dayError) || (job === undefined && error)
+  if (loadError) return <div className="wrap muted">{loadError}</div>
+  // a built day opens on its finished build (the diorama and the stages), a new day on the start card
+  if (!day || job === undefined) return <BuildSkeleton built={day ? day.built : true} />
 
   const amHost = callerIsHost(day)
   const photoCount = photoTotal
@@ -200,12 +204,6 @@ export default function Build() {
             </li>
           ))}
         </ol>
-        {done && shown.seconds != null && (
-          <div className="build-total">
-            <span>Built in</span>
-            <b>{shown.seconds} s</b>
-          </div>
-        )}
         {failed && (
           <div className="error" role="alert">
             <b>The build failed.</b> {shown.error}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type DragEvent } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { deleteDay, getGenres, getPhotos, removePerson, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
 import InviteCard from '../components/InviteCard.tsx'
+import { GenresSkeleton, RoomSkeleton, SkText, ThumbsSkeleton } from '../components/Skeletons.tsx'
 import { clock, formatDate, initials, plural } from '../format.ts'
 import { amHost as callerIsHost, clearMe, getMe, myPerson } from '../me.ts'
 import { supabaseMode } from '../session.ts'
@@ -48,7 +49,7 @@ export default function Room() {
   // local: this browser hasn't joined the day; Supabase: the API says who we are, once the day has loaded
   if (!supa && !getMe(dayId)) return <Navigate to={`/d/${dayId}/join`} replace />
   if (notFound) return <DayMissing />
-  if (!day) return <div className="wrap muted">{error ?? 'Loading…'}</div>
+  if (!day) return error ? <div className="wrap muted">{error}</div> : <RoomSkeleton />
   const meId = myPerson(day)
   const me = meId ? day.people.find((p) => p.id === meId) : undefined
   if (!me) return <Navigate to={`/d/${dayId}/join`} replace />
@@ -86,7 +87,6 @@ export default function Room() {
     <div className="wrap" style={{ paddingBottom: 0 }}>
       <div className="room-head">
         <div>
-          <div className="eyebrow">Gathering photos</div>
           <h1>{day.name}</h1>
           <div className="muted">
             {formatDate(day.date)} · {plural(day.people.length, 'person', 'people')} · {plural(total, 'photo')}
@@ -184,7 +184,9 @@ export default function Room() {
                 {pickable ? 'Pick how the day is told. It stays once the day is built.' : day.built ? 'Chosen for this episode' : 'The host picks the narrator'}
               </span>
             </div>
-            {pickable ? (
+            {genres.length === 0 ? (
+              <GenresSkeleton one={!pickable} />
+            ) : pickable ? (
               <div className="genres" role="radiogroup" aria-label="How the narrator tells the day">
                 {genres.map((g) => (
                   <button key={g.id} type="button" className="genre" role="radio" aria-checked={g.id === day.genre} onClick={() => pickGenre(g.id)}>
@@ -466,7 +468,7 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
         <h2>Your photos, {me.name}</h2>
         <span className="muted" style={{ fontSize: 13 }}>
-          {photos ? plural(list.length, 'photo') + span : ''}
+          {photos ? plural(list.length, 'photo') + span : me.photo_count ? <SkText w={150} /> : ''}
         </span>
       </div>
       <label
@@ -517,6 +519,7 @@ function MyPhotos({ dayId, me, onUploaded }: { dayId: string; me: Person; onUplo
         }}
       />
       {error && <div className="error" role="alert">{error}</div>}
+      {photos === null && <ThumbsSkeleton count={me.photo_count} />}
       {list.length > 0 && (
         <div className="thumbs">
           {list.map((p) => {

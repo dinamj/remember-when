@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { getDay, listMyDays, steadyUrl, type Day, type MyDay, type PaletteColor } from '../api.ts'
+import { rememberDayCount } from '../components/dayCount.ts'
+import { DayCardFootSkeleton, DaysGridSkeleton } from '../components/Skeletons.tsx'
 import { coverFor, lastCover, type Cover } from '../dayCovers.ts'
 import { formatDate, initials, plural } from '../format.ts'
 import { isHost } from '../me.ts'
@@ -21,6 +23,8 @@ export default function Days() {
   const [days, setDays] = useState<MyDay[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [details, setDetails] = useState<Record<string, Day>>({})
+  /** days whose details failed to load: their cards drop the grey foot */
+  const [noDetail, setNoDetail] = useState<Record<string, true>>({})
   const [covers, setCovers] = useState<Record<string, Cover>>({})
 
   useEffect(() => {
@@ -31,6 +35,7 @@ export default function Days() {
       .then((list) => {
         if (!alive) return
         setDays(list)
+        rememberDayCount(list.length)
         // the covers drawn last time at once, then per day its people and counts, and its cover checked (drawn
         // anew after a new build; the drawing itself goes one at a time, three/dayCover.ts)
         const last = Object.fromEntries(list.map((d) => [d.id, lastCover(d.id)]).filter(([, c]) => c))
@@ -43,7 +48,7 @@ export default function Days() {
               const c = await coverFor(d)
               if (alive) setCovers((was) => ({ ...was, [id]: c }))
             })
-            .catch(() => {})   // that card stays without people; its link still works
+            .catch(() => alive && setNoDetail((was) => ({ ...was, [id]: true })))   // that card stays without people; its link still works
         }
       })
       .catch((err) => alive && setError(err instanceof Error ? err.message : String(err)))
@@ -58,7 +63,6 @@ export default function Days() {
     <div className="wrap days-page">
       <header className="days-head">
         <div>
-          <div className="eyebrow">Library</div>
           <h1>Your days</h1>
         </div>
         {!!days?.length && (
@@ -71,7 +75,7 @@ export default function Days() {
       {error ? (
         <p className="muted">Your days can't be loaded right now. {error}</p>
       ) : days === null ? (
-        <p className="muted">Loading…</p>
+        <DaysGridSkeleton />
       ) : !days.length ? (
         <div className="card days-empty">
           <h2>No days yet</h2>
@@ -86,7 +90,7 @@ export default function Days() {
       ) : (
         <ul className="days-grid">
           {days.map((d) => (
-            <DayCard key={d.id} day={d} detail={details[d.id]} cover={covers[d.id]} palette={palette} />
+            <DayCard key={d.id} day={d} detail={details[d.id]} loading={!details[d.id] && !noDetail[d.id]} cover={covers[d.id]} palette={palette} />
           ))}
         </ul>
       )}
@@ -103,7 +107,7 @@ function PlusIcon() {
   )
 }
 
-function DayCard({ day, detail, cover, palette }: { day: MyDay; detail?: Day; cover?: Cover; palette: PaletteColor[] }) {
+function DayCard({ day, detail, loading, cover, palette }: { day: MyDay; detail?: Day; loading: boolean; cover?: Cover; palette: PaletteColor[] }) {
   const host = day.is_host ?? isHost(day.id)
   const people = detail?.people ?? []
   const photos = people.reduce((n, p) => n + p.photo_count, 0)
@@ -128,7 +132,8 @@ function DayCard({ day, detail, cover, palette }: { day: MyDay; detail?: Day; co
           {formatDate(day.date)}
           {host ? ' · host' : supabaseMode() ? ' · guest' : ''}
         </div>
-        {(people.length > 0 || badges.length > 0) && (
+        {/* while its people and counts load, a grey foot keeps the card's height */}
+        {loading ? <DayCardFootSkeleton /> : (people.length > 0 || badges.length > 0) && (
           <div className="daycard-foot">
             {people.length > 0 && (
               <span className="faces" aria-label={`${plural(people.length, 'person', 'people')}: ${people.map((p) => p.name).join(', ')}`}>

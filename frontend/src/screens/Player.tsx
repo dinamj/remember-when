@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../api.ts'
 import { adaptEpisode, blankMap, loadDayMap, loadEpisode, refreshPhotoUrls, type EpisodeModel } from '../player/episode.ts'
+import { PlayerSkeleton } from '../components/Skeletons.tsx'
 import PlayerStage from '../player/PlayerStage.tsx'
 import { supabaseMode } from '../session.ts'
 import DayMissing from './DayMissing.tsx'
@@ -44,7 +45,7 @@ export default function Player() {
     return () => window.clearInterval(id)
   }, [model, dayId, fixture])
 
-  if (!state || state.key !== key) return <div className="player-msg muted">Loading the episode…</div>
+  if (!state || state.key !== key) return <PlayerSkeleton />
   if (state.missing) return <DayMissing />
   if (state.error || !state.model) return <div className="player-msg"><div className="error">{state.error}</div></div>
   return <PlayerStage key={state.key} M={state.model} />

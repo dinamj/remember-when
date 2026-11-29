@@ -34,7 +34,7 @@
 }
 
 /* The "Your days" page: a grid of cover cards, 2 columns on a phone, up to 4 on desktop */
-.days-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+.days-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; min-height: 46px; }   /* as tall as "New day" (.btn), which shows only once the days are in: the cards don't move */
 .days-head h1 { font-size: 34px; margin-top: 4px; }
 .days-empty { padding: 28px; display: flex; flex-direction: column; gap: 10px; max-width: 520px; }
 .days-empty h2 { font-size: 22px; }

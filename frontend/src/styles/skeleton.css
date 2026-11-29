@@ -1,0 +1,43 @@
+/* Loading skeletons (components/Skeletons.tsx): grey shapes of the real layout while a screen's data
+   loads, so nothing jumps when it arrives. The skeletons reuse the real screens' classes for size and spacing; only the
+   grey fill and the shimmer live here. A text placeholder (.sk-t) sits inside the real text element, so the line keeps
+   that element's font size and line height. */
+.sk { display: block; position: relative; overflow: hidden; background: var(--line); border-radius: 8px; }
+/* on the page background (headings above the cards): one step darker, or it disappears into --bg */
+.sk.on-bg { background: var(--line-2); }
+/* on the night-blue narrator box */
+.sk.on-night { background: var(--night-2); }
+.sk::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent); animation: sk-shimmer 1.5s ease-in-out infinite; }
+.sk.on-night::after { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), transparent); }
+@keyframes sk-shimmer { to { transform: translateX(100%); } }
+.sk-t { display: inline-block; vertical-align: middle; height: 0.72em; max-width: 100%; border-radius: 6px; }
+.sk-round { border-radius: 50%; }
+/* the screen-reader line: the shapes themselves are hidden from it */
+.sk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sk-quiet { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .sk::after { animation: none; display: none; } }
+
+/* Your days: the cards stay still (no hover lift) */
+.daycard.sk-card:hover { transform: none; box-shadow: var(--shadow-sm); }
+.daycard .face.sk { display: inline-block; }
+/* Room: the shapes in place of buttons and tiles */
+.sk-btn { min-height: 46px; border-radius: 14px; }
+.sk-btn.big { min-height: 56px; border-radius: 16px; }
+.genre.sk-genre { cursor: default; }
+.genre.sk-genre, .genre.sk-genre:hover { border-color: var(--line-2); background: #ffffff; box-shadow: none; }
+.thumb.sk { box-shadow: none; }
+/* Build: the diorama's sky without the 3D; the card's step icons as grey rings */
+.build-stage.sk-stage { cursor: default; }
+.sk-stage::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent); animation: sk-shimmer 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .sk-stage::after { animation: none; display: none; } }
+/* Player: the map's paper colour (.stage) with the shimmer, the buttons and the day's track in grey */
+.sk-player .stage::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent); animation: sk-shimmer 1.8s ease-in-out infinite; }
+.sk-player .play, .sk-player .ctl { background: var(--line); box-shadow: none; cursor: default; }
+.sk-player .play:hover, .sk-player .ctl:hover { transform: none; }
+.sk-player .chapters { cursor: default; }
+.sk-player .ticks .sk { position: absolute; top: 2px; width: 34px; height: 9px; transform: none; }
+.sk-player .cerblock { width: 96px; background: var(--line); cursor: default; }
+@media (max-width: 640px) {
+  .sk-player .cerblock { width: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { .sk-player .stage::after { animation: none; display: none; } }
