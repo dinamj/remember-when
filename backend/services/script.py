@@ -62,7 +62,8 @@ FACTS
 STRUCTURE
 - cold_open: one or two lines before the first place.
 - One chapter per place, in order. Each chapter: a title card ("Chapter 2: ..."), an intro line spoken while the camera
-  orbits the diorama, then 2-4 stops: photos shown large, one narrator line each.
+  orbits the diorama, then 2-6 stops: photos shown large, one narrator line each. Use more stops only where the place
+  has many photos and many story beats; a place with few photos gets few stops.
 - Pick the stops that tell the story best: funny, telling, or a turning point. Prefer photos with people in them.
 - running_gags: 1-3 things that repeat across the day (who keeps eating, who takes all the photos, who is never in one).
   Find them in the data and the stats. Later stops call back to them; mark those stops with the gag's id.
@@ -96,7 +97,7 @@ def schema(photo_ids, place_ids, names):
             "place": {"type": "string", "enum": place_ids},
             "title": {"type": "string"},
             "intro": line,
-            "stops": {"type": "array", "items": stop, "minItems": 1, "maxItems": 4}},
+            "stops": {"type": "array", "items": stop, "minItems": 1, "maxItems": 6}},
             "required": ["place", "title", "intro", "stops"]}},
         "closing": line,
     }, "required": ["notes", "title", "running_gags", "cold_open", "chapters", "closing"]}
