@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { deleteDay, getPhotos, removePerson, steadyUrl, updateDay, uploadPhotos, type Day, type Genre, type GenreId, type Person, type Photo, type Upload } from '../api.ts'
 import { cachePhotos, cachedPhotos, fetchGenres, rememberRoomShape, roomShape, savedGenres, type RoomShape } from '../cache.ts'
@@ -7,6 +7,7 @@ import { GenresSkeleton, MissingWarning, RoomSkeleton, SkText, ThumbsSkeleton } 
 import { clock, formatDate, initials, plural } from '../format.ts'
 import { amHost as callerIsHost, clearMe, getMe, myPerson } from '../me.ts'
 import { supabaseMode } from '../session.ts'
+import { beginBuild } from '../startBuild.ts'
 import { useDay, usePalette } from '../useDay.ts'
 import DayMissing from './DayMissing.tsx'
 
@@ -42,6 +43,7 @@ export default function Room() {
   const palette = usePalette()
   const [genres, setGenres] = useState<Genre[]>(savedGenres)
   const [removing, setRemoving] = useState<string | null>(null)   // the person whose "Remove" the host opened
+  const [confirmBuild, setConfirmBuild] = useState(false)
 
   useEffect(() => {
     fetchGenres().then(setGenres).catch(() => {})
@@ -214,7 +216,7 @@ export default function Room() {
         {amHost ? (
           <>
             {/* built: watching is the main action, building again (paid) the quieter one */}
-            <button className={watchable ? 'btn big' : 'btn primary big'} type="button" onClick={() => navigate(`/d/${dayId}/build`, { state: { again: day.built } })} disabled={total === 0}>
+            <button className={watchable ? 'btn big' : 'btn primary big'} type="button" onClick={() => setConfirmBuild(true)} disabled={total === 0}>
               {day.built ? 'Build again' : 'Build our day'}
             </button>
             {watchable && (
@@ -236,6 +238,7 @@ export default function Room() {
           </>
         )}
       </div>
+      {confirmBuild && <BuildConfirm day={day} photos={total} onClose={() => setConfirmBuild(false)} onStarted={() => navigate(`/d/${dayId}/build`)} />}
       {amHost && <DeleteDay day={day} onDeleted={() => navigate('/')} />}
       {!amHost && me.id !== day.host_person && <LeaveDay day={day} me={me} onLeft={left} />}
     </div>
@@ -245,6 +248,56 @@ export default function Room() {
 /** The host's quiet "Delete day" at the bottom of the Room. It deletes everything of the day for everyone, so it asks
  *  for the day's name typed in first (suggestion, Claude: a second click is too easy on a phone for a step that can't
  *  be undone and takes other people's photos with it). */
+/** The host's "Build our day" / "Build again" asks once before it starts (a build takes minutes and
+ *  can cost a paid build, but needs no screen of its own). Confirming starts it and opens the progress; a refusal from
+ *  the API (e.g. no paid builds left) shows here. */
+function BuildConfirm({ day, photos, onClose, onStarted }: { day: Day; photos: number; onClose: () => void; onStarted: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const go = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    go.current?.focus()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  async function start() {
+    setBusy(true)
+    setError(null)
+    try {
+      await beginBuild(day.id)
+      onStarted()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="confirm-overlay" onPointerDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="card panel delete-card" role="dialog" aria-modal="true" aria-labelledby="buildConfirmTitle">
+        <h2 id="buildConfirmTitle">{day.built ? 'Build the day again?' : 'Build your day now?'}</h2>
+        <p>
+          {day.built
+            ? `The narrator tells the day again from all ${plural(photos, 'photo')}. The new episode replaces the one you have now.`
+            : `The narrator gets everyone's ${plural(photos, 'photo')} and tells the day. Photos added later need another build.`}
+        </p>
+        {error && <div className="error" role="alert">{error}</div>}
+        <div className="delete-actions">
+          <button className="btn" type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn primary" type="button" ref={go} onClick={() => void start()} disabled={busy}>
+            {busy ? 'Starting…' : day.built ? 'Build again' : 'Build our day'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function DeleteDay({ day, onDeleted }: { day: Day; onDeleted: () => void }) {
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState('')

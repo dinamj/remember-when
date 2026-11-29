@@ -257,32 +257,24 @@ export function MissingWarning({ count }: { count: number }) {
 
 // ---------------------------------------------------------------- Build
 
-/** The Build screen. `built`: the progress layout (the diorama and the card with the four stages, which a built day
- *  shows as done); otherwise the start card alone. */
-export function BuildSkeleton({ built = true }: { built?: boolean }) {
+/** The Build screen: the diorama's sky and the card with the four stages and its buttons (a finished build, the usual
+ *  case; there is no start card any more). */
+export function BuildSkeleton() {
   return (
     <Loading label="Loading the build…">
       <section className="build">
-        {built && <div className="preview-diorama build-stage sk-stage" />}
+        <div className="preview-diorama build-stage sk-stage" />
         <div className="card">
           <div className="eyebrow"><SkText w={130} /></div>
           <h1 style={{ fontSize: 32 }}><SkText w="62%" /></h1>
-          {built ? (
-            <ol className="steps">
-              {range(4).map((i) => (
-                <li key={i}>
-                  <span className="ic" />
-                  <span className="txt"><span className="name"><SkText w={[170, 190, 160, 140][i]} /></span></span>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <>
-              <div className="muted"><SkText w={200} /></div>
-              {/* the host's "builds left" sentence (Build.tsx allowance()), as grey bars that wrap like it */}
-              <div className="muted"><span className="sk-ghost">3 of 3 builds left on this account. This build uses one.</span></div>
-            </>
-          )}
+          <ol className="steps">
+            {range(4).map((i) => (
+              <li key={i}>
+                <span className="ic" />
+                <span className="txt"><span className="name"><SkText w={[170, 190, 160, 140][i]} /></span></span>
+              </li>
+            ))}
+          </ol>
           <div className="build-actions">
             <SkBlock className="btn big sk-btn" style={{ width: 'min(100%, 320px)', border: 0 }} />
             <div className="more">

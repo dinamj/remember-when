@@ -12,8 +12,6 @@
 @keyframes sk-shimmer { to { transform: translateX(100%); } }
 .sk-t { display: inline-block; vertical-align: middle; height: 0.72em; max-width: 100%; border-radius: 6px; }
 .sk-round { border-radius: 50%; }
-/* a known sentence as grey bars: it wraps exactly like the real text, then the text comes */
-.sk-ghost { color: transparent; background: var(--line); border-radius: 6px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 /* the screen-reader line: the shapes themselves are hidden from it */
 .sk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sk-quiet { pointer-events: none; }

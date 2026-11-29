@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ApiError, estimateBuild, getBuild, startBuild, type BuildEstimate, type BuildJob, type BuildStep, type BuildStepKey, type Genre } from '../api.ts'
-import { cacheBuild, cachedBuild, fetchGenres, savedGenres } from '../cache.ts'
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
+import { getBuild, type BuildJob, type BuildStep, type BuildStepKey } from '../api.ts'
+import { cacheBuild, cachedBuild } from '../cache.ts'
 import PreviewDiorama from '../components/PreviewDiorama.tsx'
 import { BuildSkeleton } from '../components/Skeletons.tsx'
 import TravelMap from '../components/TravelMap.tsx'
-import { plural } from '../format.ts'
 import { amHost as callerIsHost } from '../me.ts'
+import { beginBuild } from '../startBuild.ts'
 import { useDay } from '../useDay.ts'
 import DayMissing from './DayMissing.tsx'
 
@@ -37,54 +37,23 @@ function progressOf(job: BuildJob | null): number {
 
 const timeOfDay = (job: BuildJob | null) => MORNING + progressOf(job) * (DUSK - MORNING)
 
-/** 3 Build: start the build of the day's genre, then its live progress per step.
- *  No prices here, nor anywhere in the UI: the server log prints each build's estimate.
+/** 3 Build: the build's live progress. It starts in the Room, after a confirm (no "Ready to build"
+ *  screen in between); a day without a build goes back to the Room.
+ *  No prices or build counts here, nor anywhere in the UI; the API still refuses
+ *  a login's 4th paid build and its message shows where the build was started.
  *  Desktop: an example diorama to play with on the left, the card with the steps on the right. Phone:
  *  the card first, the diorama under it. No narrator lines here; the main action sits at the card's
- *  bottom centre.
- *  Paid builds per login: before the build the host sees how many of their 3 are left and whether this
- *  one uses one (a build with nothing new doesn't); with none left, the button is off and the API's message shows. */
+ *  bottom centre. */
 export default function Build() {
   const dayId = useParams().dayId ?? ''
   const navigate = useNavigate()
   const { day, error: dayError, notFound } = useDay(dayId)
   /** undefined while loading; null when the day was never built. Starts with this page load's copy (cache.ts) */
   const [job, setJob] = useState<BuildJob | null | undefined>(() => cachedBuild(dayId))
-  /** a finished build the host chose to build over: show the start card instead of it */
-  const [dismissed, setDismissed] = useState<string | null>(null)
-  const [genres, setGenres] = useState<Genre[]>(savedGenres)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** the host's estimate before a build: does it use a paid build, how many are left */
-  const [est, setEst] = useState<BuildEstimate | null>(null)
-  const [estFailed, setEstFailed] = useState(false)
-  /** opened from the Room's "Build again": the start card, not the last finished build. Applied once,
-   *  when the build first loads; a build started from here then shows as usual */
-  const again = !!(useLocation().state as { again?: boolean } | null)?.again
-  const [againApplied, setAgainApplied] = useState(false)
-  if (again && !againApplied && job !== undefined) {
-    setAgainApplied(true)
-    if (job && (job.status === 'done' || job.status === 'error')) setDismissed(job.id)
-  }
 
-  const shown = job && job.id !== dismissed ? job : null
-  const active = !!shown && (shown.status === 'queued' || shown.status === 'running')
-  const photoTotal = day ? day.people.reduce((n, p) => n + p.photo_count, 0) : 0
-  const wantsEstimate = !!day && callerIsHost(day) && job !== undefined && !shown && photoTotal > 0
-
-  useEffect(() => {
-    if (!wantsEstimate) return
-    let live = true
-    // only for the note on builds left; without it the button still works and the API still enforces the limit
-    estimateBuild(dayId).then((e) => live && setEst(e)).catch(() => live && setEstFailed(true))
-    return () => {
-      live = false
-    }
-  }, [dayId, wantsEstimate, photoTotal])
-
-  useEffect(() => {
-    fetchGenres().then(setGenres).catch(() => {})
-  }, [])
+  const active = !!job && (job.status === 'queued' || job.status === 'running')
 
   const poll = useCallback(async () => {
     try {
@@ -96,122 +65,53 @@ export default function Build() {
     }
   }, [dayId])
 
-  // poll while nothing is shown yet (a guest waits for the host) or while the build runs
+  // poll while the build runs
   useEffect(() => {
     void poll()
   }, [poll])
-  const keepPolling = job !== undefined && (!shown || active)
   useEffect(() => {
-    if (!keepPolling) return
+    if (!active) return
     const id = window.setInterval(() => void poll(), POLL_MS)
     return () => window.clearInterval(id)
-  }, [poll, keepPolling])
+  }, [poll, active])
 
   if (notFound) return <DayMissing />
   const loadError = (!day && dayError) || (job === undefined && error)
   if (loadError) return <div className="wrap muted">{loadError}</div>
-  // a built day opens on its finished build (the diorama and the stages); a new day, or "Build again", on the start card
-  if (!day || job === undefined) return <BuildSkeleton built={!again && (day ? day.built : true)} />
+  // nothing built and nothing running: there is no build to show, the Room is where a build starts
+  if (job === null) return <Navigate to={`/d/${dayId}`} replace />
+  if (!day || !job) return <BuildSkeleton />
 
   const amHost = callerIsHost(day)
-  const photoCount = photoTotal
-  const genre = genres.find((g) => g.id === day.genre)
-  const noBuildsLeft = !!est?.paid && est.builds_left === 0
 
-  async function build() {
+  /** "Try again" after a failed build: starts it at once (the host just chose to). */
+  async function retry() {
     setStarting(true)
     setError(null)
     try {
-      const j = await startBuild(dayId)
-      setDismissed(null)
-      setJob(j)
+      setJob(await beginBuild(dayId))
     } catch (err) {
-      // 409: someone else started a build: follow that one. 429: this login used its paid builds
-      const detail = err instanceof ApiError ? (err.detail as { job?: BuildJob; code?: string } | undefined) : undefined
-      if (detail?.code === 'build_limit') setEst((e) => (e ? { ...e, paid: true, builds_left: 0 } : e))
-      if (detail?.job) {
-        setDismissed(null)
-        setJob(detail.job)
-      }
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setStarting(false)
     }
   }
 
-  function buildAgain() {
-    if (shown) setDismissed(shown.id)
-    setError(null)
-  }
-
-  // ---------------------------------------------------------------- before the build (nothing built yet, or building again)
-  if (!shown) {
-    return (
-      <section className="build">
-        {/* before the build: the same loop through the day as on Create */}
-        <div className="card">
-          <div className="eyebrow">{amHost ? 'Ready to build' : 'Waiting for the host'}</div>
-          <h1 style={{ fontSize: 32 }}>{day.name}</h1>
-          <div className="muted">
-            {plural(photoCount, 'photo')}
-            {genre && (
-              <>
-                {' · Narrator: '}
-                <b style={{ color: 'var(--ink)' }}>{genre.title}</b>
-              </>
-            )}
-          </div>
-          {amHost && est && est.builds_left !== null && !noBuildsLeft && (
-            <div className="muted">{allowance(est.paid, est.builds_left, est.build_limit)}</div>
-          )}
-          {/* while the estimate loads: the usual sentence in grey, so the card doesn't grow when it comes */}
-          {wantsEstimate && !est && !estFailed && (
-            <div className="muted" aria-hidden="true"><span className="sk-ghost">{allowance(true, 3, 3)}</span></div>
-          )}
-          {error ? (
-            <div className="error" role="alert">
-              {error}
-            </div>
-          ) : noBuildsLeft && est ? (
-            <div className="error" role="alert">
-              You've used all {est.build_limit} builds this account gets. Days you already built still play, and
-              building again with nothing new still works.
-            </div>
-          ) : null}
-          <div className="build-actions">
-            {amHost ? (
-              <button className="btn primary big" type="button" disabled={starting || photoCount === 0 || noBuildsLeft} onClick={() => void build()}>
-                {starting ? 'Starting…' : 'Build our day'}
-              </button>
-            ) : (
-              <span className="muted waiting">The host starts the build. This page follows along.</span>
-            )}
-            <div className="more">
-              <Link className="btn" to={`/d/${dayId}`}>
-                Back to the room
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-    )
-  }
-
   // ---------------------------------------------------------------- the build's progress
-  const failed = shown.status === 'error'
-  const done = shown.status === 'done'
+  const failed = job.status === 'error'
+  const done = job.status === 'done'
 
   return (
     <section className="build">
       {/* while the build runs, the hand-drawn travel map covers the preview (fades); the preview runs on under it */}
-      <PreviewDiorama className="build-stage" minutes={timeOfDay(shown)}>
-        <TravelMap dayId={dayId} progress={progressOf(shown)} show={active} />
+      <PreviewDiorama className="build-stage" minutes={timeOfDay(job)}>
+        <TravelMap dayId={dayId} progress={progressOf(job)} show={active} />
       </PreviewDiorama>
       <div className="card">
         <div className="eyebrow">{done ? 'Your day is ready' : failed ? 'The build stopped' : 'Building your day'}</div>
         <h1 style={{ fontSize: 32 }}>{day.name}</h1>
         <ol className="steps">
-          {stages(shown.steps).map((st) => (
+          {stages(job.steps).map((st) => (
             <li key={st.label} className={stepClass(st)}>
               <span className="ic" aria-hidden="true" />
               <span className="txt">
@@ -222,7 +122,7 @@ export default function Build() {
         </ol>
         {failed && (
           <div className="error" role="alert">
-            <b>The build failed.</b> {shown.error}
+            <b>The build failed.</b> {job.error}
           </div>
         )}
         {error && !failed && (
@@ -238,8 +138,8 @@ export default function Build() {
               </button>
             )}
             {failed && amHost && (
-              <button className="btn primary big" type="button" onClick={buildAgain}>
-                Try again
+              <button className="btn primary big" type="button" disabled={starting} onClick={() => void retry()}>
+                {starting ? 'Starting…' : 'Try again'}
               </button>
             )}
             <div className="more">
@@ -252,12 +152,6 @@ export default function Build() {
       </div>
     </section>
   )
-}
-
-/** The note on the host's paid builds (no prices: those stay in the server log). */
-function allowance(paid: boolean, left: number, limit: number): string {
-  if (!paid) return `Nothing new since the last build, so this one doesn't count toward your ${limit} builds.`
-  return `${left} of ${limit} builds left on this account. This build uses one.`
 }
 
 function stepClass(s: { status: BuildStep['status'] }): string | undefined {
