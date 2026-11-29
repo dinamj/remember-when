@@ -182,7 +182,7 @@ def load_day(day_dir):
         if f.suffix.lower() not in (".jpg", ".jpeg"):
             continue
         ex = read_exif(f)
-        photos.append({"file": str(f.relative_to(day_dir)), "uploader": f.parent.name, "key": file_key(f), **ex})
+        photos.append({"file": f.relative_to(day_dir).as_posix(), "uploader": f.parent.name, "key": file_key(f), **ex})
     photos.sort(key=lambda p: (p["time"] is None, p["time"] or dt.datetime.max.replace(tzinfo=dt.timezone.utc)))
     return photos
 
