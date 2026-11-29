@@ -25,6 +25,8 @@ WORKDIR /app
 ARG PLAYWRIGHT_VERSION=1.58.0
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN pip install "playwright==$PLAYWRIGHT_VERSION" && playwright install --with-deps --only-shell chromium && chmod -R a+rX /ms-playwright
+# ffmpeg: the voice step plays some narrators faster than Gradium speaks (services/voice.py, TEMPO)
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 # the face models (backend/services/README.md), checked against the files the team uses (standard library only)
 COPY backend/tools/get_face_models.py backend/tools/get_face_models.py
 RUN python backend/tools/get_face_models.py

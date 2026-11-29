@@ -18,6 +18,7 @@ Money: 1 credit per character. The Berlin test day speaks 3,100-3,400 characters
 import hashlib
 import json
 import pathlib
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 from . import gradium
@@ -31,7 +32,10 @@ VOICES = {
     "sports": ("W5htOuyiFI4Fwhxs", {"padding_bonus": -0.5, "temp": 0.5}),   # Hunter; faster, more stable (values: suggestion)
     "fairy-tale": ("KRo-uwfno-KcEgBM", {}),    # Abigail
 }
-PAD = 0.2           # seconds the player stays on a line after its clip ends (the clips already end in ~0.85 s of silence)
+# Played faster than Gradium speaks, by ffmpeg's atempo (pitch stays). Nature 10% faster: Gradium's own
+# speed setting, padding_bonus, made Christian at most ~9% faster, and only at -4.0, the end of its range.
+TEMPO = {"nature": 1.1}
+PAD = 0.2          # seconds the player stays on a line after its clip ends (the clips already end in ~0.85 s of silence)
 WORKERS = 2         # Gradium's free plan allows 2 sessions at once
 CHARS_PER_EPISODE = 3700   # estimate for a script not written yet: the Berlin and New York days speak 3,100-3,464, plus
                            # about 200 for the trip lines and the names called out
@@ -55,15 +59,31 @@ def spoken(ep):
     return [x for x in out if isinstance(x, dict) and (x.get("text") or "").strip()]
 
 
-def cache_key(text, voice_id, config):
-    blob = json.dumps({"text": text, "voice": voice_id, "config": config, "model": gradium.MODEL,
-                       "format": gradium.FORMAT}, sort_keys=True, ensure_ascii=False)
+def cache_key(text, voice_id, config, tempo=1.0):
+    key = {"text": text, "voice": voice_id, "config": config, "model": gradium.MODEL, "format": gradium.FORMAT}
+    if tempo != 1.0:   # only then, so the clips cached before TEMPO keep their keys
+        key["tempo"] = tempo
+    if config:   # older clips were made without their settings (gradium.tts sent them as an object)
+        key["config_sent"] = True
+    blob = json.dumps(key, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(blob.encode()).hexdigest()[:20]
 
 
 def clip_key(genre, text):
     voice_id, config = VOICES[genre]
-    return cache_key(text, voice_id, config)
+    return cache_key(text, voice_id, config, TEMPO.get(genre, 1.0))
+
+
+def retime(data, meta, tempo):
+    """The clip played `tempo` times as fast (ffmpeg atempo, same pitch), with its length and text timings to match."""
+    if tempo == 1.0:
+        return data, meta
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-filter:a", f"atempo={tempo}", "-c:a", "libopus",
+                        "-b:a", "64k", "-ar", "48000", "-f", "ogg", "pipe:1"], input=data, capture_output=True,
+                       check=True, timeout=60)
+    segments = [{**s, "start_s": round(s["start_s"] / tempo, 3), "stop_s": round(s["stop_s"] / tempo, 3)}
+                for s in meta["segments"]]
+    return r.stdout, {**meta, "seconds": round(meta["seconds"] / tempo, 3), "segments": segments, "tempo": tempo}
 
 
 def meta_file(out, key):
@@ -130,11 +150,12 @@ def run(day, genre, ep, on_step=None):
     chars = sum(len(t) for t in texts)
     step("running", detail=f"{len(texts)} lines, {chars} characters")
     voice_id, config = VOICES[genre]
+    tempo = TEMPO.get(genre, 1.0)
     (out / "voice").mkdir(parents=True, exist_ok=True)
 
     def one(text):
-        data, meta = gradium.tts(text, voice_id, config)
-        key = cache_key(text, voice_id, config)
+        data, meta = retime(*gradium.tts(text, voice_id, config), tempo)
+        key = cache_key(text, voice_id, config, tempo)
         meta_file(out, key).with_suffix(".ogg").write_bytes(data)
         meta_file(out, key).write_text(json.dumps({"text": text, "voice_id": voice_id, "config": config,
                                                    "model": gradium.MODEL, "format": gradium.FORMAT, **meta},

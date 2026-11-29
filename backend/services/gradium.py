@@ -53,8 +53,10 @@ def tts(text, voice_id, json_config=None, retries=3):
     if gemini.calls_blocked():   # before the key is read or anything is sent
         raise gemini.PaidCallBlocked(f"paid calls are blocked: this would call Gradium for {len(text)} characters "
                                      "(the voice cache is missing a clip)")
+    # json_config goes as a JSON string: Gradium ignores it as an object (padding_bonus 2.0 as a string
+    # made a line 2.3x longer, as an object nothing changed)
     body = {"text": text, "voice_id": voice_id, "output_format": FORMAT, "model_name": MODEL, "only_audio": False,
-            "json_config": json_config or {}}
+            "json_config": json.dumps(json_config or {})}
     for attempt in range(retries + 1):
         try:
             with urllib.request.urlopen(_request("/speech/tts", body), timeout=300) as r:

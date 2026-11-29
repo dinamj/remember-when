@@ -196,7 +196,7 @@ def test_trip_lines_are_paid_once_then_cached(client, no_network, monkeypatch):
 @pytest.fixture
 def fake_gradium(monkeypatch):
     """A fake key and a fake Gradium call (behind the real paid-call check): every call is recorded, none leaves."""
-    from services import gemini, gradium
+    from services import gemini, gradium, voice
 
     calls = []
 
@@ -208,6 +208,7 @@ def fake_gradium(monkeypatch):
 
     monkeypatch.setattr(gradium, "api_key", lambda required=True: "test-key")
     monkeypatch.setattr(gradium, "tts", fake_tts)
+    monkeypatch.setattr(voice, "retime", lambda data, meta, tempo: (data, meta))   # the fake clip isn't real Ogg
     return calls
 
 
@@ -218,7 +219,10 @@ def test_voice_cache_key():
     assert k == voice.cache_key("Ben is eating again.", "W5htOuyiFI4Fwhxs", {"temp": 0.5})
     assert len({k, voice.cache_key("Ben is eating again!", "W5htOuyiFI4Fwhxs", {"temp": 0.5}),
                 voice.cache_key("Ben is eating again.", "x69x43aS-5mVLCX2", {"temp": 0.5}),
-                voice.cache_key("Ben is eating again.", "W5htOuyiFI4Fwhxs", {"temp": 0.6})}) == 4
+                voice.cache_key("Ben is eating again.", "W5htOuyiFI4Fwhxs", {"temp": 0.6}),
+                voice.cache_key("Ben is eating again.", "W5htOuyiFI4Fwhxs", {"temp": 0.5}, 1.1)}) == 5
+    # a genre without settings or tempo keeps the key its older clips were cached under
+    assert voice.cache_key("Ben!", "x69x43aS-5mVLCX2", {}) == "4e6d76731f084a799e96"
 
 
 @needs_berlin_cache
